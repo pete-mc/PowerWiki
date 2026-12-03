@@ -725,6 +725,10 @@ try {
       () => false
     );
     check(back, `one Back returns to the previous page (url=${page.url()})`);
+    // That entry was made by a hash change from outside PowerWiki (openWikiPage
+    // sets location.hash), so its query has to have been brought into line.
+    const backRoute = decodeURIComponent(new URL(page.url()).searchParams.get("route") ?? "");
+    check(backRoute === "/Home", `?route= matches the page after Back (route=${JSON.stringify(backRoute)})`);
 
     // What a signed-out reader gets back from sign-in: the copied URL without its hash.
     await page.goto(copied, { waitUntil: "domcontentloaded" });
