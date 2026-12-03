@@ -92,6 +92,19 @@ async function main() {
 
     await runSuite(page);
 
+    // Last, because it reloads the sandbox and its in-memory wiki with it. A
+    // different query forces the reload: a hash-only change is same-document.
+    await test("a link to a missing page shows Page not found, keeping the tree", async () => {
+      await page.goto(`${BASE}/dist/sandbox.html?latency=41#/No%20such%20page`, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector(".powerwiki-page-not-found", { timeout: 30_000 });
+      const message = await page.locator(".powerwiki-page-not-found").innerText();
+      assert(message.includes("/No such page"), `the message does not name the page: ${message}`);
+      assert((await page.locator(".wiki-page-tree-link").count()) > 0, "the page tree is gone");
+
+      await page.locator(".powerwiki-page-not-found-home").click();
+      await page.waitForSelector(".powerwiki-page-not-found", { state: "detached", timeout: 15_000 });
+    });
+
     // Mermaid wraps a long label only when it measures exactly its wrapping
     // width. At a fractional device scale (90% zoom, some display scaling) it
     // measured a hair under, skipped the wrap, and cut the text off. A real

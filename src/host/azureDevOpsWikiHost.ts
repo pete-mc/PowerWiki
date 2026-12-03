@@ -332,36 +332,49 @@ function pageLayoutService(): Promise<IHostPageLayoutService | undefined> {
 }
 
 /**
- * The host route, preferring a route carried in the query by a shareable link
- * (see `HUB_ROUTE_PARAM`) over the hash. A query route is only ever there
- * because someone opened such a link, so it is read once and removed: the app
- * writes the page it lands on to the hash, and a route left behind in the query
- * would go stale as soon as the user moved to another page.
+ * The host route, kept in the query (`HUB_ROUTE_PARAM`) as well as the hash.
+ *
+ * Signing in to Azure DevOps drops the hash and keeps the query, so a link
+ * opened in a browser with no session only reaches the right page through the
+ * query. Copy link has always written both; writing both on every navigation as
+ * well means the URL in the address bar - what people actually copy - survives
+ * sign-in too. Before, that URL held the route only in the hash and opened the
+ * wiki's home page the first time in a session.
+ *
+ * Reading prefers a route in the hash, because that is the page on screen: the
+ * query can only lag it (someone editing the hash by hand), never lead it. The
+ * query route is used when the hash holds none - after sign-in it holds
+ * `ctx=...` or nothing.
  *
  * Exported for tests.
  */
 export function withQueryRoute(service: IHostNavigationService): WikiHostNavigation {
   return {
     async getHash() {
-      const params = await Promise.resolve(service.getQueryParams?.()).catch(() => undefined);
-      const route = params?.[HUB_ROUTE_PARAM];
-      if (route) {
-        try {
-          service.setQueryParams({ [HUB_ROUTE_PARAM]: "" });
-        } catch {
-          // Harmless: a later hash change still wins over a stale query route on
-          // in-app navigation, and only a reload would read it again.
-        }
-        return route;
+      const hash = await service.getHash();
+      if (isRouteHash(hash)) {
+        return hash;
       }
-      return service.getHash();
+      const params = await Promise.resolve(service.getQueryParams?.()).catch(() => undefined);
+      return params?.[HUB_ROUTE_PARAM] || hash;
     },
     async setHash(hash) {
       service.setHash(hash);
+      try {
+        service.setQueryParams({ [HUB_ROUTE_PARAM]: hash.startsWith("/") ? hash : `/${hash}` });
+      } catch {
+        // The hash is set, so the page and in-session links are right; only a
+        // copied URL opened before signing in would miss the page.
+      }
     },
     onHashChanged: (callback) => service.onHashChanged(callback),
     setDocumentTitle: (title) => service.setDocumentTitle(title)
   };
+}
+
+/** A PowerWiki route (`/Page`, `/wikis/...`), not empty or sign-in's `ctx=...`. */
+function isRouteHash(hash: string | undefined): hash is string {
+  return typeof hash === "string" && hash.replace(/^#/, "").startsWith("/");
 }
 
 class AzureDevOpsHostWorkItems implements WorkItemProvider {

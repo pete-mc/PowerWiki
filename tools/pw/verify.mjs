@@ -700,11 +700,57 @@ try {
       () => false
     );
     check(landed, `a link with only its ?route= (no hash) opens "${pageLink.title}"`);
-    await page.waitForFunction(() => !location.search.includes("route="), { timeout: 15000 }).catch(() => {});
-    check(!page.url().includes("route="), `the ?route= is removed once read (url=${page.url()})`);
   } catch (error) {
     check(false, `page link / ?route= check failed: ${error.message}`);
     await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07c-page-links-error.png") });
+  }
+
+  // The address bar carries the route in `?route=` too, kept in step with every
+  // navigation, so a URL copied from it also survives sign-in (it used to hold
+  // the route only in the hash and opened the home page in a fresh session).
+  // Writing the query must not cost an extra Back press per page.
+  try {
+    frame = await openWikiPage(page, "#/Home");
+    await waitForPageTitle(frame, "Home");
+    await frame.locator(".wiki-page-tree-link", { hasText: "PowerWiki Showcase" }).first().click();
+    await waitForPageTitle(frame, "PowerWiki Showcase");
+    await page.waitForFunction(() => new URLSearchParams(location.search).has("route"), { timeout: 15000 }).catch(() => {});
+    const routed = decodeURIComponent(new URL(page.url()).searchParams.get("route") ?? "");
+    check(routed === "/PowerWiki Showcase", `the address bar's ?route= follows navigation (route=${JSON.stringify(routed)})`);
+
+    const copied = page.url().split("#")[0];
+    await page.goBack();
+    const back = await waitForPageTitle(frame, "Home", 20000).then(
+      () => true,
+      () => false
+    );
+    check(back, `one Back returns to the previous page (url=${page.url()})`);
+
+    // What a signed-out reader gets back from sign-in: the copied URL without its hash.
+    await page.goto(copied, { waitUntil: "domcontentloaded" });
+    frame = await powerWikiFrame(page);
+    const reopened = await waitForPageTitle(frame, "PowerWiki Showcase").then(
+      () => true,
+      () => false
+    );
+    check(reopened, "an address-bar URL with its hash dropped still opens its page");
+  } catch (error) {
+    check(false, `address-bar ?route= check failed: ${error.message}`);
+    await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07d-address-route-error.png") });
+  }
+
+  // A deep link to a page that does not exist says so, keeping the tree and the
+  // address, instead of opening the home page as if the link had worked.
+  try {
+    frame = await openWikiPage(page, "#/PW%20verify%20missing%20page");
+    await frame.waitForSelector(".powerwiki-page-not-found", { timeout: 60000 });
+    const message = await frame.$eval(".powerwiki-page-not-found", (el) => el.textContent || "");
+    check(message.includes("/PW verify missing page"), "a link to a missing page shows Page not found, naming it");
+    check(page.url().includes("#/PW%20verify%20missing%20page"), `the address keeps the missing page (url=${page.url()})`);
+    check((await frame.$$(".wiki-page-tree-link")).length > 0, "the page tree stays on Page not found");
+  } catch (error) {
+    check(false, `page not found check failed: ${error.message}`);
+    await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07e-not-found-error.png") });
   }
 
   // #32: the query-table id column is a plain hyperlinked id, not a full

@@ -3557,3 +3557,40 @@ button.wiki-move-option:hover {
 .powerwiki-linked-placeholder-note {
   color: var(--pw-text-secondary);
 }
+
+/* Shown in the content area when a link points at a page that does not exist. */
+.powerwiki-page-not-found p {
+  max-width: 62ch;
+}
+
+.powerwiki-page-not-found-path {
+  color: var(--pw-text);
+  overflow-wrap: anywhere;
+}
+
+.powerwiki-page-not-found .powerwiki-page-not-found-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.powerwiki-page-not-found-actions button {
+  background: transparent;
+  border: 1px solid var(--pw-border);
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  font: inherit;
+  padding: 5px 12px;
+}
+
+.powerwiki-page-not-found-actions button:hover {
+  background: var(--pw-hover);
+}
+
+.powerwiki-page-not-found-actions .powerwiki-page-not-found-create {
+  background: var(--pw-accent);
+  border-color: var(--pw-accent);
+  color: var(--pw-on-accent, #ffffff);
+}

@@ -34,6 +34,7 @@ import type { ExportImage } from "../../export/types";
 import { splitHashAnchor, withHashAnchor } from "./wikiHeadingLink";
 import { StatusMessage } from "./StatusMessage";
 import { WikiLinkedPagesPlaceholder } from "./WikiLinkedPagesPlaceholder";
+import { WikiPageNotFound } from "./WikiPageNotFound";
 import { WikiCommentsPanel } from "./WikiCommentsPanel";
 import { WikiLinkedWorkItemsPanel } from "./WikiLinkedWorkItemsPanel";
 import { WikiRichTextEditor } from "./WikiRichTextEditor";
@@ -355,6 +356,17 @@ export function WikiBrowser({
   // Heading slug to scroll to once the active page renders (from an &anchor=
   // deep link or a heading permalink click). Cleared on ordinary navigation.
   const [activeAnchor, setActiveAnchor] = useState<string | undefined>(undefined);
+  // A page a link asked for that does not exist; the content area says so (see
+  // WikiPageNotFound) instead of quietly showing some other page.
+  const [missingPagePath, setMissingPagePath] = useState<string | undefined>(undefined);
+  // The wiki's landing page, for "Go to the home page" on that view.
+  const [homePagePath, setHomePagePath] = useState<string | undefined>(undefined);
+  // Any page opening, by whatever route, ends the not-found state.
+  useEffect(() => {
+    if (activePage) {
+      setMissingPagePath(undefined);
+    }
+  }, [activePage]);
   // An autosaved draft found for the active page that differs from its saved
   // content, offered for recovery after an accidental reload.
   const [recoverableDraft, setRecoverableDraft] = useState<StoredDraft | undefined>(undefined);
@@ -1096,6 +1108,7 @@ export function WikiBrowser({
         try {
           const page = await wikiClient.getPage(activeWikiId, candidate);
           setActivePage(page);
+          setMissingPagePath(undefined);
           // Scroll to the anchor if one was requested, otherwise clear any stale
           // anchor from a previous page.
           setActiveAnchor(anchor);
@@ -1113,8 +1126,18 @@ export function WikiBrowser({
         }
       }
 
-      setLoadState("failed");
-      setError(`Page not found: ${safeDecode(rawPath)}`);
+      // Say so in the content area, keeping the tree, rather than replacing the
+      // whole wiki with an error. The address shows what was asked for, so Back
+      // returns to the page the link was on.
+      const missingPath = normalizePagePath(rawPath);
+      setActivePage(undefined);
+      setActiveAnchor(undefined);
+      setMissingPagePath(missingPath);
+      setLoadState("ready");
+      lastNavigatedPathRef.current = missingPath;
+      if (updateHash) {
+        setNavigationHash(navigationServiceRef.current, buildNavigationHash(activeWiki, missingPath, wikis));
+      }
       return false;
     },
     [activeWiki, activeWikiId, wikiClient, wikis]
@@ -1350,6 +1373,7 @@ export function WikiBrowser({
       setLoadState("loading");
       setError(undefined);
       setActivePage(undefined);
+      setMissingPagePath(undefined);
       setPageList([]);
       setLoadedPaths(new Set());
 
@@ -1387,6 +1411,7 @@ export function WikiBrowser({
         const homePage = capabilities.linkedPages ? undefined : chooseInitialPage(rootPages);
         const targetPath = linkedTarget ?? savedPath ?? homePage;
         let initialPage: WikiPage | undefined;
+        let missingPath: string | undefined;
 
         if (targetPath) {
           for (const candidate of pagePathCandidates(targetPath)) {
@@ -1398,8 +1423,11 @@ export function WikiBrowser({
             }
           }
 
-          if (!initialPage && savedPath && homePage) {
-            initialPage = await client.getPage(wikiId, homePage).catch(() => undefined);
+          // A deep link to a page that is not there shows "Page not found" and
+          // keeps the address; landing on the home page instead made a broken or
+          // outdated link look as if it had worked.
+          if (!initialPage && savedPath && targetPath === savedPath) {
+            missingPath = normalizePagePath(savedPath);
           }
         }
 
@@ -1413,6 +1441,8 @@ export function WikiBrowser({
         setLoadedPaths(treeState.loadedPaths);
         setActivePage(initialPage);
         setActiveAnchor(initialPage ? savedAnchor : undefined);
+        setMissingPagePath(missingPath);
+        setHomePagePath(homePage);
         setLoadState("ready");
 
         if (initialPage) {
@@ -1421,6 +1451,11 @@ export function WikiBrowser({
             navigationServiceRef.current,
             buildNavigationHash(activeWiki, initialPage.path, wikis)
           );
+        } else if (missingPath) {
+          // Written back so the address carries the route in its sign-in-safe
+          // form too; the hash itself is unchanged.
+          lastNavigatedPathRef.current = missingPath;
+          setNavigationHash(navigationServiceRef.current, buildNavigationHash(activeWiki, missingPath, wikis));
         }
       } catch (loadError: unknown) {
         if (!cancelled) {
@@ -1440,8 +1475,8 @@ export function WikiBrowser({
       return;
     }
 
-    onPageTitleChange?.(activePage ? pageTitle(activePage.path) : undefined);
-  }, [activePage, loadState, onPageTitleChange]);
+    onPageTitleChange?.(activePage ? pageTitle(activePage.path) : missingPagePath ? "Page not found" : undefined);
+  }, [activePage, loadState, missingPagePath, onPageTitleChange]);
 
   // The two drawers share one grid column, so opening either closes the other.
   // Narrowing the page to fit both would make the thing you came to read the
@@ -1774,6 +1809,24 @@ export function WikiBrowser({
     },
     [activeWikiId, confirmDiscardEdits, dialogs, loadPageByPath, reloadChildrenInto, wikiClient]
   );
+
+  // "Create this page" on the Page not found view: the page the link asked for,
+  // at the path it asked for, opened ready to edit like any new page.
+  const handleCreateMissingPage = useCallback(async () => {
+    const path = missingPagePath;
+    if (!wikiClient || !activeWikiId || !path) {
+      return;
+    }
+    try {
+      await wikiClient.createPage(activeWikiId, path, "");
+      const parent = parentOfPath(path);
+      await reloadChildrenInto(parent === "/" ? ["/"] : [parent, "/"]);
+      pendingEditPathRef.current = path;
+      await loadPageByPath(path, true);
+    } catch (createError: unknown) {
+      void dialogs.alert(`Could not create page: ${formatError(createError)}`);
+    }
+  }, [activeWikiId, dialogs, loadPageByPath, missingPagePath, reloadChildrenInto, wikiClient]);
 
   const handleEditPage = useCallback(
     async (path: string) => {
@@ -2690,6 +2743,16 @@ export function WikiBrowser({
               onEditDiagram={handleEditDiagram}
             />
           </>
+        ) : missingPagePath && loadState !== "loading" ? (
+          <WikiPageNotFound
+            onCreate={() => void handleCreateMissingPage()}
+            onGoHome={
+              homePagePath && homePagePath !== missingPagePath
+                ? () => void loadPageByPath(homePagePath, true)
+                : undefined
+            }
+            path={missingPagePath}
+          />
         ) : capabilities.linkedPages && loadState !== "loading" ? (
           // "Select a page to view it" is the hub's answer, and it is the wrong
           // one here: on the work item form there may be no page to select.
