@@ -176,11 +176,24 @@ describe("a route carried in the query", () => {
     expect(await withQueryRoute(host).getHash()).toBe("/Ecosystem/Power-Pages-Sites");
   });
 
-  it("is removed once read, so it cannot go stale behind in-app navigation", async () => {
+  it("wins when the hash is empty, as it can be after sign-in", async () => {
+    const host = service({ route: "/Home/Child" }, "");
+
+    expect(await withQueryRoute(host).getHash()).toBe("/Home/Child");
+  });
+
+  it("loses to a route in the hash, which is the page on screen", async () => {
+    // Someone edited the hash by hand; the query has not caught up yet.
+    const host = service({ route: "/Old page" }, "/New page");
+
+    expect(await withQueryRoute(host).getHash()).toBe("/New page");
+  });
+
+  it("is left in place when read, so the address bar stays shareable", async () => {
     const host = service({ route: "/Home" });
     await withQueryRoute(host).getHash();
 
-    expect(host.setQueryParams).toHaveBeenCalledWith({ route: "" });
+    expect(host.setQueryParams).not.toHaveBeenCalled();
   });
 
   it("falls back to the hash when there is none", async () => {
@@ -188,6 +201,36 @@ describe("a route carried in the query", () => {
 
     expect(await withQueryRoute(host).getHash()).toBe("/From the hash");
     expect(host.setQueryParams).not.toHaveBeenCalled();
+  });
+
+  // GitHub feedback: a URL copied from the address bar opened the home page in a
+  // browser that was not signed in yet. It held the route only in the hash.
+  it("is written with every navigation, so a copied address-bar URL survives sign-in", async () => {
+    const host = { ...service({}), setHash: vi.fn() };
+    await withQueryRoute(host).setHash("/Guides/Diagrams");
+
+    expect(host.setHash).toHaveBeenCalledWith("/Guides/Diagrams");
+    expect(host.setQueryParams).toHaveBeenCalledWith({ route: "/Guides/Diagrams" });
+  });
+
+  it("keeps the heading anchor in the query copy too", async () => {
+    const host = { ...service({}), setHash: vi.fn() };
+    await withQueryRoute(host).setHash("Guides/Diagrams&anchor=sequence");
+
+    expect(host.setQueryParams).toHaveBeenCalledWith({ route: "/Guides/Diagrams&anchor=sequence" });
+  });
+
+  it("still sets the hash when the host refuses the query", async () => {
+    const host = {
+      ...service({}),
+      setHash: vi.fn(),
+      setQueryParams: vi.fn(() => {
+        throw new Error("no");
+      }),
+    };
+    await withQueryRoute(host).setHash("/Home");
+
+    expect(host.setHash).toHaveBeenCalledWith("/Home");
   });
 
   it("falls back to the hash when the host cannot read the query", async () => {

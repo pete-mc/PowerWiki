@@ -58,10 +58,14 @@ browser keep it. A PowerWiki deep link (`...wiki#/Page`) therefore opened the
 wiki's home page the first time in a browser session, and worked the second time
 only because no redirect happened once signed in. The query string survives
 (`reply_to` includes it), so `buildHubPageUrl` writes the route to `?route=` as
-well as to the hash, and the hub host reads `route` first and removes it
-(`withQueryRoute` in `src/host/azureDevOpsWikiHost.ts`). Check the redirect with
+well as to the hash. The hub host also writes `?route=` alongside every hash it
+sets, so the URL in the address bar - what people actually copy - survives
+sign-in too; before it did, that URL held the route only in the hash, and
+opening it in a browser with no session showed the home page. Reading prefers a
+route in the hash (the page on screen) and falls back to `?route=` when sign-in
+has left `ctx=...` or nothing (`withQueryRoute` in
+`src/host/azureDevOpsWikiHost.ts`). Check the redirect with
 `curl -sD - -o /dev/null "https://dev.azure.com/<org>/<project>/_apps/hub/<id>?route=/x"`.
-URLs copied from the address bar still hold the route only in the hash.
 
 **Wiki search is a different service on a different host, and it reports
 trouble as success.** Search lives on `almsearch.dev.azure.com`, not
