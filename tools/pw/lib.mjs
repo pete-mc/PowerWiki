@@ -279,6 +279,17 @@ export async function deleteAttachments(context, paths, wikiName) {
 
 /** Navigates to a wiki page (by hash) and returns its mounted iframe. */
 export async function openWikiPage(page, hash, options) {
+  // Already on the hub: change the hash only, the same-document navigation a
+  // goto used to be. The hub now keeps `?route=` in the address too, so a goto
+  // to HUB + hash differs in the query and reloads the whole hub, and checks
+  // written for an in-place navigation then run against a half-loaded page.
+  const onHub = page.url().split(/[?#]/)[0] === HUB.split(/[?#]/)[0];
+  if (onHub && hash.startsWith("#")) {
+    await page.evaluate((value) => {
+      window.location.hash = value;
+    }, hash);
+    return powerWikiFrame(page, options);
+  }
   await page.goto(HUB + hash, { waitUntil: "domcontentloaded" });
   return powerWikiFrame(page, options);
 }
