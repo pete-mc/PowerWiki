@@ -1,3 +1,5 @@
+import { withMermaidLabelWrapFix } from "./mermaidLabelWrap";
+
 // Mermaid is large (the biggest slice of the main bundle), so it's loaded as a
 // separate async chunk the first time a diagram actually needs rendering, rather
 // than up front on every hub load. The chunk is fetched from the extension's own
@@ -168,7 +170,7 @@ async function renderMermaidNode(mermaid: MermaidApi, node: HTMLElement): Promis
 
   const id = `powerwiki-mermaid-${++diagramId}`;
   try {
-    const { svg, bindFunctions } = await mermaid.render(id, source);
+    const { svg, bindFunctions } = await withMermaidLabelWrapFix(() => mermaid.render(id, source));
     node.classList.remove("mermaid");
     node.classList.add("mermaid-rendered");
     node.innerHTML = svg;

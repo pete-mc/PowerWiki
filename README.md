@@ -137,7 +137,7 @@ The current implementation provides a working Power Wiki experience:
 - Searches the wiki from the page-tree rail: page titles match locally as you type, and page content comes from the same Azure DevOps Search service the built-in wiki uses. When an organization's index is still building, that service answers a valid query with zero results and a reason code — PowerWiki shows the reason rather than reporting that nothing matched.
 - Loads selected page Markdown from the standard Azure DevOps Wiki backing store.
 - Renders Markdown through the PowerWiki Markdown pipeline.
-- Renders Mermaid diagrams through the bundled Mermaid 12 runtime, including standard fenced blocks and Azure DevOps `::: mermaid` blocks. Diagrams follow the Azure DevOps light or dark theme and keep Mermaid's classic look and dagre layout, so existing pages draw as they did with Mermaid 11. A diagram can opt in to Mermaid 12's ELK layout or `neo` look in its own front matter (`config: { layout: elk, look: neo }`); the ELK engine is downloaded only when a diagram asks for it. Mermaid 12 needs a current browser (Safari 17.4 or later).
+- Renders Mermaid diagrams through the bundled Mermaid 12 runtime, including standard fenced blocks and Azure DevOps `::: mermaid` blocks. Diagrams follow the Azure DevOps light or dark theme and keep Mermaid's classic look and dagre layout, so existing pages draw as they did with Mermaid 11. A diagram can opt in to Mermaid 12's ELK layout or `neo` look in its own front matter (`config: { layout: elk, look: neo }`); the ELK engine is downloaded only when a diagram asks for it. Mermaid 12 needs a current browser (Safari 17.4 or later). Long node labels wrap the same way at any browser zoom or display scale: on its own, Mermaid wraps them only when they measure exactly its wrapping width, so at 90% zoom, for example, it left them on one line and cut them off.
 - Renders inline work item references such as `#1234` as Azure Boards badges that open the native work item form.
 - Renders embedded saved query tables written as `::: query-table <query-id> :::`, with a native Azure DevOps query link when hosted by Azure DevOps Services.
 - Opens a Monaco-powered Markdown editor from the page actions menu and saves page content back through the Azure DevOps Wiki API with ETag-based concurrency.
@@ -161,6 +161,20 @@ The current implementation provides a working Power Wiki experience:
 - Supports the Azure DevOps image-size suffix, `![alt](image.png =500x250)`.
 - Renders emoji shortcodes such as `:green_circle:` and `:tada:` — the full GitHub shortcode set, plus the emoji standardised since it was published (Unicode 15.1 and 16.0). ASCII emoticons (`:)`, `:/`) are deliberately not converted, so paths and ranges in technical pages stay as typed, and saving from the rich text editor keeps the shortcode in the file rather than replacing it with the character.
 - Resizable page tree rail (drag its edge, double-click to reset), and an editor that fills the available height.
+
+## Built-in Wiki refresh behavior
+
+PowerWiki and the built-in Wiki store pages in the same backing repository, but
+the built-in Wiki can keep its page tree in its own browser cache. If a page is
+added elsewhere, for example in PowerWiki in another tab or by another person,
+someone with the built-in Wiki already open may need to refresh it to see the
+new page. This also happens for pages added through the Azure DevOps REST API.
+On Azure DevOps Server, this was also observed after switching between the two
+Wiki hubs in one tab; on Services, the new page appeared when returning to the
+built-in Wiki through the project menu.
+PowerWiki cannot trigger this selectively: the native Wiki is a separate Azure
+DevOps hub outside the extension iframe, and Azure DevOps provides no supported
+page-tree cache-invalidation API.
 
 ## Word export templates
 
