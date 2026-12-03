@@ -346,12 +346,26 @@ function pageLayoutService(): Promise<IHostPageLayoutService | undefined> {
  * query route is used when the hash holds none - after sign-in it holds
  * `ctx=...` or nothing.
  *
+ * The cost, measured on Services: when Back or Forward changes the query as well
+ * as the hash, Azure DevOps no longer calls `onHashChanged`. The address changes
+ * and the page does not. So while the page is visible the hash is also polled
+ * (`HASH_POLL_MS`), and a change nobody reported is delivered as if it had been.
+ * Each change is delivered once, whichever source sees it first, and a poll
+ * that was in flight across one of our own `setHash` calls is discarded, so it
+ * cannot pull the user back to the page they just left.
+ *
  * Exported for tests.
  */
 export function withQueryRoute(service: IHostNavigationService): WikiHostNavigation {
+  // The hash as last set, read or delivered; compared without the `#`.
+  let knownHash: string | undefined;
+  // Bumped on every setHash, so a poll can tell it raced one.
+  let generation = 0;
+
   return {
     async getHash() {
       const hash = await service.getHash();
+      knownHash = hash;
       if (isRouteHash(hash)) {
         return hash;
       }
@@ -359,6 +373,8 @@ export function withQueryRoute(service: IHostNavigationService): WikiHostNavigat
       return params?.[HUB_ROUTE_PARAM] || hash;
     },
     async setHash(hash) {
+      generation += 1;
+      knownHash = hash;
       service.setHash(hash);
       try {
         service.setQueryParams({ [HUB_ROUTE_PARAM]: hash.startsWith("/") ? hash : `/${hash}` });
@@ -367,9 +383,50 @@ export function withQueryRoute(service: IHostNavigationService): WikiHostNavigat
         // copied URL opened before signing in would miss the page.
       }
     },
-    onHashChanged: (callback) => service.onHashChanged(callback),
+    onHashChanged(callback) {
+      const deliver = (hash: string) => {
+        if (sameHash(hash, knownHash)) {
+          return;
+        }
+        knownHash = hash;
+        callback(hash);
+      };
+      service.onHashChanged(deliver);
+
+      let polling = false;
+      setInterval(() => {
+        if (polling || document.visibilityState === "hidden") {
+          return;
+        }
+        polling = true;
+        const started = generation;
+        Promise.resolve(service.getHash())
+          .then((hash) => {
+            if (generation === started) {
+              deliver(hash);
+            }
+          })
+          .catch(() => {
+            // The next tick tries again.
+          })
+          .finally(() => {
+            polling = false;
+          });
+      }, HASH_POLL_MS);
+    },
     setDocumentTitle: (title) => service.setDocumentTitle(title)
   };
+}
+
+/**
+ * How often the hub re-reads the host hash while visible (see `withQueryRoute`).
+ * Short enough that Back feels immediate; one cheap message to the host each.
+ */
+export const HASH_POLL_MS = 500;
+
+function sameHash(a: string | undefined, b: string | undefined): boolean {
+  const strip = (value: string | undefined) => (value ?? "").replace(/^#/, "");
+  return strip(a) === strip(b);
 }
 
 /** A PowerWiki route (`/Page`, `/wikis/...`), not empty or sign-in's `ctx=...`. */

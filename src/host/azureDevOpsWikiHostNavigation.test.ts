@@ -10,7 +10,7 @@
 // Nothing in the types says any of that, and the failure is silent and remote
 // from its cause, so the rule is pinned here rather than left to the comment.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getService = vi.fn();
 
@@ -21,7 +21,7 @@ vi.mock("azure-devops-extension-sdk", () => ({
 const NAVIGATION_SERVICE = "ms.vss-features.host-navigation-service";
 const LOCATION_SERVICE = "ms.vss-features.location-service";
 
-const { AzureDevOpsWikiHost, buildAzureDevOpsHubUrl, collectionUriFromAssetUrl, withQueryRoute } = await import("./azureDevOpsWikiHost");
+const { AzureDevOpsWikiHost, buildAzureDevOpsHubUrl, collectionUriFromAssetUrl, HASH_POLL_MS, withQueryRoute } = await import("./azureDevOpsWikiHost");
 
 const CONTEXT = {
   organizationName: "org",
@@ -237,5 +237,131 @@ describe("a route carried in the query", () => {
     const host = { ...service({}, "/From the hash"), getQueryParams: undefined };
 
     expect(await withQueryRoute(host).getHash()).toBe("/From the hash");
+  });
+});
+
+// Measured on Services: once the route is in the query as well as the hash,
+// Back and Forward change both, and Azure DevOps stops calling onHashChanged.
+// The address moved and the page did not. The hub polls the hash to make up
+// for it, and must neither miss a change nor invent one.
+describe("Back and Forward with the route in the query", () => {
+  function hub(initial: string) {
+    let current = initial;
+    let hostListener: ((hash: string) => void) | undefined;
+    const pending: Array<(hash: string) => void> = [];
+    let deferReads = false;
+    const service = {
+      ...navigationService,
+      getHash: vi.fn(() =>
+        deferReads ? new Promise<string>((resolve) => pending.push(resolve)) : Promise.resolve(current)
+      ),
+      getQueryParams: vi.fn(() => Promise.resolve({})),
+      setHash: vi.fn((hash: string) => {
+        current = hash;
+      }),
+      setQueryParams: vi.fn(),
+      onHashChanged: vi.fn((listener: (hash: string) => void) => {
+        hostListener = listener;
+      }),
+    } as any;
+    return {
+      service,
+      /** The browser moves the address without telling the extension (Back). */
+      back(to: string) {
+        current = to;
+      },
+      /** The host does report a change (a hash-only edit, say). */
+      hostReports(to: string) {
+        current = to;
+        hostListener?.(to);
+      },
+      deferReads(on: boolean) {
+        deferReads = on;
+      },
+      /** Answers the oldest deferred read with what the hash was when asked. */
+      answer(hash: string) {
+        pending.shift()?.(hash);
+      },
+    };
+  }
+
+  const tick = async (ms = HASH_POLL_MS) => {
+    await vi.advanceTimersByTimeAsync(ms);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("follows Back when the host does not report it", async () => {
+    const h = hub("/Home");
+    const navigation = withQueryRoute(h.service);
+    const changed = vi.fn();
+    navigation.onHashChanged(changed);
+    await navigation.setHash("/PowerWiki%20Showcase");
+
+    h.back("/Home");
+    await tick();
+
+    expect(changed).toHaveBeenCalledWith("/Home");
+  });
+
+  it("does not report its own navigation back to the app", async () => {
+    const h = hub("/Home");
+    const navigation = withQueryRoute(h.service);
+    const changed = vi.fn();
+    navigation.onHashChanged(changed);
+
+    await navigation.setHash("/Guides");
+    await tick(HASH_POLL_MS * 4);
+
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("reports a change once when both the host and the poll see it", async () => {
+    const h = hub("/Home");
+    const navigation = withQueryRoute(h.service);
+    const changed = vi.fn();
+    navigation.onHashChanged(changed);
+    await navigation.getHash();
+
+    h.hostReports("/Guides");
+    await tick(HASH_POLL_MS * 3);
+
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledWith("/Guides");
+  });
+
+  it("drops a poll that was in flight across a navigation, so it cannot undo it", async () => {
+    const h = hub("/Home");
+    const navigation = withQueryRoute(h.service);
+    const changed = vi.fn();
+    navigation.onHashChanged(changed);
+    await navigation.getHash();
+
+    h.deferReads(true);
+    await tick(); // a poll asks while the page is still /Home ...
+    await navigation.setHash("/Guides"); // ... the user moves on ...
+    h.answer("/Home"); // ... and the stale answer arrives.
+    await tick(0);
+
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("does not poll while the page is hidden", async () => {
+    const h = hub("/Home");
+    const navigation = withQueryRoute(h.service);
+    navigation.onHashChanged(vi.fn());
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    h.service.getHash.mockClear();
+
+    await tick(HASH_POLL_MS * 4);
+
+    expect(h.service.getHash).not.toHaveBeenCalled();
+    visibility.mockRestore();
   });
 });
