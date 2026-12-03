@@ -8,6 +8,9 @@ connection, no sign-in, no PAT — everything comes from the files on disk and
 The Explorer is the page tree. Click a Markdown file that belongs to a wiki and
 it opens as a rendered page instead of raw text.
 
+Requires VS Code 1.97 or later. Earlier releases ignore the request to open a
+page in the reusable preview tab, so browsing would leave a tab per page.
+
 > **Working in Azure DevOps too?** [**PowerWiki for Azure DevOps**](https://marketplace.visualstudio.com/items?itemName=dataversepowertools.powerwiki) is
 > the companion extension: the same rendering, editing and export, as a hub next
 > to the built-in wiki — plus comments, follow, and live Azure Boards work item

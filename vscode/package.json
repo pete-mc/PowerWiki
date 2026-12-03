@@ -10,7 +10,7 @@
     "url": "https://github.com/pete-mc/PowerWiki.git"
   },
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.97.0"
   },
   "categories": [
     "Other",
