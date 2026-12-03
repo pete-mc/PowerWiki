@@ -34,6 +34,7 @@ const ARTIFACTS = path.join(REPO_ROOT, "tools", "e2e", "artifacts");
 const PORT = Number(process.env.PW_E2E_PORT ?? 3123);
 const BASE = `http://127.0.0.1:${PORT}`;
 const HEADLESS = process.env.PW_E2E_HEADED !== "1";
+const CHANNEL = process.env.PW_E2E_CHANNEL;
 
 const results = [];
 let failures = 0;
@@ -77,7 +78,9 @@ async function main() {
   const consoleErrors = [];
   page.on("console", (message) => {
     if (message.type() === "error") {
-      consoleErrors.push(message.text());
+      // A failed load's text has no URL; its location does (Edge asks for
+      // /favicon.ico, which the sandbox server refuses).
+      consoleErrors.push(`${message.text()} ${message.location().url ?? ""}`.trim());
     }
   });
   page.on("pageerror", (error) => consoleErrors.push(String(error)));
@@ -88,6 +91,12 @@ async function main() {
     await page.waitForSelector(".powerwiki-shell", { timeout: 30_000 });
 
     await runSuite(page);
+
+    // Mermaid wraps a long label only when it measures exactly its wrapping
+    // width. At a fractional device scale (90% zoom, some display scaling) it
+    // measured a hair under, skipped the wrap, and cut the text off. A real
+    // device scale is a browser launch flag, so this needs its own browser.
+    await test("Mermaid labels are not cut off at 90% scale", () => checkMermaidLabelsAtScale(0.9));
 
     await test("no uncaught errors were logged while doing all that", () => {
       // Filter the noise a local static server produces (favicon, source maps)
@@ -408,6 +417,36 @@ async function runSuite(page) {
   });
 }
 
+/** Opens the Diagrams page at a forced device scale and measures every label. */
+async function checkMermaidLabelsAtScale(scale) {
+  const scaled = await launchBrowser([`--force-device-scale-factor=${scale}`]);
+  try {
+    const page = await scaled.newPage({ viewport: { width: 1400, height: 900 } });
+    await page.goto(`${BASE}/dist/sandbox.html?latency=40`, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector(".powerwiki-shell", { timeout: 30_000 });
+    await expandTree(page, "Guides");
+    await openPage(page, "Diagrams", "/Guides/Diagrams");
+    await page.waitForFunction(
+      () => document.querySelectorAll(".markdown-preview pre.mermaid-rendered svg").length >= 3,
+      undefined,
+      { timeout: 60_000 }
+    );
+
+    const clipped = await page.evaluate(() =>
+      [...document.querySelectorAll(".markdown-preview pre.mermaid-rendered foreignObject")].flatMap((box) => {
+        const label = box.firstElementChild;
+        const text = (label?.textContent ?? "").trim();
+        const width = box.width.baseVal.value;
+        // scrollWidth is whole pixels, so allow one for rounding.
+        return text && label.scrollWidth > width + 1 ? [`"${text}" needs ${label.scrollWidth}px, has ${width}px`] : [];
+      })
+    );
+    assert(clipped.length === 0, `labels cut off: ${clipped.join("; ")}`);
+  } finally {
+    await scaled.close();
+  }
+}
+
 /** A page link in the tree, by its visible label. */
 function treeLink(page, label) {
   return page.locator(".wiki-page-tree-link").filter({ hasText: label }).first();
@@ -529,8 +568,13 @@ function startServer() {
  * a version-namespaced Playwright build is what several projects can share
  * without fighting over one apt-managed browser.
  */
-async function launchBrowser() {
-  const options = { headless: HEADLESS, args: ["--no-sandbox", "--disable-gpu"] };
+async function launchBrowser(extraArgs = []) {
+  const options = { headless: HEADLESS, args: ["--no-sandbox", "--disable-gpu", ...extraArgs] };
+  // An installed browser instead, e.g. PW_E2E_CHANNEL=msedge where the
+  // Playwright build cannot run.
+  if (CHANNEL) {
+    options.channel = CHANNEL;
+  }
   try {
     return await chromium.launch(options);
   } catch (error) {

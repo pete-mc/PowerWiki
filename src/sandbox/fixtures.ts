@@ -117,6 +117,25 @@ flowchart LR
   Canary -.->|fails| Dev
 \`\`\`
 
+## Long labels
+
+\`\`\`mermaid
+flowchart LR
+  Start[Reviews complete] --> Draft[Draft summary<br/>gathered from reviewers]
+  Draft --> Attach[Attach conditions<br/>standard and custom]
+  Attach --> Outcome[/Proposed outcome<br/>recorded/]
+  Outcome --> Decide{Decision}
+  Outcome --> Sign[/Sign-off in the<br/>approvals system/]
+  Sign --> Decide
+  Sign -.->|Returned| Draft
+  Decide -->|Approved or Declined| Close[Lock records and<br/>update the request]
+  Close --> Done[Finalised]
+  classDef step fill:#cce5ff,stroke:#5b9bd5
+  classDef gate fill:#e5dcf5,stroke:#8e7cc3
+  class Start,Draft,Attach,Close,Done step
+  class Outcome,Sign gate
+\`\`\`
+
 ## Sequence
 
 \`\`\`mermaid
