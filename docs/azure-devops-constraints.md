@@ -67,6 +67,18 @@ has left `ctx=...` or nothing (`withQueryRoute` in
 `src/host/azureDevOpsWikiHost.ts`). Check the redirect with
 `curl -sD - -o /dev/null "https://dev.azure.com/<org>/<project>/_apps/hub/<id>?route=/x"`.
 
+**Once the route is in the query, Back and Forward stop reaching the
+extension.** Measured on Services (#138): `setQueryParams` replaces the current
+history entry's query (one entry per navigation, not two), but when Back or
+Forward changes the query *and* the hash, the host does not call
+`onHashChanged`. The address moves and the page does not; with the route in the
+hash alone (public 1.10.3) Back worked. `withQueryRoute` therefore also polls
+`getHash()` every 500 ms while the page is visible, delivers each change once
+whichever source sees it first, and discards a poll that crossed one of its own
+`setHash` calls. A hash changed outside PowerWiki leaves the query behind, so
+delivering a change also rewrites `?route=` (#139). `pw:verify` checks one Back
+press, the query after Back, and a copied URL with its hash dropped.
+
 **Wiki search is a different service on a different host, and it reports
 trouble as success.** Search lives on `almsearch.dev.azure.com`, not
 `dev.azure.com`, and `azure-devops-extension-api` ships no Search client — hence
