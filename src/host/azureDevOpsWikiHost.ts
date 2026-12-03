@@ -376,12 +376,7 @@ export function withQueryRoute(service: IHostNavigationService): WikiHostNavigat
       generation += 1;
       knownHash = hash;
       service.setHash(hash);
-      try {
-        service.setQueryParams({ [HUB_ROUTE_PARAM]: hash.startsWith("/") ? hash : `/${hash}` });
-      } catch {
-        // The hash is set, so the page and in-session links are right; only a
-        // copied URL opened before signing in would miss the page.
-      }
+      writeQueryRoute(service, hash);
     },
     onHashChanged(callback) {
       const deliver = (hash: string) => {
@@ -389,6 +384,13 @@ export function withQueryRoute(service: IHostNavigationService): WikiHostNavigat
           return;
         }
         knownHash = hash;
+        // A hash changed outside PowerWiki (edited by hand, say) leaves the
+        // query on the previous page, and a URL copied then would open that
+        // page after sign-in. Bring the query into line; it replaces the
+        // current history entry's query and adds no entry.
+        if (isRouteHash(hash)) {
+          writeQueryRoute(service, hash);
+        }
         callback(hash);
       };
       service.onHashChanged(deliver);
@@ -423,6 +425,16 @@ export function withQueryRoute(service: IHostNavigationService): WikiHostNavigat
  * Short enough that Back feels immediate; one cheap message to the host each.
  */
 export const HASH_POLL_MS = 500;
+
+function writeQueryRoute(service: IHostNavigationService, hash: string): void {
+  const route = hash.replace(/^#/, "");
+  try {
+    service.setQueryParams({ [HUB_ROUTE_PARAM]: route.startsWith("/") ? route : `/${route}` });
+  } catch {
+    // The hash is set, so the page and in-session links are right; only a
+    // copied URL opened before signing in would miss the page.
+  }
+}
 
 function sameHash(a: string | undefined, b: string | undefined): boolean {
   const strip = (value: string | undefined) => (value ?? "").replace(/^#/, "");

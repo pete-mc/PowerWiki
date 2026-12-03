@@ -352,6 +352,18 @@ describe("Back and Forward with the route in the query", () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
+  it("brings the query into line with a hash changed outside PowerWiki", async () => {
+    const h = hub("/Home");
+    const navigation = withQueryRoute(h.service);
+    navigation.onHashChanged(vi.fn());
+    await navigation.getHash();
+
+    h.hostReports("/Guides"); // the hash edited by hand in the address bar
+    await tick(0);
+
+    expect(h.service.setQueryParams).toHaveBeenLastCalledWith({ route: "/Guides" });
+  });
+
   it("does not poll while the page is hidden", async () => {
     const h = hub("/Home");
     const navigation = withQueryRoute(h.service);
