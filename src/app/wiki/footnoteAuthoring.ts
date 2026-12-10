@@ -1,16 +1,8 @@
 import MarkdownIt from "markdown-it";
-import { footnote, type FootNoteEnv } from "@mdit/plugin-footnote";
+import type { FootNoteEnv } from "@mdit/plugin-footnote";
+import { namedFootnotes } from "../../rendering/namedFootnotes";
 
-const parser = new MarkdownIt().use(footnote);
-
-/** Inline notes and their preview numbers, in reference order. */
-export function inlineFootnotes(markdown: string): Array<{ number: number; content: string }> {
-  const env: FootNoteEnv = {};
-  parser.parse(markdown, env);
-  return (env.footnotes?.list ?? []).flatMap((note, index) =>
-    !note.label && typeof note.content === "string" ? [{ number: index + 1, content: note.content }] : []
-  );
-}
+const parser = new MarkdownIt().use(namedFootnotes);
 
 /** Display numbers in the same order as the rendered preview. */
 export function footnoteNumbers(markdown: string): Map<string, number> {
@@ -31,10 +23,17 @@ export function nextFootnoteLabel(markdown: string): string {
   return String(number);
 }
 
+/** Add enough line breaks to separate a new definition from the inserted reference. */
+export function footnoteDefinitionSeparator(markdown: string, referenceOffset: number, eol: string): string {
+  const blankLine = eol.repeat(2);
+  const tail = markdown.slice(Math.max(referenceOffset, markdown.length - blankLine.length));
+  if (tail.endsWith(blankLine)) return "";
+  return tail.endsWith(eol) ? eol : blankLine;
+}
+
 /** Existing definitions offered for reuse, in document order. */
 export function footnoteLabels(markdown: string): string[] {
   const env: FootNoteEnv = {};
   parser.parse(markdown, env);
   return Object.keys(env.footnotes?.refs ?? {}).map((key) => key.slice(1));
 }
-

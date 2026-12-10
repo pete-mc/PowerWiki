@@ -12,6 +12,11 @@ describe("createMarkdownRenderer", () => {
     expect(html).toContain('href="#footnote-ref1:1"');
     expect(html).toContain("<strong>note</strong>");
   });
+  it("renders caret-bracket text literally", () => {
+    const html = md.render("Match with ^[a-z]+$");
+    expect(html).toContain(">Match with ^[a-z]+$</p>");
+    expect(html).not.toContain("footnote");
+  });
   it("adds slugged anchor ids to headings", () => {
     const html = md.render("# Hello World");
     expect(html).toContain('<h1 id="hello-world"');

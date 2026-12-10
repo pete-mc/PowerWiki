@@ -6,7 +6,7 @@ import { adoImageSizePlugin } from "../../rendering/adoImageSizePlugin";
 import { MENTION_ATTR, MENTION_SELECTOR, adoMentionsPlugin } from "../../rendering/adoMentionsPlugin";
 import { createRichTextTurndown, pendingFootnoteDefinitions, richTextMarkdown } from "./richTextTurndown";
 import { editableFootnotes, FOOTNOTE_PENDING_DEFINITION_ATTR, FOOTNOTE_SOURCE_ATTR, updateEditableFootnoteNumbers } from "./editableFootnotes";
-import { footnoteLabels, footnoteNumbers, inlineFootnotes, nextFootnoteLabel } from "./footnoteAuthoring";
+import { footnoteLabels, footnoteNumbers, nextFootnoteLabel } from "./footnoteAuthoring";
 import { resizedSize, type ImageSize, type ResizeHandle } from "./imageResize";
 import { editableEmojiPlugin } from "../../rendering/emojiPlugin";
 import { looseHeadingsPlugin } from "../../rendering/looseHeadingsPlugin";
@@ -116,9 +116,8 @@ export function WikiRichTextEditor({
   const [uploadError, setUploadError] = useState<string>();
   const [footnoteOpen, setFootnoteOpen] = useState(false);
   const [pendingFootnotes, setPendingFootnotes] = useState<readonly string[]>([]);
-  const [editingFootnote, setEditingFootnote] = useState<{ node: HTMLElement; source: string; text: string; inline: boolean } | null>(null);
+  const [editingFootnote, setEditingFootnote] = useState<{ node: HTMLElement; source: string; text: string } | null>(null);
   const [footnoteEditError, setFootnoteEditError] = useState("");
-  const inlineNotes = useMemo(() => value.includes("^[") ? inlineFootnotes(value) : [], [value]);
   const pendingNumbers = useMemo(
     () => pendingFootnotes.length > 0 ? footnoteNumbers(value) : new Map<string, number>(),
     [value, pendingFootnotes.length]
@@ -288,11 +287,10 @@ export function WikiRichTextEditor({
     if (disabled) return;
     let source: string;
     try { source = decodeURIComponent(node.getAttribute(FOOTNOTE_SOURCE_ATTR) ?? ""); } catch { return; }
-    const inline = source.startsWith("^[");
     const match = /^\[\^[^\]\s]+\]:[ \t]?/.exec(source);
-    if (!inline && !match) return;
+    if (!match) return;
     setFootnoteEditError("");
-    setEditingFootnote({ node, source, inline, text: inline ? source.slice(2, -1) : source.slice(match![0].length).replace(/^ {4}/gm, "") });
+    setEditingFootnote({ node, source, text: source.slice(match[0].length).replace(/^ {4}/gm, "") });
   }
 
   function saveFootnoteEdit() {
@@ -300,16 +298,12 @@ export function WikiRichTextEditor({
     const editor = editorRef.current;
     if (!edit || !editor || !editor.contains(edit.node)) return;
     const prefix = /^\[\^[^\]\s]+\]:[ \t]?/.exec(edit.source)?.[0] ?? "";
-    const originalText = edit.inline ? edit.source.slice(2, -1) : edit.source.slice(prefix.length).replace(/^ {4}/gm, "");
+    const originalText = edit.source.slice(prefix.length).replace(/^ {4}/gm, "");
     if (edit.text === originalText) { setEditingFootnote(null); return; }
-    const source = edit.inline ? `^[${edit.text}]` : prefix + edit.text.replace(/\r?\n/g, "\n    ");
-    if (edit.inline && (inlineFootnotes(source)[0]?.content !== edit.text || source.includes("\n"))) {
-      setFootnoteEditError("Inline footnotes must fit on one line and use balanced brackets.");
-      return;
-    }
+    const source = prefix + edit.text.replace(/\r?\n/g, "\n    ");
     const template = document.createElement("template");
-    template.innerHTML = edit.inline ? renderer.renderInline(source) : renderer.render(source);
-    const replacement = template.content.querySelector(edit.inline ? ".wiki-richtext-footnote-ref" : ".wiki-richtext-footnote");
+    template.innerHTML = renderer.render(source);
+    const replacement = template.content.querySelector(".wiki-richtext-footnote");
     if (!replacement) { setFootnoteEditError("Could not update this footnote."); return; }
     edit.node.replaceWith(replacement);
     syncMarkdownFromDom();
@@ -1086,16 +1080,6 @@ export function WikiRichTextEditor({
       {pendingFootnotes.length > 0 ? (
         <div className={editorRef.current?.querySelector(".wiki-richtext-footnote") ? "wiki-richtext-pending-footnotes has-existing-footnotes" : "wiki-richtext-pending-footnotes"} aria-label="New footnotes">
           {pendingFootnotes.map((definition) => <div key={definition}>{definition.replace(/^\[\^([^\]\s]+)\]:[ \t]?/, (_match, label: string) => `[${pendingNumbers.get(label) ?? label}] `)}</div>)}
-        </div>
-      ) : null}
-      {inlineNotes.length > 0 ? (
-        <div className={editorRef.current?.querySelector(".wiki-richtext-footnote") || pendingFootnotes.length ? "wiki-richtext-pending-footnotes has-existing-footnotes" : "wiki-richtext-pending-footnotes"} aria-label="Inline footnotes">
-          {inlineNotes.map((note, index) => <div key={index}>[{note.number}] <span dangerouslySetInnerHTML={{ __html: renderer.renderInline(note.content) }} /> <button className="wiki-richtext-footnote-edit" type="button" disabled={disabled} onClick={() => {
-            const nodes = Array.from(editorRef.current?.querySelectorAll<HTMLElement>(`.wiki-richtext-footnote-ref[${FOOTNOTE_SOURCE_ATTR}]`) ?? []).filter((node) => {
-              try { return decodeURIComponent(node.getAttribute(FOOTNOTE_SOURCE_ATTR) ?? "").startsWith("^["); } catch { return false; }
-            });
-            if (nodes[index]) openFootnoteEditor(nodes[index]);
-          }}>Edit</button></div>)}
         </div>
       ) : null}
       {editingFootnote ? (

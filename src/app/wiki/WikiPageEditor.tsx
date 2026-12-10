@@ -15,7 +15,7 @@ import {
 import { diagramMarkdown } from "../../drawio/drawioDiagram";
 import type { WikiAttachment } from "../../wiki/WikiPage";
 import { MERMAID_SNIPPETS } from "./mermaidSnippets";
-import { footnoteLabels, nextFootnoteLabel } from "./footnoteAuthoring";
+import { footnoteDefinitionSeparator, footnoteLabels, nextFootnoteLabel } from "./footnoteAuthoring";
 import { formatEditorLoadError, loadMonaco, type MonacoApi } from "./monacoLoader";
 import { registerMentionCompletions, setMentionSearchHandler, type MentionSearch } from "./mentionCompletions";
 import { registerSlashCommands, setDiagramCommandHandler } from "./slashCommands";
@@ -128,8 +128,9 @@ export function WikiPageEditor({ disabled, onChange, onCreateDiagram, onListAtta
     const end = selection.getEndPosition();
     const offset = model.getOffsetAt(end);
     const endOfDocument = model.getPositionAt(source.length);
-    const separator = source.endsWith("\n\n") ? "" : source.endsWith("\n") ? "\n" : "\n\n";
-    const definition = existingLabel ? "" : `${separator}[^${label}]: Footnote text\n`;
+    const eol = model.getEOL();
+    const separator = footnoteDefinitionSeparator(source, offset, eol);
+    const definition = existingLabel ? "" : `${separator}[^${label}]: Footnote text${eol}`;
     const insertRange = new monaco.Range(end.lineNumber, end.column, end.lineNumber, end.column);
     const endRange = new monaco.Range(endOfDocument.lineNumber, endOfDocument.column, endOfDocument.lineNumber, endOfDocument.column);
     editor.pushUndoStop();

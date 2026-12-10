@@ -502,11 +502,13 @@ try {
     const restored = await frame.evaluate(() => window.monaco.editor.getModels()[0].getValue());
     check(restored.includes("Reference[^note]") && restored.includes("[^note]: A canary footnote.") && restored.includes("Updated"), "footnote Markdown survives rich-text editing");
     check(restored.includes("[^1][^1]") && restored.includes("[^1]: Rich text note"), "rich-text toolbar creates and reuses footnotes");
-    await frame.evaluate(() => window.monaco.editor.getModels()[0].setValue("# Notes\n\nNamed[^n] inline^[Inline note] repeated[^n].\n\n[^n]: Original note"));
+    await frame.evaluate(() => window.monaco.editor.getModels()[0].setValue("# Notes\n\nNamed[^n] repeated[^n]. [^caret](https://example.com). Match with ^[a-z]+$.\n\n[^n]: Original note\nContinuation line.\n\nSeparate paragraph."));
     await frame.selectOption(".wiki-editor-mode-select", "richText");
-    await frame.waitForSelector('[aria-label="Inline footnotes"]');
+    await frame.waitForSelector(".wiki-richtext-editor .wiki-richtext-footnote");
     const numbers = await frame.locator(".wiki-richtext-editor .wiki-richtext-footnote-ref").allInnerTexts();
-    check(JSON.stringify(numbers) === JSON.stringify(["[1]", "[2]", "[1:1]"]) && (await frame.locator('[aria-label="Inline footnotes"]').innerText()).includes("Inline note"), "rich text displays inline and repeated footnotes with preview numbers");
+    check(JSON.stringify(numbers) === JSON.stringify(["[1]", "[1:1]"]) && (await frame.locator(".wiki-richtext-editor").innerText()).includes("Match with ^[a-z]+$"), "rich text displays repeated footnotes and keeps caret-bracket text literal");
+    const wrappedNote = await frame.locator(".wiki-richtext-footnote").innerText();
+    check(wrappedNote.includes("Continuation line.") && !wrappedNote.includes("Separate paragraph."), "rich text keeps a wrapped continuation inside its footnote");
     await frame.locator(".wiki-richtext-editor h1").click();
     await page.keyboard.press("End");
     await page.keyboard.type(" before");
@@ -535,30 +537,27 @@ try {
     await page.keyboard.type(" continuation");
     check((await paragraph.innerText()).includes("continuation"), "undo restores the caret in the original paragraph");
     await page.keyboard.press("Control+z");
-    await frame.locator('[aria-label="Inline footnotes"]').getByRole("button", { name: "Edit" }).click();
-    await frame.getByLabel("Footnote text (Markdown)").fill("Updated inline");
-    await frame.getByRole("button", { name: "Apply" }).click();
     await frame.selectOption(".wiki-editor-mode-select", "splitCode");
     await frame.waitForSelector(".wiki-editor-split-pane-code .monaco-editor", { timeout: 30000 });
     const edited = await frame.evaluate(() => window.monaco.editor.getModels()[0].getValue());
-    check(edited.includes("[^n]: Updated note") && edited.includes("^[Updated inline]") && edited.includes("repeated[^n]"), "rich text edits named and inline footnotes without losing repeated references");
+    check(edited.includes("[^n]: Updated note") && edited.includes("repeated[^n]") && edited.includes("[^caret](https://example.com)") && edited.includes("Separate paragraph."), "rich text edits named footnotes and preserves repeated references, caret links and body text");
     await frame.evaluate(() => {
       const model = window.monaco.editor.getModels()[0];
-      model.setValue("Canary text");
+      model.setValue("Canary text\n\n");
       window.monaco.editor.getEditors()[0].setPosition(model.getPositionAt(model.getValueLength()));
     });
     await frame.click('button[title="Insert a footnote"]');
     await frame.getByRole("menuitem", { name: "New footnote" }).click();
     const inserted = await frame.evaluate(() => window.monaco.editor.getModels()[0].getValue());
-    check(inserted.includes("Canary text[^1]") && inserted.includes("[^1]: Footnote text"), "footnote toolbar inserts a reference and definition");
+    check(inserted.replaceAll("\r\n", "\n") === "Canary text\n\n[^1]\n\n[^1]: Footnote text\n", "footnote toolbar inserts a separate definition at the end of the document");
     await frame.evaluate(() => {
       const model = window.monaco.editor.getModels()[0];
-      window.monaco.editor.getEditors()[0].setPosition({ lineNumber: 1, column: model.getLineMaxColumn(1) });
+      window.monaco.editor.getEditors()[0].setPosition({ lineNumber: 3, column: model.getLineMaxColumn(3) });
     });
     await frame.click('button[title="Insert a footnote"]');
     await frame.getByRole("menuitem", { name: "Reference 1" }).click();
     const reused = await frame.evaluate(() => window.monaco.editor.getModels()[0].getValue());
-    check(reused.includes("Canary text[^1][^1]") && (reused.match(/\[\^1\]:/g) ?? []).length === 1, "footnote toolbar reuses the existing definition");
+    check(reused.includes("[^1][^1]") && (reused.match(/\[\^1\]:/g) ?? []).length === 1, "footnote toolbar reuses the existing definition");
   } catch (error) {
     check(false, `footnote verification failed: ${error.message}`);
     await frame.selectOption(".wiki-editor-mode-select", "splitCode").catch(() => {});

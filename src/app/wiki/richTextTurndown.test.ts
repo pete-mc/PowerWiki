@@ -21,6 +21,15 @@ const mentionChip = (id: string, name: string) =>
   `<span class="powerwiki-mention" ${MENTION_ATTR}="${id}">@${name}</span>`;
 
 describe("footnotes", () => {
+  it("round-trips an ordinary link whose label starts with a caret", () => {
+    const source = "See [^caret](https://example.com) and a note[^caret].\n\n[^caret]: Note.";
+    const editor = document.createElement("div");
+    editor.innerHTML = footnoteRenderer.render(source);
+    expect(editor.querySelector("a")?.getAttribute("href")).toBe("https://example.com");
+    expect(editor.querySelectorAll(".wiki-richtext-footnote-ref")).toHaveLength(1);
+    expect(turndown.turndown(editor.innerHTML)).toBe(source);
+  });
+
   it("shows readable references and formatted notes while preserving their source", () => {
     const source = "Text[^detail] and again[^detail].\n\n[^detail]: A **bold** note.";
     const editor = document.createElement("div");
@@ -71,9 +80,22 @@ describe("footnotes", () => {
     const source = "Text[^a] again[^a].\n\n[^a]: First **note**.\n\n    Second paragraph.\n\nAfter.";
     expect(turndown.turndown(footnoteRenderer.render(source))).toBe(source);
   });
-  it("preserves inline and unreferenced notes", () => {
-    const source = "Inline^[a note] and unfinished[^missing].\n\n[^unused]: Definition.";
+  it("preserves unreferenced notes and unfinished references", () => {
+    const source = "Unfinished[^missing].\n\n[^unused]: Definition.";
     expect(turndown.turndown(footnoteRenderer.render(source))).toBe(source);
+  });
+  it("renders caret-bracket text literally", () => {
+    expect(footnoteRenderer.render("Match with ^[a-z]+$")).toBe("<p>Match with ^[a-z]+$</p>\n");
+  });
+  it("keeps lazy continuation lines inside a wrapped definition on save", () => {
+    const source = "Text[^a].\n\n[^a]: First line.\nWrapped onto another line.\n\n    Second note paragraph.\n\nA separate body paragraph.";
+    const editor = document.createElement("div");
+    editor.innerHTML = footnoteRenderer.render(source);
+    const note = editor.querySelector(".wiki-richtext-footnote");
+    expect(note?.textContent).toContain("Wrapped onto another line.");
+    expect(note?.textContent).toContain("Second note paragraph.");
+    expect(note?.textContent).not.toContain("A separate body paragraph.");
+    expect(turndown.turndown(editor.innerHTML)).toBe(source);
   });
   it("leaves examples in code blocks unchanged", () => {
     const source = "```md\n[^a]: code\n```";
