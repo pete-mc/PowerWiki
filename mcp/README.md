@@ -179,6 +179,41 @@ A tool whose requirement is missing is not offered. Exports are written to your
 Downloads folder unless the call names a path or `POWERWIKI_MCP_EXPORT_DIR` is
 set.
 
+## Skills and prompts
+
+The package carries six **agent skills**: how to do wiki work well, not just
+the ability to do it.
+
+| Skill | For |
+| --- | --- |
+| `powerwiki-conventions` | Paths, links, attachments, Mermaid, `[[_TOC_]]`, work items, query tables, mentions, callouts, maths |
+| `powerwiki-write-page` | Placing, structuring, checking and saving a page without overwriting anyone |
+| `powerwiki-mermaid` | Choosing the type, syntax the built-in wiki also renders, preview before saving |
+| `powerwiki-drawio` | Clean draw.io XML, checking the image, revising from the embedded XML |
+| `powerwiki-reorganise` | Moves and renames with the link preview, keeping order and subpages |
+| `powerwiki-export` | Word and PDF export of a page or section |
+
+- **Clients with skills** (Claude Code, Claude apps, Copilot and others that
+  read `SKILL.md` folders): `npx powerwiki-mcp install-skills` copies them to
+  `~/.claude/skills`; `--project <folder>` puts them in that repository's
+  `.claude/skills`, and `--dest <folder>` anywhere else. The conventions skill
+  is useful on its own when you edit a cloned wiki without the server.
+- **Other clients** (ChatGPT and others) get each skill as an MCP **prompt** of
+  the same name, and the core conventions in the server's instructions.
+
+### Claude Code plugin
+
+The plugin bundles the server and the skills:
+
+```
+/plugin marketplace add pete-mc/PowerWiki
+/plugin install powerwiki@powerwiki
+```
+
+Then add a connection (`npx powerwiki-mcp auth add ...`, above) if you haven't.
+On Windows, if Claude Code can't start `npx`, add the server yourself with
+`claude mcp add powerwiki -- cmd /c npx -y powerwiki-mcp`.
+
 ## Known limits
 
 - **Attachments cannot be replaced or deleted** in Azure DevOps: the wiki

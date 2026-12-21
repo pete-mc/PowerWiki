@@ -1,0 +1,17 @@
+{
+  "name": "powerwiki",
+  "description": "Read, search and safely edit Azure DevOps wikis from Claude Code: the PowerWiki MCP server plus skills for wiki conventions, writing pages, Mermaid and draw.io diagrams, reorganising and Word/PDF export.",
+  "author": {
+    "name": "PowerWiki contributors"
+  },
+  "homepage": "https://github.com/pete-mc/PowerWiki/tree/main/mcp#readme",
+  "repository": "https://github.com/pete-mc/PowerWiki",
+  "license": "MIT",
+  "keywords": ["azure-devops", "wiki", "mermaid", "drawio", "mcp"],
+  "mcpServers": {
+    "powerwiki": {
+      "command": "npx",
+      "args": ["-y", "powerwiki-mcp"]
+    }
+  }
+}

@@ -2,6 +2,7 @@
 
 import { processDependencies, runCli } from "./cli";
 import { setupRender } from "./render/setup";
+import { loadSkills, skillPromptsExtension } from "./skills";
 
 const argv = process.argv.slice(2);
 const serving = argv.length === 0 || argv[0] === "serve" || argv[0].startsWith("--toolsets") || argv[0] === "--read-only";
@@ -16,7 +17,7 @@ async function main(): Promise<number> {
   process.stdin.on("close", close);
   process.on("SIGINT", close);
   process.on("SIGTERM", close);
-  return runCli(argv, { ...deps, extensions: [render.extension] });
+  return runCli(argv, { ...deps, extensions: [render.extension, skillPromptsExtension(await loadSkills())] });
 }
 
 main().then(
