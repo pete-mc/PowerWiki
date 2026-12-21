@@ -1,6 +1,6 @@
 # PowerWiki for AI assistants: MCP server and agent skills (design)
 
-Status: part 1 (the local MCP server) is built: `src/mcp/`, packaged from `mcp/`. Parts 2 and 3 are proposals. Tracked as AB#1958 (server), AB#1959 (render worker) and AB#1960 (skills).
+Status: parts 1 (the local MCP server) and 2 (the render worker) are built: `src/mcp/`, packaged from `mcp/`. Part 3 is a proposal. Tracked as AB#1958 (server), AB#1959 (render worker) and AB#1960 (skills).
 
 People already ask Claude, ChatGPT and Copilot to read, search and write their
 Azure DevOps wikis. This design gives those assistants PowerWiki's knowledge of
@@ -220,6 +220,13 @@ embedded (see `src/drawio/drawioDiagram.ts`).
 - Organisations that block diagrams.net can point the worker at a self-hosted
   draw.io URL.
 
+**As built:** diagrams.net answers a headless browser with HTTP 403, so the
+embed-mode route above does not work. The server renders draw.io XML with the
+**draw.io desktop app's** command-line export (`draw.io -x -f png -e`), which
+embeds the XML in the PNG just as the editor does, and offers the tools that
+create or change diagrams only when the app is installed. Reading a diagram's
+XML needs nothing: it comes straight out of the PNG.
+
 ### Word and PDF export
 
 - `export_word(pages | subtree, template?, out_path?)`: the same pipeline as the
@@ -229,6 +236,12 @@ embedded (see `src/drawio/drawioDiagram.ts`).
 - `export_pdf(pages | subtree, out_path?)`: renders the same HTML and saves it
   with the browser's PDF printer (`page.pdf()`), which also gives PDF to the
   VS Code side, where a webview cannot print.
+
+**As built:** the browser bundle is `src/mcp/render/browserEntry.ts`, built
+into `mcp/dist/render/`. Pages are served from a private origin by request
+interception and every other request is aborted. Query tables, work item
+titles and @mentions are not filled in yet: they export as the hub shows them
+before their data loads.
 
 ## 3. PowerWiki agent skills
 
@@ -310,6 +323,8 @@ Same principle as the extension: the cheapest layer that catches the bug, and
 - Whether `azure-devops-extension-api` clients run in Node with a custom token
   provider.
 - The PAT scope wiki search requires.
-- Whether draw.io's embed mode exports `xmlpng` reliably in a headless browser.
+- ~~Whether draw.io's embed mode exports `xmlpng` reliably in a headless
+  browser.~~ It does not: diagrams.net refuses headless browsers (HTTP 403). The
+  draw.io desktop CLI is used instead.
 - Whether Mermaid can report the built-in wiki's renderable subset precisely
   enough for a useful warning.

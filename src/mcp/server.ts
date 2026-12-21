@@ -22,15 +22,15 @@ import { RestWikiClient } from "./restWikiClient";
 import { AuthError } from "./secrets";
 import { TargetError, VersionConflictError, type ResolvedPage, type ResolvedWiki, type Workspace } from "./workspace";
 
-export const TOOLSETS = ["read", "write", "delete"] as const;
+export const TOOLSETS = ["read", "write", "delete", "diagrams", "export"] as const;
 export type Toolset = (typeof TOOLSETS)[number];
 
 export interface ServerOptions {
   readonly workspace: Workspace;
   readonly version: string;
-  /** Toolsets to offer. Default: read and write. */
+  /** Toolsets to offer. Default: read, write, diagrams and export. */
   readonly toolsets?: readonly Toolset[];
-  /** Overrides toolsets: only read tools. */
+  /** Overrides toolsets: nothing that changes the wiki (reads, diagram previews, exports). */
   readonly readOnly?: boolean;
   /** Extra registrations (the render worker's diagram and export tools). */
   readonly extensions?: readonly ((server: McpServer, context: ToolContext) => void)[];
@@ -146,7 +146,9 @@ const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".svg", ".web
 
 export function createPowerWikiServer(options: ServerOptions): McpServer {
   const readOnly = options.readOnly ?? false;
-  const toolsets = new Set<string>(readOnly ? ["read"] : (options.toolsets ?? ["read", "write"]));
+  const toolsets = new Set<string>(
+    readOnly ? ["read", "diagrams", "export"] : (options.toolsets ?? ["read", "write", "diagrams", "export"])
+  );
   toolsets.add("read");
   const context: ToolContext = { workspace: options.workspace, toolsets, readOnly };
   const server = new McpServer(

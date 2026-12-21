@@ -1,11 +1,25 @@
 // Entry point of the powerwiki-mcp package (bundled by tools/mcp/build.mjs).
 
 import { processDependencies, runCli } from "./cli";
+import { setupRender } from "./render/setup";
 
 const argv = process.argv.slice(2);
 const serving = argv.length === 0 || argv[0] === "serve" || argv[0].startsWith("--toolsets") || argv[0] === "--read-only";
 
-runCli(argv, processDependencies()).then(
+async function main(): Promise<number> {
+  const deps = processDependencies();
+  if (!serving) {
+    return runCli(argv, deps);
+  }
+  const render = await setupRender();
+  const close = () => void render.worker?.close().finally(() => process.exit(0));
+  process.stdin.on("close", close);
+  process.on("SIGINT", close);
+  process.on("SIGTERM", close);
+  return runCli(argv, { ...deps, extensions: [render.extension] });
+}
+
+main().then(
   (code) => {
     if (!serving || code !== 0) {
       process.exit(code);
