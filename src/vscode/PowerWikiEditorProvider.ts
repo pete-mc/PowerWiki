@@ -70,6 +70,11 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
     const disposables: vscode.Disposable[] = [];
     let editing = false;
     let initialised = false;
+    // Contents this webview has just saved itself. The app already shows what
+    // it saved, so the change event that write raises must not remount it:
+    // that would throw away its scroll position (ticking a task list item
+    // halfway down a page would jump back to the top) for nothing.
+    const ownSaves = new Set<string>();
 
     const sendInit = async () => {
       // A webview reloads itself after an external file change, so "ready" can
@@ -117,6 +122,15 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
           return;
         }
 
+        const ownSave = savedContent(message);
+        if (ownSave !== undefined) {
+          // Bounded: a write that never raises an event (no change) must not
+          // leave its content here for ever.
+          if (ownSaves.size > 8) {
+            ownSaves.clear();
+          }
+          ownSaves.add(ownSave);
+        }
         void this.handleRequest(panel, message, wiki.rootPath);
       })
     );
@@ -127,6 +141,9 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
     disposables.push(
       vscode.workspace.onDidChangeTextDocument((event) => {
         if (event.document.uri.fsPath !== document.uri.fsPath || event.contentChanges.length === 0) {
+          return;
+        }
+        if (ownSaves.delete(event.document.getText())) {
           return;
         }
         if (!editing) {
@@ -389,4 +406,13 @@ function escapeHtml(value: string): string {
         return "&#39;";
     }
   });
+}
+
+/** The page content a `savePage` request from the webview is about to write, if it is one. */
+function savedContent(message: WebviewMessage): string | undefined {
+  if (message.type !== "request" || message.method !== "wiki" || message.args[0] !== "savePage") {
+    return undefined;
+  }
+  const page = message.args[2] as { readonly content?: unknown } | undefined;
+  return typeof page?.content === "string" ? page.content : undefined;
 }

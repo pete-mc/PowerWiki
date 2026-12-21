@@ -4,6 +4,7 @@ import type { HeaderMenuAction } from "../HeaderMenuAction";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { useThemeMode } from "../themeMode";
 import { MarkdownPreview, type WikiSubPage } from "../../rendering/MarkdownPreview";
+import { setTaskListItemChecked } from "../../rendering/taskListPlugin";
 import { buildAttachmentName, fileToBase64, isImageFile, type AttachmentUploadResult } from "../../wiki/attachmentUpload";
 import { DrawioEditorDialog, type DrawioEditorTarget } from "../../drawio/DrawioEditorDialog";
 import {
@@ -410,6 +411,8 @@ export function WikiBrowser({
   const [navigationReady, setNavigationReady] = useState(false);
   const [pageList, setPageList] = useState<WikiPageSummary[]>([]);
   const [saveError, setSaveError] = useState<string>();
+  // Why a tick in the page view was not saved, shown above the page.
+  const [taskListNotice, setTaskListNotice] = useState<string>();
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [subPages, setSubPages] = useState<readonly WikiSubPage[]>([]);
   const [wikis, setWikis] = useState<WikiSummary[]>([]);
@@ -614,6 +617,10 @@ export function WikiBrowser({
     [activeWikiId, allPages, pageList]
   );
   const hasUnsavedChanges = Boolean(activePage && isEditing && draftContent !== activePage.content);
+  // A task-list notice is about the page it was raised on.
+  useEffect(() => {
+    setTaskListNotice(undefined);
+  }, [activePage?.path, activeWikiId]);
   // Async because the confirmation belongs to the host: a VS Code webview
   // cannot open a browser modal, so it asks VS Code to show one instead.
   const confirmDiscardEdits = useCallback(async () => {
@@ -2103,6 +2110,72 @@ export function WikiBrowser({
     }
   }
 
+  /**
+   * Ticks or unticks one task list item from the page view, saving the page.
+   *
+   * Goes through the same `savePage` the editor does, with the version the page
+   * was rendered from, so the hub's If-Match check still applies. Before that it
+   * re-reads the page: a host without an ETag (a local clone) has no other way
+   * to notice that the file changed since it was shown, and the line number is
+   * only meaningful against the text it was rendered from. Either way, a page
+   * that moved on is reloaded and the reader told, never overwritten.
+   */
+  const handleToggleTask = useCallback(
+    async (line: number, checked: boolean): Promise<boolean> => {
+      const page = activePage;
+      if (!wikiClient || !activeWikiId || !page) {
+        return false;
+      }
+
+      setTaskListNotice(undefined);
+      const reloadIfChanged = async (): Promise<boolean> => {
+        const latest = await wikiClient.getPage(activeWikiId, page.path);
+        if (latest.content === page.content) {
+          return false;
+        }
+        setActivePage((current) => (current?.path === page.path ? latest : current));
+        setTaskListNotice(
+          "This page was changed elsewhere after it was shown, so your change to the task list was not saved. " +
+            "The latest version is now shown; tick the item again if it still needs changing."
+        );
+        return true;
+      };
+
+      try {
+        const updated = setTaskListItemChecked(page.content, line, checked);
+        if (updated === undefined) {
+          setTaskListNotice("That task could not be found in the page's Markdown, so nothing was saved.");
+          return false;
+        }
+        if (updated === page.content) {
+          return true;
+        }
+
+        if (await reloadIfChanged()) {
+          return false;
+        }
+
+        const saved = await wikiClient.savePage(activeWikiId, { ...page, content: updated });
+        invalidateContentIndex();
+        setActivePage((current) => (current?.path === page.path ? saved : current));
+        return true;
+      } catch (toggleFailure: unknown) {
+        // A rejected If-Match lands here: if the page moved on, say that rather
+        // than surfacing the raw service error.
+        try {
+          if (await reloadIfChanged()) {
+            return false;
+          }
+        } catch {
+          // Fall through to the original failure, which is the useful one.
+        }
+        setTaskListNotice(`Could not save the task list change: ${formatError(toggleFailure)}`);
+        return false;
+      }
+    },
+    [activePage, activeWikiId, invalidateContentIndex, wikiClient]
+  );
+
   const handleAddComment = useCallback(
     async (text: string) => {
       if (!wikiClient || !activeWikiId || !pageMeta?.id) {
@@ -2719,6 +2792,14 @@ export function WikiBrowser({
                 </span>
               </div>
             ) : null}
+            {taskListNotice ? (
+              <div className="wiki-task-list-notice" role="alert">
+                <span>{taskListNotice}</span>
+                <button onClick={() => setTaskListNotice(undefined)} type="button">
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
             <MarkdownPreview
               markdown={activePage.content}
               currentPath={activePage.path}
@@ -2741,6 +2822,7 @@ export function WikiBrowser({
               onResolveImageSrc={resolveImageSrc}
               onLoadImage={loadImageObjectUrl}
               onEditDiagram={handleEditDiagram}
+              onToggleTask={handleToggleTask}
             />
           </>
         ) : missingPagePath && loadState !== "loading" ? (

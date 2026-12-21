@@ -16,6 +16,7 @@ import { addMermaidToolbars, downloadMermaidSvg } from "./mermaidTools";
 import { renderMermaidDiagrams } from "./renderMermaidDiagrams";
 import { toSafeImageUrl } from "./safeImageUrl";
 import { sanitizeRenderedHtml } from "./sanitizeRenderedHtml";
+import { TASK_CHECKBOX_CLASS, TASK_LINE_ATTR } from "./taskListPlugin";
 
 /** A direct child of the current page, used to fill the [[_TOSP_]] placeholder. */
 export interface WikiSubPage {
@@ -113,9 +114,20 @@ interface MarkdownPreviewProps {
    * as written in the Markdown. When omitted, no edit affordance is shown.
    */
   readonly onEditDiagram?: (src: string) => void;
+  /**
+   * Makes task list checkboxes clickable and saves a tick through the caller,
+   * given the 1-based source line of the item and the state the reader chose.
+   * Resolves true once saved; false when the change was not kept, which puts
+   * the checkbox back. When omitted, checkboxes stay read-only — the editor's
+   * own preview leaves this out so a click there cannot save behind the
+   * author's back.
+   */
+  readonly onToggleTask?: (line: number, checked: boolean) => Promise<boolean>;
 }
 
 const TOSP_PLACEHOLDER_SELECTOR = `[${TOSP_PLACEHOLDER_ATTR}="${TOSP_PLACEHOLDER_VALUE}"]`;
+
+const TASK_CHECKBOX_SELECTOR = `input.${TASK_CHECKBOX_CLASS}[${TASK_LINE_ATTR}]`;
 
 const markdownRenderer = createMarkdownRenderer();
 
@@ -262,9 +274,15 @@ export function MarkdownPreview({
   buildHeadingUrl,
   buildPageLinkUrl,
   onHeadingLinkActivated,
-  onEditDiagram
+  onEditDiagram,
+  onToggleTask
 }: MarkdownPreviewProps) {
   const previewRef = useRef<HTMLDivElement>(null);
+  // A tick is saving. Every checkbox is held read-only until it settles, so a
+  // second tick cannot race the first to the same page version.
+  const taskSaveInFlightRef = useRef(false);
+  const onToggleTaskRef = useRef(onToggleTask);
+  onToggleTaskRef.current = onToggleTask;
   const queryCacheRef = useRef(new Map<string, QueryTableResult>());
   const queryErrorCacheRef = useRef(new Map<string, string>());
   const queryInFlightRef = useRef(new Set<string>());
@@ -372,13 +390,14 @@ export function MarkdownPreview({
     if (onEditDiagram) {
       addDiagramTools(container, ATTACHMENT_SOURCE_ATTR);
     }
+    setTaskCheckboxesInteractive(container, Boolean(onToggleTask) && !taskSaveInFlightRef.current);
     rewriteHeadingLinks(container, buildHeadingUrl);
     if (currentPath) {
       rewritePageLinks(container, currentPath, buildPageLinkUrl);
     }
     void highlightCodeBlocks(container);
     void renderMath(container);
-  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryTable, onLoadWorkItemBadge, subPages]);
+  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryTable, onLoadWorkItemBadge, onToggleTask, subPages]);
 
   // Release the attachment object URLs this preview created when it unmounts.
   useEffect(() => {
@@ -420,7 +439,47 @@ export function MarkdownPreview({
     });
   }, [html, themeMode]);
 
+  function handleTaskCheckbox(checkbox: HTMLInputElement, event: React.MouseEvent<HTMLDivElement>) {
+    const toggle = onToggleTaskRef.current;
+    const line = Number(checkbox.getAttribute(TASK_LINE_ATTR));
+    if (!toggle || taskSaveInFlightRef.current || !Number.isInteger(line) || line < 1) {
+      event.preventDefault();
+      return;
+    }
+
+    // The browser has already flipped the box; that is the reader's choice.
+    const checked = checkbox.checked;
+    taskSaveInFlightRef.current = true;
+    const container = previewRef.current;
+    if (container) {
+      setTaskCheckboxesInteractive(container, false);
+    }
+
+    void toggle(line, checked)
+      .catch(() => false)
+      .then((kept) => {
+        if (!kept && checkbox.isConnected) {
+          checkbox.checked = !checked;
+        }
+      })
+      .finally(() => {
+        taskSaveInFlightRef.current = false;
+        const current = previewRef.current;
+        if (mountedRef.current && current) {
+          setTaskCheckboxesInteractive(current, Boolean(onToggleTaskRef.current));
+        }
+      });
+  }
+
   function handleClick(event: React.MouseEvent<HTMLDivElement>) {
+    // A task checkbox, before the modifier check: Ctrl+click on a checkbox
+    // still means "tick it", not "open in a new tab".
+    const taskCheckbox = (event.target as HTMLElement).closest<HTMLInputElement>(TASK_CHECKBOX_SELECTOR);
+    if (taskCheckbox) {
+      handleTaskCheckbox(taskCheckbox, event);
+      return;
+    }
+
     // Ignore modified clicks so users can still open links in a new tab.
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;
@@ -617,6 +676,18 @@ interface MentionEnrichmentContext {
   readonly inFlight: Set<string>;
   readonly onLoadMention?: (id: string) => Promise<MentionIdentity>;
   readonly onSettled: () => void;
+}
+
+/**
+ * Enables or disables every task list checkbox the renderer produced. They are
+ * rendered disabled, so a preview that cannot save never shows a box that looks
+ * clickable; the class lets the stylesheet give the clickable ones a pointer.
+ */
+function setTaskCheckboxesInteractive(container: HTMLElement, interactive: boolean): void {
+  for (const checkbox of Array.from(container.querySelectorAll<HTMLInputElement>(TASK_CHECKBOX_SELECTOR))) {
+    checkbox.disabled = !interactive;
+    checkbox.classList.toggle("powerwiki-task-interactive", interactive);
+  }
 }
 
 /** Fills every [[_TOSP_]] table-of-subpages placeholder in the container. */

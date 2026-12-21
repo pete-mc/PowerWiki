@@ -1528,6 +1528,88 @@ try {
     await page.screenshot({ path: path.join(ARTIFACTS_DIR, "22-nav-resize-error.png") });
   }
 
+  // Task lists can be ticked in the page view (AB#1946). Each tick is a real
+  // PUT with If-Match, so ticking twice in a row proves the second save carries
+  // the ETag the first one returned — a stale one is rejected with 412 and the
+  // page shows a notice instead. Self-cleaning: a scratch page, deleted after.
+  const taskPageName = `PW-Tasks-${Date.now()}`;
+  try {
+    const pageName = taskPageName;
+    promptResponse = pageName;
+    frame = await openWikiPage(page, "#/Home");
+    await waitForPageTitle(frame, "Home");
+    await frame.click(".powerwiki-new-page");
+    await frame.waitForSelector(`[aria-label="Actions for ${pageName}"]`, { timeout: 60000 });
+    await waitForPageTitle(frame, pageName);
+    await frame.waitForSelector(".wiki-editor-mode-select", { timeout: 30000 });
+    await frame.selectOption(".wiki-editor-mode-select", "splitCode");
+    await frame.waitForSelector(".wiki-editor-split-pane-code .monaco-editor", { timeout: 30000 });
+    await frame.evaluate(() => {
+      const models = (window.monaco && window.monaco.editor && window.monaco.editor.getModels()) || [];
+      if (models[0]) models[0].setValue("# Tasks\n\n- [ ] Canary task\n- [x] Already done\n");
+    });
+    await frame.waitForSelector(".wiki-editor-split-pane-preview input.task-list-item-checkbox", { timeout: 30000 });
+    check(
+      await frame.$$eval(".wiki-editor-split-pane-preview input.task-list-item-checkbox", (boxes) =>
+        boxes.every((box) => box.disabled)
+      ),
+      "task lists: read-only in the editor's preview"
+    );
+    await frame.getByRole("button", { name: "Save", exact: true }).click();
+    await frame.waitForSelector(".wiki-editor-mode-select", { state: "detached", timeout: 60000 });
+
+    const box = ".powerwiki-content .markdown-preview input.task-list-item-checkbox";
+    const settledAs = (checked) =>
+      frame.waitForFunction(
+        ([selector, want]) => {
+          const first = document.querySelector(selector);
+          return !!first && first.checked === want && !first.disabled;
+        },
+        [box, checked],
+        { timeout: 60000 }
+      );
+    await settledAs(false);
+    await frame.click(box);
+    await settledAs(true);
+    await frame.click(box);
+    await settledAs(false);
+    await frame.click(box);
+    await settledAs(true);
+    check(!(await frame.$(".wiki-task-list-notice")), "task lists: three ticks in a row saved without a conflict notice");
+
+    // What was stored, not what the click left on screen.
+    frame = await openWikiPage(page, "#/Home");
+    await waitForPageTitle(frame, "Home");
+    frame = await openWikiPage(page, `#/${pageName}`);
+    await waitForPageTitle(frame, pageName);
+    await frame.waitForSelector(box, { timeout: 60000 });
+    check(
+      await frame.$$eval(".powerwiki-content .markdown-preview input.task-list-item-checkbox", (boxes) =>
+        boxes.map((entry) => entry.checked).join(",") === "true,true"
+      ),
+      "task lists: the tick was stored in the page"
+    );
+
+    await frame.click(`[aria-label="Actions for ${pageName}"]`);
+    await frame.getByRole("menuitem", { name: "Delete" }).click();
+    await frame.waitForSelector(`[aria-label="Actions for ${pageName}"]`, { state: "detached", timeout: 60000 });
+  } catch (error) {
+    check(false, `task list tick round-trip failed: ${error.message}`);
+    await page.screenshot({ path: path.join(ARTIFACTS_DIR, "22b-task-list-error.png") });
+    // Best effort: do not leave the scratch page behind in the test wiki.
+    try {
+      await leaveEditor(page, frame);
+      const actions = await frame.$(`[aria-label="Actions for ${taskPageName}"]`);
+      if (actions) {
+        await actions.click();
+        await frame.getByRole("menuitem", { name: "Delete" }).click();
+        await frame.waitForSelector(`[aria-label="Actions for ${taskPageName}"]`, { state: "detached", timeout: 60000 });
+      }
+    } catch {
+      console.log(`could not remove the scratch page ${taskPageName}; delete it by hand`);
+    }
+  }
+
   // History follows renames, as the built-in wiki does. Azure DevOps has no
   // `git log --follow`, so without the rename-hop walk this would show only the
   // rename commit and the page's creation would be invisible. Runs last: it

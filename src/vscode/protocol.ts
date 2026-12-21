@@ -123,6 +123,13 @@ export interface StateMessage {
      * an image to silently fail — counting them is the only way to notice.
      */
     readonly loadedImages: number;
+    /** Task list checkboxes in the page body. */
+    readonly taskItems: number;
+    /**
+     * Of those, how many can be ticked. Off a clone pages are saved to disk, so
+     * outside the editor this should equal `taskItems`; while editing, zero.
+     */
+    readonly interactiveTaskItems: number;
   };
 }
 

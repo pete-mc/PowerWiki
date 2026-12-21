@@ -162,6 +162,29 @@ The current implementation provides a working Power Wiki experience:
 - Supports the Azure DevOps image-size suffix, `![alt](image.png =500x250)`.
 - Renders emoji shortcodes such as `:green_circle:` and `:tada:` — the full GitHub shortcode set, plus the emoji standardised since it was published (Unicode 15.1 and 16.0). ASCII emoticons (`:)`, `:/`) are deliberately not converted, so paths and ranges in technical pages stay as typed, and saving from the rich text editor keeps the shortcode in the file rather than replacing it with the character.
 - Resizable page tree rail (drag its edge, double-click to reset), and an editor that fills the available height.
+- Renders GFM task lists (`- [ ]` / `- [x]`) as checkboxes, and lets readers tick and untick them in the page view, in Azure DevOps and in VS Code. See [Task lists](#task-lists).
+
+## Task lists
+
+Task list items are standard GitHub-flavoured Markdown — `- [ ] To do` and
+`- [x] Done` — so pages stay exactly as the built-in wiki stores them; PowerWiki
+adds no syntax.
+
+Clicking a checkbox in the page view saves the page straight away. Only the
+character between the brackets on that item's line changes; the rest of the
+file is left byte-for-byte as it was. Each tick is an ordinary page save, so it
+appears in the page's history like any other edit.
+
+- **Concurrency.** The save carries the version the page was shown at (the same
+  ETag check the editor uses), and PowerWiki re-reads the page first. If the
+  page changed since it was shown, nothing is overwritten: the latest version is
+  loaded and a message says the tick was not saved.
+- **Permissions.** PowerWiki has no way to ask in advance whether you may edit a
+  page without an extra extension scope, so the checkboxes are clickable
+  wherever **Edit page** is offered. If Azure DevOps refuses the save, the
+  checkbox is put back and the reason is shown.
+- **While editing,** the editor's preview shows the checkboxes read-only, so a
+  click there cannot save behind your back. Word exports show them as ☐ and ☒.
 
 ## Built-in Wiki refresh behavior
 

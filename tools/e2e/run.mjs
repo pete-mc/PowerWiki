@@ -194,6 +194,62 @@ async function runSuite(page) {
     assert(preview.includes(":)"), "an ASCII emoticon was converted");
   });
 
+  await test("a task list item can be ticked in the page view, and the tick is saved", async () => {
+    await openPage(page, "Markdown-reference", "/Guides/Markdown-reference");
+    const item = () =>
+      page.locator(".markdown-preview li.task-list-item", { hasText: "Ship the canary pipeline" }).locator("input");
+    await item().waitFor({ timeout: 20_000 });
+    assert(!(await item().isDisabled()), "the checkbox is read-only in the page view");
+    assert(!(await item().isChecked()), "the fixture's open item already shows as ticked");
+
+    await item().click();
+    // Saved means re-rendered from the stored Markdown, so the box is checked
+    // and clickable again rather than left checked by the click alone.
+    await page.waitForFunction(
+      () => {
+        const box = [...document.querySelectorAll(".markdown-preview li.task-list-item")]
+          .find((li) => (li.textContent ?? "").includes("Ship the canary pipeline"))
+          ?.querySelector("input");
+        return Boolean(box && box.checked && !box.disabled);
+      },
+      undefined,
+      { timeout: 20_000 }
+    );
+
+    await openPage(page, "Diagrams", "/Guides/Diagrams");
+    await openPage(page, "Markdown-reference", "/Guides/Markdown-reference");
+    await item().waitFor({ timeout: 20_000 });
+    assert(await item().isChecked(), "the tick was not there after navigating away and back");
+
+    // The editor's own preview must not save behind the author's back.
+    await clickMenuItem(page, "Edit page");
+    await page.waitForSelector(".wiki-editor-shell", { timeout: 60_000 });
+    try {
+      await page.selectOption(".wiki-editor-mode-select", "splitCode");
+      const editorBoxes = page.locator(".wiki-editor-split-pane-preview input.task-list-item-checkbox");
+      await editorBoxes.first().waitFor({ timeout: 20_000 });
+      const enabledInEditor = await editorBoxes.evaluateAll((boxes) => boxes.filter((box) => !box.disabled).length);
+      assert(enabledInEditor === 0, `${enabledInEditor} checkbox(es) were clickable in the editor's preview`);
+    } finally {
+      // Leave the editor either way, so a failure here cannot cascade.
+      await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Cancel" }).click();
+      await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 15_000 });
+    }
+
+    // Leave the fixture as it was for the tests that follow.
+    await item().click();
+    await page.waitForFunction(
+      () => {
+        const box = [...document.querySelectorAll(".markdown-preview li.task-list-item")]
+          .find((li) => (li.textContent ?? "").includes("Ship the canary pipeline"))
+          ?.querySelector("input");
+        return Boolean(box && !box.checked && !box.disabled);
+      },
+      undefined,
+      { timeout: 20_000 }
+    );
+  });
+
   // GitHub feedback: the two split panes scrolled independently, so the preview
   // showed something unrelated to the line being edited.
   await test("the split view's preview follows the editor as it scrolls", async () => {

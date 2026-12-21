@@ -2446,6 +2446,48 @@ button.wiki-move-option:hover {
   color: var(--pw-accent);
 }
 
+/* GFM task lists: the checkbox replaces the bullet, as in the built-in wiki. */
+.markdown-preview li.task-list-item {
+  list-style: none;
+}
+
+.markdown-preview .task-list-item-checkbox {
+  accent-color: var(--pw-accent);
+  margin: 0 0.4em 0.2em -1.4em;
+  vertical-align: middle;
+}
+
+.markdown-preview .task-list-item-checkbox.powerwiki-task-interactive {
+  cursor: pointer;
+}
+
+.wiki-task-list-notice {
+  align-items: center;
+  background: var(--pw-surface);
+  border: 1px solid var(--pw-border-strong, var(--pw-border));
+  border-radius: 6px;
+  color: var(--pw-text);
+  display: flex;
+  gap: 8px 16px;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+}
+
+.wiki-task-list-notice button {
+  background: transparent;
+  border: 1px solid var(--pw-border);
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  font: inherit;
+  padding: 5px 12px;
+}
+
+.wiki-task-list-notice button:hover {
+  background: var(--pw-hover);
+}
+
 .markdown-preview blockquote {
   border-left: 4px solid var(--pw-border-strong);
   color: var(--pw-text-secondary);
