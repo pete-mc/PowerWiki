@@ -291,7 +291,7 @@ function normalisePreformatted(root: HTMLElement): void {
     const clone = pre.cloneNode(true) as HTMLElement;
     for (const br of Array.from(clone.querySelectorAll("br"))) br.replaceWith("\n");
     const replacement = doc.createElement("code");
-    replacement.textContent = (clone.textContent ?? "").replace(/\u00a0/g, " ").replace(/\n$/, "");
+    replacement.textContent = (clone.textContent ?? "").replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ").replace(/\n$/, "");
     if (language) replacement.setAttribute("class", `language-${language}`);
     pre.replaceChildren(replacement);
   }
