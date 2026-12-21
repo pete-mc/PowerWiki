@@ -47,6 +47,12 @@ broken**:
   webview has no print pipeline. Word export is offered instead; the PDF option
   is hidden rather than shown and doing nothing.
 
+One more is left out for a different reason: **embedded YouTube, Loom, Figma
+and Power BI frames.** A bare link to one of these shows as a frame in Azure
+DevOps, but stays a link here, because a webview cannot send the Referer
+YouTube requires and Power BI's sign-in does not work inside desktop
+applications.
+
 ## Finding your wiki
 
 Three layouts work with no configuration:

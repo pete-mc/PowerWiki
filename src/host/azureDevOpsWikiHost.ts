@@ -189,6 +189,11 @@ export class AzureDevOpsWikiHost implements WikiHost {
       linkedWorkItems: !onWorkItem && Boolean(context.projectName && context.projectId),
       permalinks: true,
       printToPdf: true,
+      // The extension iframe is an https page on the extension CDN and already
+      // hosts a third-party frame (the draw.io editor on embed.diagrams.net),
+      // so the embed frames load inside it with a normal Referer. Azure DevOps'
+      // own CSP governs only its top page, not frames nested in ours.
+      embeds: true,
       // Handing the wiki over to VS Code belongs to the full hub, not to a tab
       // inside a work item.
       vsCodeHandoff: !onWorkItem

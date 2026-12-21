@@ -2702,6 +2702,38 @@ button.wiki-move-option:hover {
   margin: 0;
 }
 
+/* Link embeds (src/rendering/linkEmbedsPlugin.ts): a responsive frame with an
+   "Open original" link beneath. Video is 16:9; Power BI and Figma are taller. */
+.markdown-preview .powerwiki-embed {
+  margin: 0 0 16px;
+  max-width: 960px;
+}
+
+.markdown-preview .powerwiki-embed-frame {
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  overflow: hidden;
+  width: 100%;
+}
+
+.markdown-preview .powerwiki-embed[data-powerwiki-embed="powerbi"] .powerwiki-embed-frame,
+.markdown-preview .powerwiki-embed[data-powerwiki-embed="figma"] .powerwiki-embed-frame {
+  aspect-ratio: 4 / 3;
+}
+
+.markdown-preview .powerwiki-embed-frame > iframe {
+  border: 0;
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
+.markdown-preview .powerwiki-embed-caption {
+  font-size: var(--pw-font-size-s);
+  margin-top: 4px;
+}
+
 .markdown-preview .powerwiki-query-chart-note {
   color: var(--pw-text-secondary);
   font-size: var(--pw-font-size-s);

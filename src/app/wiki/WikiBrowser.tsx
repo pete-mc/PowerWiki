@@ -2782,6 +2782,7 @@ export function WikiBrowser({
                     onResolveImageSrc={resolveImageSrc}
                     onLoadImage={loadImageObjectUrl}
                     onEditDiagram={handleEditDiagram}
+                    linkEmbeds={capabilities.embeds ? "links" : undefined}
                   />
                 </div>
               </div>
@@ -2836,6 +2837,7 @@ export function WikiBrowser({
               onLoadImage={loadImageObjectUrl}
               onEditDiagram={handleEditDiagram}
               onToggleTask={handleToggleTask}
+              linkEmbeds={capabilities.embeds ? "frames" : undefined}
             />
           </>
         ) : missingPagePath && loadState !== "loading" ? (

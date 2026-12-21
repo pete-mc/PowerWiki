@@ -27,6 +27,7 @@ export class SandboxWikiHost implements WikiHost {
     search: true,
     permalinks: false,
     printToPdf: true,
+    embeds: true,
     vsCodeHandoff: true
   };
 

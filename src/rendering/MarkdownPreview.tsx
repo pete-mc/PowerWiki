@@ -10,6 +10,7 @@ import { createMarkdownRenderer } from "./createMarkdownRenderer";
 import { addDiagramTools, DIAGRAM_EDIT_SELECTOR, DIAGRAM_SOURCE_ATTR } from "./diagramTools";
 import { appendInlineSvg } from "./inlineSvg";
 import { addCopyButtons, highlightCodeBlocks } from "./enhancePreview";
+import type { LinkEmbedMode } from "./linkEmbedsPlugin";
 import { renderMath } from "./mathRender";
 import { ZoomPanOverlay } from "./ZoomPanOverlay";
 import { addMermaidToolbars, downloadMermaidSvg } from "./mermaidTools";
@@ -127,6 +128,12 @@ interface MarkdownPreviewProps {
    * author's back.
    */
   readonly onToggleTask?: (line: number, checked: boolean) => Promise<boolean>;
+  /**
+   * What a bare link to an allowlisted service (YouTube, Loom, Figma, Power BI)
+   * on a line of its own becomes: an embedded frame, a labelled "Open original"
+   * link, or - when omitted - an ordinary link. See `linkEmbedsPlugin`.
+   */
+  readonly linkEmbeds?: LinkEmbedMode;
 }
 
 const TOSP_PLACEHOLDER_SELECTOR = `[${TOSP_PLACEHOLDER_ATTR}="${TOSP_PLACEHOLDER_VALUE}"]`;
@@ -280,7 +287,8 @@ export function MarkdownPreview({
   buildPageLinkUrl,
   onHeadingLinkActivated,
   onEditDiagram,
-  onToggleTask
+  onToggleTask,
+  linkEmbeds
 }: MarkdownPreviewProps) {
   const previewRef = useRef<HTMLDivElement>(null);
   // A tick is saving. Every checkbox is held read-only until it settles, so a
@@ -333,11 +341,11 @@ export function MarkdownPreview({
     }
   }, []);
   const html = useMemo(() => {
-    const sanitizedHtml = sanitizeRenderedHtml(markdownRenderer.render(markdown));
+    const sanitizedHtml = sanitizeRenderedHtml(markdownRenderer.render(markdown, { linkEmbeds }));
     return currentPath && onResolveImageSrc
       ? resolveImageSources(sanitizedHtml, currentPath, onResolveImageSrc)
       : sanitizedHtml;
-  }, [currentPath, markdown, onResolveImageSrc]);
+  }, [currentPath, linkEmbeds, markdown, onResolveImageSrc]);
 
   // PowerWiki owns the preview container's DOM directly rather than handing it
   // to React through dangerouslySetInnerHTML. React only ever sees an empty

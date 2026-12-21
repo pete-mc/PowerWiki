@@ -279,6 +279,36 @@ async function runSuite(page) {
     await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 15_000 });
   });
 
+  // AB#1948: a bare link to an allowlisted service on its own line becomes a
+  // frame on the official embed URL; anything else stays a link. DOM only: the
+  // embed hosts are blocked so the run stays hermetic.
+  await test("a bare YouTube link embeds as a nocookie frame; other links stay links", async () => {
+    const embedHosts = /^https:\/\/(www\.youtube-nocookie\.com|www\.loom\.com|embed\.figma\.com|app\.powerbi\.com)\//;
+    await page.route(embedHosts, (route) => route.abort());
+    try {
+      await expandTree(page, "Guides");
+      await openPage(page, "Embeds", "/Guides/Embeds");
+      const frame = page.locator(".markdown-preview figure.powerwiki-embed iframe");
+      await frame.first().waitFor({ state: "attached", timeout: 20_000 });
+      assert((await frame.count()) === 1, `expected exactly one embed frame, found ${await frame.count()}`);
+
+      const src = await frame.getAttribute("src");
+      assert(src === "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ", `unexpected frame src: ${src}`);
+      const sandbox = (await frame.getAttribute("sandbox")) ?? "";
+      assert(sandbox.includes("allow-scripts") && !sandbox.includes("allow-top-navigation"), `unexpected sandbox: ${sandbox}`);
+
+      const open = page.locator(".markdown-preview figure.powerwiki-embed figcaption a");
+      assert((await open.getAttribute("href")) === "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "the Open original link is wrong");
+
+      const plain = page.locator('.markdown-preview a[href="https://example.com/watch?v=dQw4w9WgXcQ"]');
+      assert((await plain.count()) === 1, "a non-allowlisted link did not stay a link");
+      const titled = page.locator('.markdown-preview a[href="https://youtu.be/dQw4w9WgXcQ"]', { hasText: "the same video" });
+      assert((await titled.count()) === 1, "a link with its own text did not stay a link");
+    } finally {
+      await page.unroute(embedHosts);
+    }
+  });
+
   // AB#1947: rich content pasted into the Markdown editor arrives as clean
   // Markdown. The paste is synthetic (the clipboard itself is out of reach),
   // and the edit is discarded rather than saved.

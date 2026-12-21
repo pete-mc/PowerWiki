@@ -42,6 +42,12 @@ export const VS_CODE_CAPABILITIES: WikiHostCapabilities = {
   // has no print pipeline. Word export still works: it produces bytes, which
   // the extension host writes to disk.
   printToPdf: false,
+  // Link embeds. A webview document has a `vscode-webview:` origin, so a frame
+  // inside it is loaded with no Referer: YouTube refuses to play without one
+  // (player error 153), and Power BI documents that its secure-embed sign-in
+  // does not work inside desktop applications. Rather than widen the webview's
+  // CSP for frames that fail, the links stay links here.
+  embeds: false,
   // Already in VS Code; offering to open it there would be absurd.
   vsCodeHandoff: false
 };

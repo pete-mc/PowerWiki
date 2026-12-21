@@ -205,6 +205,22 @@ that as \`List-%2D-Firewall-rules\`, and a link to it used to 404 (GitHub #29).
 `,
   },
   {
+    path: "/Guides/Embeds",
+    content: `# Embeds
+
+A bare link to YouTube, Loom, Figma or Power BI on a line of its own becomes an
+embedded frame; the stored Markdown is still just the link.
+
+https://www.youtube.com/watch?v=dQw4w9WgXcQ
+
+Any other link stays a link:
+
+https://example.com/watch?v=dQw4w9WgXcQ
+
+So does an allowlisted one with its own text: [the same video](https://youtu.be/dQw4w9WgXcQ).
+`
+  },
+  {
     path: "/Release-process",
     content: `# Release process
 
