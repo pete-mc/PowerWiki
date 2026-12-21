@@ -1,6 +1,6 @@
 # PowerWiki for AI assistants: MCP server and agent skills (design)
 
-Status: parts 1 (the local MCP server) and 2 (the render worker) are built: `src/mcp/`, packaged from `mcp/`. Part 3 is a proposal. Tracked as AB#1958 (server), AB#1959 (render worker) and AB#1960 (skills).
+Status: built. The server and render worker are in `src/mcp/`, packaged from `mcp/`; the skills are in `mcp/skills/` and the Claude Code plugin is `mcp/.claude-plugin/` with the marketplace in `.claude-plugin/`. Tracked as AB#1958 (server), AB#1959 (render worker) and AB#1960 (skills).
 
 People already ask Claude, ChatGPT and Copilot to read, search and write their
 Azure DevOps wikis. This design gives those assistants PowerWiki's knowledge of
@@ -280,6 +280,14 @@ render worker.
 
 Skills are generated from, or checked against, the renderer fixtures in
 `src/rendering/*.test.ts` so they cannot drift from what PowerWiki renders.
+
+**As built:** the skills are hand-written in `mcp/skills/`. `src/mcp/skills.test.ts`
+keeps them honest: every tool and parameter name a skill mentions must exist on
+the server, and no skill may use the ```` ```mermaid ```` fence. The plugin lives
+in `mcp/` itself (`mcp/.claude-plugin/plugin.json`), so its skills are the same
+files the npm package ships; the repository's `.claude-plugin/marketplace.json`
+points at it. The `.mcpb` Claude Desktop package and uploadable zips are not
+built yet.
 
 ## Testing
 

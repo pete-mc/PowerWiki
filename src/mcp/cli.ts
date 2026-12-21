@@ -3,6 +3,7 @@
 // MCP protocol, so everything human-readable goes to stderr.
 
 import { promises as fs } from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -24,6 +25,7 @@ import {
 } from "./connections";
 import { authorizationHeader, keychainStore, patEnvironmentVariable, runAzCli, type AuthDependencies } from "./secrets";
 import { createPowerWikiServer, TOOLSETS, type Toolset, type ToolContext } from "./server";
+import { defaultSkillsDir, installSkills, loadSkills } from "./skills";
 import { Workspace } from "./workspace";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
@@ -40,6 +42,7 @@ Usage:
   powerwiki-mcp auth list
   powerwiki-mcp auth test <alias>
   powerwiki-mcp auth remove <alias>
+  powerwiki-mcp install-skills [--project <folder> | --dest <folder>]
 
 Sign-in types:
   pat    (default) an organization-scoped PAT, asked for without echo and stored in
@@ -56,6 +59,11 @@ Toolsets: read (always); write, diagrams and export (on by default); delete (off
   export    Word and PDF export to a local file (needs Chrome, Edge or Chromium).
 --read-only keeps reads, previews and exports, and drops everything that changes the wiki.
 
+Skills: install-skills copies PowerWiki's agent skills (wiki conventions, writing
+pages, Mermaid, draw.io, reorganising, export) to ~/.claude/skills, to
+<folder>/.claude/skills with --project, or to any skills folder with --dest.
+Clients without skills get the same guidance as MCP prompts.
+
 Environment:
   POWERWIKI_MCP_BROWSER     browser channel (msedge, chrome) or executable path
   POWERWIKI_DRAWIO_PATH     the draw.io desktop executable, if not in the usual place
@@ -70,8 +78,12 @@ export interface CliIo {
 export interface CliDependencies extends AuthDependencies {
   readonly io: CliIo;
   readonly connectionsFile: string;
-  /** Diagram and export tools from the render worker, when available. */
+  /** Diagram and export tools from the render worker, and the skill prompts. */
   readonly extensions?: readonly ((server: McpServer, context: ToolContext) => void)[];
+  /** Where the packaged skills are. Default: mcp/skills next to the bundle. */
+  readonly skillsDir?: string;
+  /** Home folder, for the default skills destination. */
+  readonly homeDir?: string;
 }
 
 interface ParsedArgs {
@@ -126,12 +138,32 @@ export async function runCli(argv: readonly string[], deps: CliDependencies): Pr
     if (command === "auth") {
       return await auth(sub, args, deps);
     }
+    if (command === "install-skills") {
+      return await installSkillsCommand(args, deps);
+    }
     deps.io.stderr(`Unknown command "${command}".\n\n${HELP}`);
     return 2;
   } catch (error) {
     deps.io.stderr(`powerwiki-mcp: ${(error as Error).message}`);
     return 1;
   }
+}
+
+async function installSkillsCommand(args: ParsedArgs, deps: CliDependencies): Promise<number> {
+  const skills = await loadSkills(deps.skillsDir ?? defaultSkillsDir());
+  if (skills.length === 0) {
+    deps.io.stderr("powerwiki-mcp: no skills found in this package.");
+    return 1;
+  }
+  const project = flag(args, "project");
+  const destination =
+    flag(args, "dest") ?? (project ? path.join(path.resolve(project), ".claude", "skills") : path.join(deps.homeDir ?? os.homedir(), ".claude", "skills"));
+  const installed = await installSkills(skills, path.resolve(destination));
+  deps.io.stdout(`Installed ${installed.length} skills in ${path.resolve(destination)}:`);
+  for (const skill of skills) {
+    deps.io.stdout(`  ${skill.name}`);
+  }
+  return 0;
 }
 
 async function serve(args: ParsedArgs, deps: CliDependencies): Promise<void> {

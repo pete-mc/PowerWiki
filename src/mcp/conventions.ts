@@ -25,4 +25,7 @@ Azure DevOps wiki Markdown
 - Callouts: "> [!NOTE]", "> [!TIP]", "> [!IMPORTANT]", "> [!WARNING]", "> [!CAUTION]" as the first line of a blockquote.
 - Maths: $inline$ and $$block$$ (KaTeX).
 - draw.io diagrams are images named <name>-<revision>.drawio.png in /.attachments with the diagram embedded; never edit them as text.
-- Do not hard-code colours in diagrams: the wiki follows the user's light or dark theme.`;
+- Do not hard-code colours in diagrams: the wiki follows the user's light or dark theme.
+
+Step-by-step guidance
+- The prompts powerwiki-write-page, powerwiki-mermaid, powerwiki-drawio, powerwiki-reorganise and powerwiki-export (also installable as skills) describe how to do those tasks well; powerwiki-conventions has these rules at more length.`;
