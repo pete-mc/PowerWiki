@@ -79,6 +79,21 @@ async function leaveEditor(page, frame) {
   }
 }
 
+// A temporary page must not be on screen when it is deleted. The query-chart
+// check used to delete its page while it was still open, leaving the app on a
+// page that no longer existed, and on one run the checks after it timed out.
+// Callers return to Home before deleting, and again after, so the next check
+// always starts from a normal page.
+async function returnHome(page, currentFrame) {
+  try {
+    const homeFrame = await openWikiPage(page, "#/Home");
+    await waitForPageTitle(homeFrame, "Home", 30000);
+    return homeFrame;
+  } catch {
+    return currentFrame;
+  }
+}
+
 fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
 // Headless by default. verify is unattended, and the crash that keeps killing
 // it is a segfault in the *browser process* on the download path - headless has
@@ -426,12 +441,83 @@ try {
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-query-chart-error.png") });
     } finally {
       if (created) {
+        frame = await returnHome(page, frame);
         try {
           const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(chartPage)}&api-version=7.1`);
           check(removed.ok(), `query chart: deleted the temporary page (${removed.status()})`);
         } catch (error) {
           check(false, `query chart: could not delete ${chartPage} (${error.message})`);
         }
+        frame = await returnHome(page, frame);
+      }
+    }
+  }
+
+  // Link embeds (AB#1948): a bare YouTube link on its own line must become a
+  // sandboxed frame on the privacy-enhanced embed URL inside the packaged hub,
+  // and a link with its own text must stay a link. Asserts on the element and
+  // its src only - whether YouTube itself plays is not this check's business.
+  // The temporary page goes in and out through the wiki pages REST API.
+  {
+    const api = authenticatedRequestContext.request;
+    const embedPage = `/PW-Smoke-Embed-${Date.now()}`;
+    let pagesUrl;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(embedPage)}&api-version=7.1`, {
+        headers: { "Content-Type": "application/json" },
+        data: {
+          content:
+            "# Embed smoke\n\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ\n\n" +
+            "[A titled link](https://youtu.be/dQw4w9WgXcQ) stays a link.\n",
+        },
+      });
+      created = put.ok();
+      check(created, `embeds: created the temporary page (${put.status()})`);
+      if (created) {
+        frame = await openWikiPage(page, `#${embedPage}`);
+        await frame
+          .waitForSelector(".markdown-preview figure.powerwiki-embed iframe", { state: "attached", timeout: 60000 })
+          .catch(() => {});
+        const embed = await frame.evaluate(() => {
+          const frames = [...document.querySelectorAll(".markdown-preview iframe")];
+          const iframe = document.querySelector(".markdown-preview figure.powerwiki-embed iframe");
+          return {
+            frames: frames.length,
+            src: iframe?.getAttribute("src") ?? null,
+            sandbox: iframe?.getAttribute("sandbox") ?? "",
+            open: document.querySelector(".markdown-preview figure.powerwiki-embed figcaption a")?.getAttribute("href") ?? null,
+            titled: document.querySelectorAll('.markdown-preview a[href="https://youtu.be/dQw4w9WgXcQ"]').length,
+          };
+        });
+        check(
+          embed.frames === 1 && embed.src === "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+          `embeds: one frame on the nocookie embed URL (${embed.frames} frame(s), src ${embed.src})`
+        );
+        check(
+          embed.sandbox.includes("allow-scripts") && !embed.sandbox.includes("allow-top-navigation"),
+          `embeds: the frame is sandboxed (${embed.sandbox})`
+        );
+        check(embed.open === "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "embeds: Open original links to the video");
+        check(embed.titled === 1, "embeds: a link with its own text stays a link");
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-embed.png") });
+      }
+    } catch (error) {
+      check(false, `embeds failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-embed-error.png") });
+    } finally {
+      if (created) {
+        frame = await returnHome(page, frame);
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(embedPage)}&api-version=7.1`);
+          check(removed.ok(), `embeds: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `embeds: could not delete ${embedPage} (${error.message})`);
+        }
+        frame = await returnHome(page, frame);
       }
     }
   }

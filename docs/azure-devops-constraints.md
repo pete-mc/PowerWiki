@@ -186,6 +186,19 @@ Azure DevOps' own full-screen mode can:
 exposed as `WikiHost.fullScreen` and used by the draw.io dialog's Maximize. It is
 not offered on the work item form, where the tab sits inside the work item dialog.
 
+**The hub iframe can host third-party frames; a VS Code webview effectively
+cannot.** Azure DevOps' Content-Security-Policy applies to its own top page, not
+to frames nested inside the extension's iframe, which is an https page on the
+extension CDN: the draw.io editor (`embed.diagrams.net`) has always loaded there,
+and link embeds (AB#1948) rely on the same. What the hub iframe does *not* allow
+is full screen (above), so an embedded player's full-screen button is inert. A
+VS Code webview has a `vscode-webview:` origin, so a nested frame gets no
+Referer, and YouTube refuses to play without one (player error 153); Power BI's
+secure-embed sign-in is documented not to work inside desktop applications. So
+`capabilities.embeds` is off in VS Code and its CSP gains no `frame-src` hosts.
+Unverified: whether Azure DevOps Server installations serve extension content
+over https (Power BI secure embed requires an https host page).
+
 **PowerWiki cannot selectively invalidate the built-in Wiki's page-tree cache.**
 The native Wiki is a separate Azure DevOps hub, outside PowerWiki's iframe.
 On Services, a native Wiki open in another tab did not show a page added in

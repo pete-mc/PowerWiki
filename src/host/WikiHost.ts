@@ -93,6 +93,13 @@ export interface WikiHostCapabilities {
    * the option is withheld there rather than offered and doing nothing.
    */
   readonly printToPdf: boolean;
+  /**
+   * A bare link to YouTube, Loom, Figma or Power BI on a line of its own shows
+   * as an embedded frame in the read view (see `src/rendering/linkEmbeds.ts`).
+   * Off where third-party frames cannot work: there the link stays a link
+   * rather than becoming a frame that shows an error.
+   */
+  readonly embeds: boolean;
 }
 
 /**

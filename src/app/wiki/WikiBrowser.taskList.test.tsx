@@ -33,6 +33,7 @@ function harness(): { host: WikiHost; client: FakeWikiRepositoryClient } {
       search: false,
       permalinks: false,
       printToPdf: false,
+      embeds: false,
       vsCodeHandoff: false,
     },
     context: { userDisplayName: "Tester", projectName: "PowerWiki", projectId: "p" },

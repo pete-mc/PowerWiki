@@ -165,6 +165,7 @@ The current implementation provides a working Power Wiki experience:
 - Renders emoji shortcodes such as `:green_circle:` and `:tada:` — the full GitHub shortcode set, plus the emoji standardised since it was published (Unicode 15.1 and 16.0). ASCII emoticons (`:)`, `:/`) are deliberately not converted, so paths and ranges in technical pages stay as typed, and saving from the rich text editor keeps the shortcode in the file rather than replacing it with the character.
 - Resizable page tree rail (drag its edge, double-click to reset), and an editor that fills the available height.
 - Renders GFM task lists (`- [ ]` / `- [x]`) as checkboxes, and lets readers tick and untick them in the page view, in Azure DevOps and in VS Code. See [Task lists](#task-lists).
+- Embeds YouTube, Loom, Figma and Power BI: a bare link to one of them on a line of its own shows as an embedded frame in the page view, with an "Open original" link beneath. The stored Markdown is just the link, so the built-in wiki shows it as a link. See [Embeds](#embeds).
 
 ## Task lists
 
@@ -187,6 +188,40 @@ appears in the page's history like any other edit.
   checkbox is put back and the reason is shown.
 - **While editing,** the editor's preview shows the checkboxes read-only, so a
   click there cannot save behind your back. Word exports show them as ☐ and ☒.
+
+## Embeds
+
+Paste a link on a line of its own and PowerWiki shows it as an embedded frame
+in the page view. There is no new syntax: the page stores the link, and the
+built-in wiki (and any other Markdown viewer) shows it as an ordinary link.
+
+| Service | Links that embed | Embedded from |
+| --- | --- | --- |
+| YouTube | `youtube.com/watch?v=…`, `youtu.be/…`, `youtube.com/shorts/…` (a `t=` start time is kept) | `www.youtube-nocookie.com` (privacy-enhanced mode) |
+| Loom | `loom.com/share/…` | `www.loom.com/embed/…` |
+| Figma | `figma.com/file/…`, `/design/…`, `/proto/…`, `/board/…` | `embed.figma.com` |
+| Power BI | `app.powerbi.com/groups/<workspace>/reports/<report>/…` and `app.powerbi.com/reportEmbed?reportId=…` | Power BI secure embed (`reportEmbed?…&autoAuth=true`) |
+
+- **Only a bare link embeds:** a paragraph that is nothing but one `https://`
+  link whose text is its own URL (pasted, `<https://…>`, or `[url](url)`). A
+  link with its own text, or a URL inside a sentence, stays a link. Anything
+  not on the list above stays a link.
+- **Power BI asks the viewer to sign in.** PowerWiki passes no tokens: the
+  frame is Power BI's own secure embed, and each viewer signs in to Power BI
+  (allow the sign-in pop-up) and sees only what their own Power BI permissions,
+  licence and row-level security allow. Figma and Loom likewise show private
+  content only to viewers signed in to those services.
+- **Frames are locked down.** Each is sandboxed with only what the service needs,
+  loads lazily, and is allowed only for the exact embed hosts above; any other
+  `<iframe>` written as raw HTML in a page is removed, as before.
+- **Where embeds are not shown:** the editor's live preview shows an "Open
+  original" link in place of the frame (a frame would reload on every
+  keystroke), and Word and PDF exports show the same link with the service's
+  name. In VS Code, links stay links: a webview cannot send the Referer YouTube
+  requires, and Power BI's sign-in does not work inside desktop applications.
+- The page view in Azure DevOps cannot make a frame full screen (the extension's
+  iframe does not allow it), so a player's full-screen button may do nothing;
+  "Open original" opens the service in a new tab.
 
 ## Built-in Wiki refresh behavior
 

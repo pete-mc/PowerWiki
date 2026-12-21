@@ -43,8 +43,12 @@ let exportDocumentId = 0;
  * layout to measure). The caller must call element.remove() when finished.
  */
 export async function renderPageToElement(markdown: string, options: RenderPageOptions): Promise<HTMLElement> {
-  // Multi-page exports combine several rendered pages in one document.
-  let html = sanitizeRenderedHtml(renderer.render(markdown, { docId: `export${++exportDocumentId}` }));
+  // Multi-page exports combine several rendered pages in one document. Word
+  // and PDF cannot hold a frame, so an embeddable link becomes a labelled
+  // "Open original on <service>" link instead.
+  let html = sanitizeRenderedHtml(
+    renderer.render(markdown, { docId: `export${++exportDocumentId}`, linkEmbeds: "links" })
+  );
   if (options.resolveImageSrc) {
     html = rewriteImageSources(html, options.currentPath, options.resolveImageSrc);
   }

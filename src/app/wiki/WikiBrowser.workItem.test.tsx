@@ -71,6 +71,7 @@ function harness(options: { links?: readonly LinkedWikiPage[]; confirms?: boolea
       search: false,
       permalinks: false,
       printToPdf: false,
+      embeds: false,
       vsCodeHandoff: false,
     },
     context: { userDisplayName: "Tester", projectName: "PowerWiki", projectId: PROJECT },
