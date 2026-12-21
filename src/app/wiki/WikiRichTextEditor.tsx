@@ -48,6 +48,9 @@ const IMAGE_HANDLES: readonly ResizeHandle[] = ["nw", "n", "ne", "e", "se", "s",
 type HistorySelection = { start: number[]; startOffset: number; end: number[]; endOffset: number };
 type HistoryEntry = { html: string; selection: HistorySelection | null };
 const MAX_HISTORY_CHARS = 4_000_000;
+// Typing is grouped into undo steps the way browsers group it natively: a new
+// step starts at each word (the first space after other text) and after a pause.
+const TYPING_GROUP_PAUSE_MS = 1000;
 
 function captureSelection(editor: HTMLElement): HistorySelection | null {
   const selection = window.getSelection();
@@ -101,7 +104,15 @@ export function WikiRichTextEditor({
   value,
 }: WikiRichTextEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
-  const editHistoryRef = useRef<{ past: HistoryEntry[]; current: HistoryEntry; future: HistoryEntry[]; typing: boolean } | null>(null);
+  const editHistoryRef = useRef<{
+    past: HistoryEntry[];
+    current: HistoryEntry;
+    future: HistoryEntry[];
+    typing: boolean;
+    /** When the last typed text was recorded, and what it was, for grouping typing into words. */
+    lastTypedAt: number;
+    lastTyped: string;
+  } | null>(null);
   const restoringHistoryRef = useRef(false);
   const historyActionRef = useRef<(undo: boolean) => void>(() => {});
   const footnoteMenuRef = useRef<HTMLDivElement>(null);
@@ -322,7 +333,14 @@ export function WikiRichTextEditor({
     }
 
     editor.innerHTML = value.trim().length > 0 ? renderer.render(value) : "<p><br></p>";
-    editHistoryRef.current = { past: [], current: { html: editor.innerHTML, selection: null }, future: [], typing: false };
+    editHistoryRef.current = {
+      past: [],
+      current: { html: editor.innerHTML, selection: null },
+      future: [],
+      typing: false,
+      lastTypedAt: 0,
+      lastTyped: ""
+    };
     setPendingFootnotes([]);
     lastAppliedValueRef.current = value;
     swapAttachmentImages(editor);
@@ -405,17 +423,26 @@ export function WikiRichTextEditor({
     [disabled, updateImageFrame]
   );
 
-  function recordEdit(editor: HTMLElement, typing = false) {
+  function recordEdit(editor: HTMLElement, typing = false, typed = "") {
     const history = editHistoryRef.current;
     if (!history || restoringHistoryRef.current) return;
     const next = editor.innerHTML;
     if (next === history.current.html) return;
-    if (!typing || !history.typing || history.future.length) history.past.push(history.current);
+    const now = Date.now();
+    const continuesTyping =
+      typing &&
+      history.typing &&
+      history.future.length === 0 &&
+      now - history.lastTypedAt < TYPING_GROUP_PAUSE_MS &&
+      !(/^\s/.test(typed) && !/\s$/.test(history.lastTyped));
+    if (!continuesTyping) history.past.push(history.current);
     if (history.past.length > 100) history.past.shift();
     while (history.past.length > 1 && history.past.reduce((sum, entry) => sum + entry.html.length, next.length) > MAX_HISTORY_CHARS) history.past.shift();
     history.current = { html: next, selection: captureSelection(editor) };
     history.future = [];
     history.typing = typing;
+    history.lastTypedAt = typing ? now : 0;
+    history.lastTyped = typing ? typed : "";
   }
 
   function syncMarkdownFromDom() {
@@ -1036,8 +1063,13 @@ export function WikiRichTextEditor({
         onInput={(event) => {
           const markdown = richTextMarkdown(event.currentTarget, turndown);
           updateEditableFootnoteNumbers(event.currentTarget, markdown);
-          const inputType = (event.nativeEvent as InputEvent).inputType;
-          recordEdit(event.currentTarget, inputType === "insertText" || inputType === "insertCompositionText");
+          const nativeEvent = event.nativeEvent as InputEvent;
+          const inputType = nativeEvent.inputType;
+          recordEdit(
+            event.currentTarget,
+            inputType === "insertText" || inputType === "insertCompositionText",
+            nativeEvent.data ?? ""
+          );
           setPendingFootnotes(pendingFootnoteDefinitions(event.currentTarget));
           lastAppliedValueRef.current = markdown;
           onChange(markdown);

@@ -13,15 +13,44 @@ import { gfm } from "turndown-plugin-gfm";
 import { MENTION_ATTR } from "../../rendering/adoMentionsPlugin";
 import { EMOJI_ATTR, emojiForShortcode } from "../../rendering/emojiPlugin";
 import { mentionMarkdown } from "./mentionTrigger";
-import { FOOTNOTE_PENDING_DEFINITION_ATTR, FOOTNOTE_SOURCE_ATTR } from "./editableFootnotes";
+import {
+  FOOTNOTE_PENDING_DEFINITION_ATTR,
+  FOOTNOTE_SOURCE_ATTR,
+  isFootnoteDefinitionSource,
+  isFootnoteReferenceSource
+} from "./editableFootnotes";
 import { footnoteLabels } from "./footnoteAuthoring";
+
+// The elements the editor itself creates for footnotes. Their source attributes
+// are written back to the page verbatim, so only these carry them: the same
+// attributes on anything else (pasted from another page, say) are ignored and
+// that element is converted like any other.
+const REFERENCE_SELECTOR = "sup.wiki-richtext-footnote-ref";
+const DEFINITION_SELECTOR = "div.wiki-richtext-footnote";
+
+function decodedAttribute(element: Element, name: string): string | undefined {
+  try {
+    return decodeURIComponent(element.getAttribute(name) ?? "");
+  } catch {
+    return undefined;
+  }
+}
+
+/** The Markdown a footnote element stands for, or undefined if it is not a genuine one. */
+function footnoteSource(element: Element): string | undefined {
+  if (!element.hasAttribute(FOOTNOTE_SOURCE_ATTR)) return undefined;
+  const source = decodedAttribute(element, FOOTNOTE_SOURCE_ATTR);
+  if (source === undefined) return undefined;
+  if (element.matches(REFERENCE_SELECTOR)) return isFootnoteReferenceSource(source) ? source : undefined;
+  if (element.matches(DEFINITION_SELECTOR)) return isFootnoteDefinitionSource(source) ? source : undefined;
+  return undefined;
+}
 
 export function pendingFootnoteDefinitions(editor: HTMLElement): string[] {
   const definitions = new Map<string, string>();
-  for (const element of Array.from(editor.querySelectorAll<HTMLElement>(`[${FOOTNOTE_PENDING_DEFINITION_ATTR}]`))) {
-    let definition: string;
-    try { definition = decodeURIComponent(element.getAttribute(FOOTNOTE_PENDING_DEFINITION_ATTR) ?? ""); }
-    catch { continue; }
+  for (const element of Array.from(editor.querySelectorAll<HTMLElement>(`${REFERENCE_SELECTOR}[${FOOTNOTE_PENDING_DEFINITION_ATTR}]`))) {
+    const definition = decodedAttribute(element, FOOTNOTE_PENDING_DEFINITION_ATTR);
+    if (definition === undefined || !isFootnoteDefinitionSource(definition)) continue;
     const label = /^\[\^([^\]\s]+)\]:/.exec(definition)?.[1];
     if (label && !definitions.has(label)) definitions.set(label, definition);
   }
@@ -59,13 +88,10 @@ export function createRichTextTurndown(): TurndownService {
   service.use(gfm);
 
   service.addRule("wikiFootnoteSource", {
-    filter: (node) => node.hasAttribute(FOOTNOTE_SOURCE_ATTR),
+    filter: (node) => footnoteSource(node) !== undefined,
     replacement: (_content, node) => {
-      const element = node as HTMLElement;
-      let source: string;
-      try { source = decodeURIComponent(element.getAttribute(FOOTNOTE_SOURCE_ATTR) ?? ""); }
-      catch { source = element.textContent ?? ""; }
-      return element.classList.contains("wiki-richtext-footnote") ? `\n\n${source}\n\n` : source;
+      const source = footnoteSource(node)!;
+      return node.matches(DEFINITION_SELECTOR) ? `\n\n${source}\n\n` : source;
     }
   });
 

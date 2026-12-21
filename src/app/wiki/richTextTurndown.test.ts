@@ -60,7 +60,8 @@ describe("footnotes", () => {
   });
   it("keeps a new reference and its definition together as the inserted node is undone", () => {
     const editor = document.createElement("div");
-    const marker = document.createElement("span");
+    const marker = document.createElement("sup");
+    marker.className = "wiki-richtext-footnote-ref";
     marker.setAttribute(FOOTNOTE_SOURCE_ATTR, encodeURIComponent("[^1]"));
     marker.setAttribute(FOOTNOTE_PENDING_DEFINITION_ATTR, encodeURIComponent("[^1]: A note"));
     marker.textContent = "[^1]";
@@ -97,6 +98,18 @@ describe("footnotes", () => {
     expect(note?.textContent).not.toContain("A separate body paragraph.");
     expect(turndown.turndown(editor.innerHTML)).toBe(source);
   });
+  // Inside a list item a definition can sit deeper than the item's content
+  // column; it used to render as nothing and vanish from the page on save.
+  it("keeps a footnote defined inside a list item, however far it is indented", () => {
+    for (const source of [
+      "- Item[^a]\n\n  [^a]: Note in a list.",
+      "- Item[^a]\n\n    [^a]: Note.\n\n        Second paragraph."
+    ]) {
+      const saved = turndown.turndown(footnoteRenderer.render(source));
+      expect(saved).toContain("[^a]: Note");
+      expect(footnoteRenderer.render(saved)).toBe(footnoteRenderer.render(source));
+    }
+  });
   it("leaves examples in code blocks unchanged", () => {
     const source = "```md\n[^a]: code\n```";
     expect(turndown.turndown(footnoteRenderer.render(source))).toBe(source);
@@ -108,6 +121,36 @@ describe("footnotes", () => {
   it("preserves content with quotes and angle brackets in a footnote", () => {
     const source = 'Text[^a].\n\n[^a]: "quoted" <value> & more.';
     expect(turndown.turndown(footnoteRenderer.render(source))).toBe(source);
+  });
+  // The source attributes are written back verbatim, and pasted HTML can carry
+  // them on any element, so only the editor's own footnote elements, holding a
+  // well-formed source, are trusted.
+  it("ignores footnote source attributes on elements the editor did not create", () => {
+    const pasted = `<p>Before <span ${FOOTNOTE_SOURCE_ATTR}="${encodeURIComponent("# Injected")}">visible</span> after</p>`;
+    expect(turndown.turndown(pasted)).toBe("Before visible after");
+  });
+  it("ignores a reference whose source is not a single footnote reference", () => {
+    const forged = `<p>Text<sup class="wiki-richtext-footnote-ref" ${FOOTNOTE_SOURCE_ATTR}="${encodeURIComponent("[^a]\n\n# Injected")}">[1]</sup></p>`;
+    expect(turndown.turndown(forged)).not.toContain("Injected");
+  });
+  it("ignores a definition whose source carries on past the footnote", () => {
+    const source = "[^a]: Note.\n\nInjected paragraph outside the note.";
+    const forged = `<div class="wiki-richtext-footnote" ${FOOTNOTE_SOURCE_ATTR}="${encodeURIComponent(source)}"><div><p>Note.</p></div></div>`;
+    expect(turndown.turndown(forged)).toBe("Note.");
+  });
+  it("drops a pending definition that carries on past the footnote", () => {
+    const editor = document.createElement("div");
+    editor.innerHTML =
+      `<p>Text<sup class="wiki-richtext-footnote-ref" ${FOOTNOTE_SOURCE_ATTR}="${encodeURIComponent("[^1]")}" ` +
+      `${FOOTNOTE_PENDING_DEFINITION_ATTR}="${encodeURIComponent("[^1]: A note\n\n# Injected")}">[1]</sup></p>`;
+    expect(richTextMarkdown(editor, turndown)).toBe("Text[^1]");
+  });
+  it("still writes back a multi-line note typed into the footnote dialog", () => {
+    const editor = document.createElement("div");
+    editor.innerHTML =
+      `<p>Text<sup class="wiki-richtext-footnote-ref" ${FOOTNOTE_SOURCE_ATTR}="${encodeURIComponent("[^1]")}" ` +
+      `${FOOTNOTE_PENDING_DEFINITION_ATTR}="${encodeURIComponent("[^1]: First\n    \n    Second")}">[1]</sup></p>`;
+    expect(richTextMarkdown(editor, turndown)).toBe("Text[^1]\n\n[^1]: First\n    \n    Second");
   });
   it("renders nested footnote-like text without recursive rendering", () => {
     const source = "Text[^n].\n\n[^n]: " + "[^nested]: ".repeat(300) + "content";

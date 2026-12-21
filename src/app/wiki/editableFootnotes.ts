@@ -1,9 +1,44 @@
-import type { MarkdownIt } from "markdown-it";
+import MarkdownItFactory, { type MarkdownIt } from "markdown-it";
 import { namedFootnotes } from "../../rendering/namedFootnotes";
 import { footnoteNumbers } from "./footnoteAuthoring";
 
 export const FOOTNOTE_SOURCE_ATTR = "data-powerwiki-footnote-source";
 export const FOOTNOTE_PENDING_DEFINITION_ATTR = "data-powerwiki-footnote-definition";
+
+/**
+ * Whether `source` is exactly one footnote reference, `[^label]`.
+ *
+ * The rich text editor writes a reference's source attribute back to the page
+ * verbatim, and the attribute can come from pasted HTML, so it is checked
+ * before it is trusted.
+ */
+export function isFootnoteReferenceSource(source: string): boolean {
+  return /^\[\^[^\]\s]+\]$/.test(source);
+}
+
+let definitionParser: MarkdownIt | undefined;
+
+/**
+ * Whether `source` is exactly one footnote definition, `[^label]: …`, and
+ * nothing after it.
+ *
+ * Checked by parsing it with the same block rule that produced the editor's
+ * definitions, so continuation lines (indented or lazy) pass while a source
+ * that would end the footnote and carry on as page content does not. Like a
+ * reference's, a definition's source attribute may come from pasted HTML.
+ */
+export function isFootnoteDefinitionSource(source: string): boolean {
+  if (!/^\[\^[^\]\s]+\]:/.test(source)) return false;
+  definitionParser ??= new MarkdownItFactory({ html: false }).use(editableFootnotes);
+  const tokens = definitionParser.parse(source, {});
+  const lines = source.replace(/\n+$/, "").split("\n").length;
+  return (
+    tokens.length === 1 &&
+    tokens[0].type === "editable_footnote_definition" &&
+    tokens[0].map?.[0] === 0 &&
+    tokens[0].map?.[1] === lines
+  );
+}
 
 /** Refresh visible numbers without changing the stored Markdown. */
 export function updateEditableFootnoteNumbers(editor: HTMLElement, markdown: string): void {
@@ -63,7 +98,10 @@ export function editableFootnotes(md: MarkdownIt): void {
     while (next > start + 1 && state.isEmpty(next - 1)) next--;
     state.tokens.length = firstToken;
     const token = state.push("editable_footnote_definition", "", 0);
-    token.content = state.getLines(start, next, state.blkIndent, false);
+    // Strip the definition line's own indent, not just the block's: inside a
+    // list item it can sit deeper than the item's content column, and a source
+    // that kept those spaces would not start with `[^` (nor round-trip).
+    token.content = state.getLines(start, next, Math.max(state.blkIndent, state.sCount[start]), false);
     token.map = [start, next];
     token.block = true;
     return true;

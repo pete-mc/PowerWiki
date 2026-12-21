@@ -169,13 +169,14 @@ async function listBlocks(list: HTMLElement, ctx: HtmlToDocxContext, ordered: bo
         inlineNodes.push(child);
       }
     }
-    let runs = await inlineRunsFromNodes(inlineNodes, ctx, {});
     const isFootnote = item.classList.contains("footnote-item") && Boolean(item.id);
-    if (isFootnote && runs.length > 0) {
-      runs = [new Bookmark({ id: footnoteBookmark(item.id), children: [new TextRun(`[${ordinal}] `), ...runs] })];
-    }
-    if (runs.length > 0) {
-      blocks.push(new Paragraph({ ...(isFootnote ? {} : itemOpts), children: runs }));
+    if (isFootnote) {
+      blocks.push(...(await footnoteParagraphs(item, inlineNodes, ordinal, ctx)));
+    } else {
+      const runs = await inlineRunsFromNodes(inlineNodes, ctx, {});
+      if (runs.length > 0) {
+        blocks.push(new Paragraph({ ...itemOpts, children: runs }));
+      }
     }
     for (const nested of nestedLists) {
       blocks.push(...(await listBlocks(nested, ctx, nested.tagName.toLowerCase() === "ol", level + 1)));
@@ -183,6 +184,38 @@ async function listBlocks(list: HTMLElement, ctx: HtmlToDocxContext, ordered: bo
   }
 
   return blocks;
+}
+
+/**
+ * A footnote as one Word paragraph per paragraph of the note, the first led by
+ * its number and carrying the bookmark its references link to. Merging them
+ * into one paragraph would run a multi-paragraph note together.
+ */
+async function footnoteParagraphs(item: Element, nodes: Node[], ordinal: number, ctx: HtmlToDocxContext): Promise<Paragraph[]> {
+  const groups: Node[][] = [];
+  let loose: Node[] = [];
+  for (const node of nodes) {
+    if (node instanceof HTMLElement && node.tagName.toLowerCase() === "p") {
+      if (loose.length > 0) groups.push(loose);
+      loose = [];
+      groups.push(Array.from(node.childNodes));
+    } else {
+      loose.push(node);
+    }
+  }
+  if (loose.length > 0) groups.push(loose);
+
+  const paragraphs: Paragraph[] = [];
+  for (const group of groups) {
+    const runs = await inlineRunsFromNodes(group, ctx, {});
+    if (runs.length === 0) continue;
+    paragraphs.push(new Paragraph({
+      children: paragraphs.length === 0
+        ? [new Bookmark({ id: footnoteBookmark(item.id), children: [new TextRun(`[${ordinal}] `), ...runs] })]
+        : runs
+    }));
+  }
+  return paragraphs;
 }
 
 async function tableBlock(table: HTMLElement, ctx: HtmlToDocxContext): Promise<Table> {

@@ -60,6 +60,19 @@ describe("htmlElementToDocxBlocks", () => {
     expect(xml).toContain('w:name="pw_footnote_ref1"');
   });
 
+  it("keeps each paragraph of a multi-paragraph footnote as its own Word paragraph", async () => {
+    const html = sanitizeRenderedHtml(createMarkdownRenderer().render("Text[^n].\n\n[^n]: First part.\n\n    Second part."));
+    const blocks = await htmlElementToDocxBlocks(elementFrom(html), { pagePath: "/Home", loadImage: async () => null });
+    const zip = await JSZip.loadAsync(await Packer.toBuffer(new Document({ sections: [{ children: blocks }] })));
+    const xml = await zip.file("word/document.xml")!.async("string");
+    const paragraphs = (xml.match(/<w:p[ >][\s\S]*?<\/w:p>/g) ?? []).map((p) => p.replace(/<[^>]+>/g, ""));
+    const first = paragraphs.find((p) => p.includes("First part."));
+    expect(first).toBeDefined();
+    expect(first).not.toContain("Second part.");
+    expect(paragraphs.some((p) => p.includes("Second part.") && !p.includes("First part."))).toBe(true);
+    expect(xml).toContain('w:name="pw_footnote1"');
+  });
+
   it("keeps footnote links and numbering separate across exported pages", async () => {
     const renderer = createMarkdownRenderer();
     const source = "Text[^n].\n\n[^n]: Note.";
