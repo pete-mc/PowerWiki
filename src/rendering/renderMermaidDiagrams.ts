@@ -10,6 +10,11 @@ let mermaidPromise: Promise<MermaidApi> | undefined;
 // inherits another caller's settings.
 let currentTheme: string | null = null;
 let diagramId = 0;
+// Nodes a render pass has claimed but not yet drawn. Passes can overlap (the
+// preview starts one when a query chart arrives while another is still loading
+// Mermaid), and a node drawn by both would be read back as SVG text the second
+// time and turn into a parse error.
+const claimedNodes = new WeakSet<HTMLElement>();
 
 /** Kept on each rendered node so exporters can fall back to the source. */
 export const MERMAID_SOURCE_ATTR = "data-mermaid-source";
@@ -60,10 +65,13 @@ export async function renderMermaidDiagrams(
 
   const nodes = Array.from(container.querySelectorAll<HTMLElement>(
     "pre.mermaid:not([data-processed='true'])"
-  ));
+  )).filter((node) => !claimedNodes.has(node));
 
   if (nodes.length === 0) {
     return;
+  }
+  for (const node of nodes) {
+    claimedNodes.add(node);
   }
 
   try {
@@ -73,10 +81,15 @@ export async function renderMermaidDiagrams(
     for (const node of nodes) {
       await renderMermaidNode(mermaid, node);
       node.setAttribute(MERMAID_THEME_ATTR, theme);
+      claimedNodes.delete(node);
     }
   } catch (error: unknown) {
     for (const node of nodes) {
       renderMermaidError(node, error);
+    }
+  } finally {
+    for (const node of nodes) {
+      claimedNodes.delete(node);
     }
   }
 }

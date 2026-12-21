@@ -82,6 +82,13 @@ const BASE_COMMANDS: readonly SlashCommand[] = [
     insertText: "::: query-table ${1:query-id} :::",
     asSnippet: true,
   },
+  {
+    label: "Query chart",
+    detail: "Chart an Azure Boards query, counted by a field",
+    keywords: "board query work items pie bar chart graph",
+    insertText: "::: query-chart ${1:query-id} type=${2:pie} groupBy=${3:System.State} :::",
+    asSnippet: true,
+  },
 ];
 
 const MERMAID_COMMANDS: readonly SlashCommand[] = MERMAID_SNIPPETS.map((snippet) => ({

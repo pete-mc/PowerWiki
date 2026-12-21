@@ -2688,11 +2688,25 @@ button.wiki-move-option:hover {
   width: 8px;
 }
 
-.markdown-preview .powerwiki-query-table {
+.markdown-preview .powerwiki-query-table,
+.markdown-preview .powerwiki-query-chart {
   border: 1px solid var(--pw-border);
   border-radius: 6px;
   margin: 0 0 16px;
   overflow: hidden;
+}
+
+.markdown-preview .powerwiki-query-chart > pre {
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+}
+
+.markdown-preview .powerwiki-query-chart-note {
+  color: var(--pw-text-secondary);
+  font-size: var(--pw-font-size-s);
+  margin: 0;
+  padding: 8px 12px;
 }
 
 .markdown-preview .powerwiki-query-table-header {

@@ -60,6 +60,7 @@ or edit files in a cloned wiki repository.
 | `[[_TOSP_]]` on its own line | List of the page's subpages |
 | `#123` | Link to work item 123, with its title |
 | `::: query-table <query-guid> :::` | A saved work item query as a table |
+| `::: query-chart <query-guid> type=pie groupBy=System.State :::` | A saved query counted by a field, as a pie or bar (`type=bar`) chart; optional `title="..."` and `top=N` |
 | `@<identity-guid>` | A mention of a person |
 | `> [!NOTE]` (also `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`) as a blockquote's first line | A callout box |
 | `$x^2$`, `$$ ... $$` | Maths (KaTeX) |

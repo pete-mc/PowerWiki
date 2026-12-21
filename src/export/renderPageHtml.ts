@@ -1,5 +1,5 @@
 // Renders a wiki page's Markdown to a fully enriched, detached DOM element — the
-// same pipeline the live preview uses, so exports get query tables, work-item
+// same pipeline the live preview uses, so exports get query tables and charts, work-item
 // badges, embedded HTML, Mermaid (as inline SVG), math, and highlighted code.
 // Used by both the PDF (print) and Word (html -> docx) export paths.
 
@@ -18,6 +18,7 @@ import {
 } from "../rendering/MarkdownPreview";
 import { renderMath } from "../rendering/mathRender";
 import { renderMermaidDiagrams } from "../rendering/renderMermaidDiagrams";
+import { loadQueryChartsForExport, type QueryChartLoader } from "../rendering/queryChartRender";
 import { sanitizeRenderedHtml } from "../rendering/sanitizeRenderedHtml";
 import type { ThemeMode } from "../app/themeMode";
 
@@ -26,6 +27,7 @@ export interface RenderPageOptions {
   readonly themeMode: ThemeMode;
   readonly resolveImageSrc?: (src: string, currentPath: string) => string | undefined;
   readonly loadQueryTable?: (queryId: string) => Promise<QueryTableResult>;
+  readonly loadQueryChart?: QueryChartLoader;
   readonly loadWorkItemBadge?: (id: number) => Promise<WorkItemBadgeDetails>;
   readonly loadMention?: (id: string) => Promise<MentionIdentity>;
 }
@@ -57,6 +59,8 @@ export async function renderPageToElement(markdown: string, options: RenderPageO
   document.body.appendChild(container);
 
   await enrichQueryTables(container, options.loadQueryTable);
+  // Before Mermaid: a chart is painted as Mermaid source, which the pass below draws.
+  await loadQueryChartsForExport(container, options.loadQueryChart);
   await enrichWorkItemBadges(container, options.loadWorkItemBadge);
   await enrichMentions(container, options.loadMention);
   await renderMermaidDiagrams(container, options.themeMode);

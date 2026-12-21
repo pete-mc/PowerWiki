@@ -61,7 +61,7 @@ cannot do, and `AGENTS.md` for the boundary rules.
 The extension requests these scopes in `vss-extension.json`:
 
 - `vso.wiki_write` — read and write wiki pages, page moves, and comments.
-- `vso.work` — read work items and saved queries for inline badges and embedded query tables.
+- `vso.work` — read work items and saved queries for inline badges, embedded query tables and query charts.
 - `vso.code` — read the wiki's backing Git repository. This is used only to read each page's last commit so the byline can show who last edited the page and when; adding it requires a one-time re-authorization by an organization administrator.
 
 ## Getting Started
@@ -141,6 +141,7 @@ The current implementation provides a working Power Wiki experience:
 - Renders Mermaid diagrams through the bundled Mermaid 13 runtime, including standard fenced blocks and Azure DevOps `::: mermaid` blocks. Diagrams follow the Azure DevOps light or dark theme and keep the dagre layout, so existing pages do not re-flow. A diagram can opt in to the ELK layout (`config: { layout: elk }`) or the hand-drawn look (`look: handDrawn`) in its own front matter, and `$$…$$` in a label is typeset as maths; each of these downloads its engine only when a diagram uses it. Mermaid 13 draws every label as SVG text: `<br>`, `<b>`, `<i>` and Markdown strings format the label, while other HTML tags in a label are shown as written. Mermaid 13 has no `neo` look; a diagram that asks for it is drawn in the standard style. Diagrams look different from the built-in wiki's older Mermaid, but the stored Markdown is unchanged.
 - Renders inline work item references such as `#1234` as Azure Boards badges that open the native work item form.
 - Renders embedded saved query tables written as `::: query-table <query-id> :::`, with a native Azure DevOps query link when hosted by Azure DevOps Services.
+- Renders saved queries as pie or bar charts written as `::: query-chart <query-id> type=pie groupBy=System.State :::`, counted in the browser and drawn through Mermaid, so they follow the theme, zoom, and export to Word and PDF. See [Query charts](#query-charts).
 - Opens a Monaco-powered Markdown editor from the page actions menu and saves page content back through the Azure DevOps Wiki API with ETag-based concurrency.
 - Provides editor formatting helpers for headings, emphasis, code, lists, links, and starter Mermaid diagrams.
 - Creates new pages, opens them directly in edit mode, deletes pages, moves pages, and supports drag-and-drop tree reordering through Azure DevOps Wiki page APIs.
@@ -151,7 +152,7 @@ The current implementation provides a working Power Wiki experience:
 - Follow/unfollow pages via Azure DevOps notification subscriptions (same contract as the built-in wiki).
 - Attachment management: browse and insert existing attachments with image previews.
 - Inbound-link updates on page rename/move, with a preview/confirm dialog.
-- Word (.docx) and PDF export: single page or an ordered multi-page set, with native Word heading styles, native Word math (OMML), Mermaid images, query tables, and embedded HTML. The Word path rasterizes each diagram through a canvas; PDF/print embeds the SVG directly.
+- Word (.docx) and PDF export: single page or an ordered multi-page set, with native Word heading styles, native Word math (OMML), Mermaid images, query tables, query charts, and embedded HTML. The Word path rasterizes each diagram through a canvas; PDF/print embeds the SVG directly.
 - Word export through a customer's own template, chosen per export or stored once per wiki. See [Word export templates](#word-export-templates).
 - A **Power Wiki** tab on the work item form listing that item's linked wiki pages, with full rendering, editing, linking and unlinking. In the other direction, a **Linked work items** panel on the page byline lists the work items that link to the page. See [Power Wiki on the work item form](#power-wiki-on-the-work-item-form).
 - draw.io diagrams: draw one with the editor's **Diagram** button (or `/Diagram`), and reopen any stored diagram from the **Edit diagram** button — on hover in the preview, or in the zoom overlay's toolbar. See [draw.io diagrams](#drawio-diagrams).
@@ -448,6 +449,26 @@ The query table syntax runs the saved query by ID in the current project and ren
 Inline work item references like `#1234` render as clickable badges in PowerWiki. Clicking a badge opens the native Azure DevOps work item form through the Work Item Tracking extension service.
 
 In the built-in Azure DevOps Wiki, these remain readable as plain Markdown text rather than requiring a proprietary stored page format.
+
+### Query charts
+
+```markdown
+::: query-chart 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 type=pie groupBy=System.State :::
+::: query-chart 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 type=bar groupBy=System.AssignedTo title="Open bugs by owner" top=8 :::
+```
+
+A query chart runs the saved query, counts its work items by one field, and draws the counts as a Mermaid pie (`type=pie`, the default) or bar chart (`type=bar`). Because it is an ordinary Mermaid diagram, it follows the light or dark theme, opens in the zoom overlay, downloads as SVG, and exports to Word and PDF.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `type` | `pie` | `pie` or `bar`. |
+| `groupBy` | `System.State` | Field reference name to count by, such as `System.WorkItemType`, `System.AssignedTo` (counted by display name), `System.Tags` (each tag counted once per item) or any field, custom fields included. The field does not need to be a column of the query. |
+| `title` | none | Chart title; quote it when it contains spaces. |
+| `top` | `12` | Most slices or bars, from 2 to 50. Smaller groups are summed into one "Other" slice. |
+
+Slices are ordered by count, then by name. A chart counts up to 1,000 work items and says so when the query returns more. Tree and "work items and direct links" queries count every work item they return, each once, and the note under the chart says which kind was counted. An unknown parameter or an invalid value shows an inline message on the page instead of a chart. The block form (`::: query-chart <query-id> ...` with a closing `:::` on a later line) works as it does for query tables.
+
+Charts need only the `vso.work` read access query tables already use. In VS Code and the local sandbox, where there is no Azure Boards connection, a chart shows the same "unavailable" message as a query table. The built-in Azure DevOps Wiki does not know the directive and shows the line as plain text, as it does for `::: query-table`.
 
 ### Identity mentions
 

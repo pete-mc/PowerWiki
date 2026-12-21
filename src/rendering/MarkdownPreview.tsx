@@ -14,6 +14,8 @@ import { renderMath } from "./mathRender";
 import { ZoomPanOverlay } from "./ZoomPanOverlay";
 import { addMermaidToolbars, downloadMermaidSvg } from "./mermaidTools";
 import { renderMermaidDiagrams } from "./renderMermaidDiagrams";
+import type { QueryChartData } from "./queryChart";
+import { enrichQueryCharts, type QueryChartLoader } from "./queryChartRender";
 import { toSafeImageUrl } from "./safeImageUrl";
 import { sanitizeRenderedHtml } from "./sanitizeRenderedHtml";
 import { TASK_CHECKBOX_CLASS, TASK_LINE_ATTR } from "./taskListPlugin";
@@ -84,6 +86,8 @@ interface MarkdownPreviewProps {
   readonly onLoadImage?: (url: string) => Promise<string>;
   /** Loads an embedded Azure Boards query table. */
   readonly onLoadQueryTable?: (queryId: string) => Promise<QueryTableResult>;
+  /** Loads the grouped field's values for an embedded Azure Boards query chart. */
+  readonly onLoadQueryChart?: QueryChartLoader;
   /** Called when an internal wiki link is clicked, with the resolved wiki path. */
   readonly onNavigate?: (path: string) => void;
   /** Opens the native Azure DevOps work item UI. */
@@ -265,6 +269,7 @@ export function MarkdownPreview({
   subPages,
   onLoadMention,
   onLoadQueryTable,
+  onLoadQueryChart,
   onLoadWorkItemBadge,
   onNavigate,
   onOpenWorkItem,
@@ -286,6 +291,9 @@ export function MarkdownPreview({
   const queryCacheRef = useRef(new Map<string, QueryTableResult>());
   const queryErrorCacheRef = useRef(new Map<string, string>());
   const queryInFlightRef = useRef(new Set<string>());
+  const chartCacheRef = useRef(new Map<string, QueryChartData>());
+  const chartErrorCacheRef = useRef(new Map<string, string>());
+  const chartInFlightRef = useRef(new Set<string>());
   const workItemCacheRef = useRef(new Map<number, WorkItemBadgeDetails>());
   const workItemInFlightRef = useRef(new Set<number>());
   const workItemFailedRef = useRef(new Set<number>());
@@ -365,6 +373,13 @@ export function MarkdownPreview({
       onLoadQueryTable,
       onSettled: bumpEnrichment,
     });
+    enrichQueryCharts(container, {
+      cache: chartCacheRef.current,
+      errorCache: chartErrorCacheRef.current,
+      inFlight: chartInFlightRef.current,
+      onLoadQueryChart,
+      onSettled: bumpEnrichment,
+    });
     enrichWorkItemBadges(container, {
       cache: workItemCacheRef.current,
       failed: workItemFailedRef.current,
@@ -397,7 +412,7 @@ export function MarkdownPreview({
     }
     void highlightCodeBlocks(container);
     void renderMath(container);
-  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryTable, onLoadWorkItemBadge, onToggleTask, subPages]);
+  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryChart, onLoadQueryTable, onLoadWorkItemBadge, onToggleTask, subPages]);
 
   // Release the attachment object URLs this preview created when it unmounts.
   useEffect(() => {
@@ -427,7 +442,9 @@ export function MarkdownPreview({
 
   // Mermaid runs in its own layout effect (after the one above, by declaration
   // order) so a host theme change re-renders diagrams without disturbing the
-  // query/work-item enrichment.
+  // query/work-item enrichment. It also re-runs on an enrichment bump, because
+  // a query chart arrives as Mermaid source after its query loads; diagrams
+  // already drawn are skipped, so that pass only draws the new ones.
   useLayoutEffect(() => {
     const container = previewRef.current;
     if (!container) {
@@ -437,7 +454,7 @@ export function MarkdownPreview({
     void renderMermaidDiagrams(container, themeMode).then(() => {
       addMermaidToolbars(container);
     });
-  }, [html, themeMode]);
+  }, [enrichmentVersion, html, themeMode]);
 
   function handleTaskCheckbox(checkbox: HTMLInputElement, event: React.MouseEvent<HTMLDivElement>) {
     const toggle = onToggleTaskRef.current;

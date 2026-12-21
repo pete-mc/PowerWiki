@@ -12,10 +12,15 @@ export function sanitizeRenderedHtml(html: string): string {
     // <pre class="mermaid"> and external-link targets intact.
     ADD_ATTR: [
       "class",
+      "data-powerwiki-chart-group-by",
+      "data-powerwiki-chart-title",
+      "data-powerwiki-chart-top",
+      "data-powerwiki-chart-type",
       "data-powerwiki-line",
       "data-powerwiki-math",
       "data-powerwiki-mention-id",
       "data-powerwiki-placeholder",
+      "data-powerwiki-query-chart",
       "data-powerwiki-query-id",
       "data-powerwiki-work-item-id",
       "id",

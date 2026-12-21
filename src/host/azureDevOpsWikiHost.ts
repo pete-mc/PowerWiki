@@ -16,6 +16,7 @@ import { browserDialogs, downloadInBrowser } from "./browserDialogs";
 import { buildHubPageUrl, HUB_ROUTE_PARAM } from "../app/wiki/wikiHeadingLink";
 import { AzureDevOpsIdentityClient } from "../identity/AzureDevOpsIdentityClient";
 import type { QueryTableResult } from "../rendering/MarkdownPreview";
+import type { QueryChartData } from "../rendering/queryChart";
 import { AzureDevOpsWorkItemClient } from "../workItems/AzureDevOpsWorkItemClient";
 import { fetchAttachmentDataUrl, fetchAttachmentObjectUrl } from "../wiki/attachmentImage";
 import { AzureDevOpsWikiRepositoryClient } from "../wiki/AzureDevOpsWikiRepositoryClient";
@@ -459,6 +460,11 @@ class AzureDevOpsHostWorkItems implements WorkItemProvider {
 
   public async getQueryTable(queryId: string): Promise<QueryTableResult> {
     const result = await this.client.getQueryTable(queryId);
+    return { ...result, nativeUrl: this.hubUrl(`_queries/query/${encodeURIComponent(queryId)}/`) };
+  }
+
+  public async getQueryChartData(queryId: string, field: string): Promise<QueryChartData> {
+    const result = await this.client.getQueryFieldValues(queryId, field);
     return { ...result, nativeUrl: this.hubUrl(`_queries/query/${encodeURIComponent(queryId)}/`) };
   }
 
