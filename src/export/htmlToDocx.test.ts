@@ -47,6 +47,16 @@ describe("htmlElementToDocxBlocks", () => {
     rasterizeSvgElement.mockResolvedValue(RASTERIZED);
   });
 
+  it("exports task list checkboxes as ballot-box characters", async () => {
+    const html = sanitizeRenderedHtml(createMarkdownRenderer().render("- [x] Done\n- [ ] Open\n\n- [ ] Loose"));
+    const blocks = await htmlElementToDocxBlocks(elementFrom(html), { pagePath: "/Home", loadImage: async () => null });
+    const zip = await JSZip.loadAsync(await Packer.toBuffer(new Document({ sections: [{ children: blocks }] })));
+    const xml = await zip.file("word/document.xml")!.async("string");
+    expect(xml).toContain("\u2612 ");
+    expect(xml.match(/\u2610 /g)).toHaveLength(2);
+    expect(xml).not.toContain("[x]");
+  });
+
   it("retains footnote reference and note text in the Word document", async () => {
     const html = sanitizeRenderedHtml(createMarkdownRenderer().render("Text[^n].\n\n[^n]: Important note."));
     const blocks = await htmlElementToDocxBlocks(elementFrom(html), { pagePath: "/Home", loadImage: async () => null });

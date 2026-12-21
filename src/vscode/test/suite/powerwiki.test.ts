@@ -300,6 +300,26 @@ suite("PowerWiki in VS Code", function () {
       assert.equal(await exists(path.join(productWiki, scratchPage)), false);
     });
 
+    // Ticking saves the page, so the boxes are clickable only where a save can
+    // happen: off a clone that is always, outside the editor. The click itself
+    // cannot be driven from the extension host (it cannot reach webview DOM);
+    // the unit and sandbox e2e tests cover what a click does.
+    test("renders task list items as checkboxes that can be ticked", async () => {
+      await api.workspace.repositoryClient.createPage(
+        productWiki,
+        "/Scratch",
+        "# Scratch\n\n- [ ] one\n- [x] two\n"
+      );
+
+      const screen = await openPage(
+        api,
+        wikiFile(productWiki, scratchPage),
+        (candidate) => candidate.rendered && candidate.chrome.taskItems === 2
+      );
+
+      assert.equal(screen.chrome.interactiveTaskItems, 2);
+    });
+
     // A save goes through VS Code's editor stack, so the document, the file and
     // the webview must all end up agreeing.
     test("a save reaches the file and the open page re-renders", async () => {

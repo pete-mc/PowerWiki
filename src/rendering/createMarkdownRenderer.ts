@@ -14,6 +14,7 @@ import { emojiPlugin } from "./emojiPlugin";
 import { looseHeadingsPlugin } from "./looseHeadingsPlugin";
 import { mathPlugin } from "./mathPlugin";
 import { SOURCE_LINE_ATTR, sourceLinePlugin } from "./sourceLinePlugin";
+import { taskListPlugin } from "./taskListPlugin";
 
 /**
  * Adds support for the Azure DevOps Wiki mermaid container syntax:
@@ -104,6 +105,7 @@ export function createMarkdownRenderer(): MarkdownIt {
     .use(adoMentionsPlugin)
     .use(adoImageSizePlugin)
     .use(adoPlaceholdersPlugin)
+    .use(taskListPlugin)
     .use(sourceLinePlugin);
 
   // Override the fence renderer so that ```mermaid``` (and our ":::mermaid"
