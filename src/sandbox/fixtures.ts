@@ -136,6 +136,34 @@ flowchart LR
   class Outcome,Sign gate
 \`\`\`
 
+## ELK layout, maths, and hand-drawn
+
+Mermaid 13 draws these through plugins PowerWiki registers.
+
+\`\`\`mermaid
+---
+config:
+  layout: elk
+---
+flowchart LR
+  Source[Markdown] --> Parse[Parse] --> Layout[Lay out] --> Draw[Draw]
+  Parse --> Errors[Inline error]
+\`\`\`
+
+\`\`\`mermaid
+flowchart LR
+  Area["$$A = \\pi r^2$$"] --> Circle[Circle]
+\`\`\`
+
+\`\`\`mermaid
+---
+config:
+  look: handDrawn
+---
+flowchart LR
+  Sketch[Sketch] --> Review{Review} --> Ship[Ship]
+\`\`\`
+
 ## Sequence
 
 \`\`\`mermaid

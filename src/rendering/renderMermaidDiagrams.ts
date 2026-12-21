@@ -1,5 +1,3 @@
-import { withMermaidLabelWrapFix } from "./mermaidLabelWrap";
-
 // Mermaid is large (the biggest slice of the main bundle), so it's loaded as a
 // separate async chunk the first time a diagram actually needs rendering, rather
 // than up front on every hub load. The chunk is fetched from the extension's own
@@ -8,48 +6,51 @@ type MermaidApi = (typeof import("mermaid"))["default"];
 
 let mermaidPromise: Promise<MermaidApi> | undefined;
 // Mermaid is a singleton with global config, and both the live preview and the
-// exporters drive it. Key the last applied config by signature (not just theme)
-// so a render never inherits another caller's settings.
-let currentSignature: string | null = null;
+// exporters drive it. Remember the last theme applied so a render never
+// inherits another caller's settings.
+let currentTheme: string | null = null;
 let diagramId = 0;
-
-export interface MermaidRenderOptions {
-  /**
-   * Render node/edge labels as HTML in a <foreignObject> (the default) or as
-   * plain SVG <text>. The Word export needs <text>: rasterizing an SVG that
-   * contains a <foreignObject> taints the canvas, so those diagrams cannot be
-   * turned into an image and would export as a placeholder instead.
-   */
-  readonly htmlLabels?: boolean;
-}
 
 /** Kept on each rendered node so exporters can fall back to the source. */
 export const MERMAID_SOURCE_ATTR = "data-mermaid-source";
 
 function loadMermaid(): Promise<MermaidApi> {
-  mermaidPromise ??= import("mermaid").then((module) => module.default);
+  mermaidPromise ??= Promise.all([
+    import("mermaid"),
+    import("@mermaid-js/layout-elk"),
+    import("@mermaid-js/plugin-math"),
+    import("@mermaid-js/plugin-hand-drawn/loader"),
+  ]).then(async ([{ default: mermaid }, { elkLayouts }, { math }, { handDrawnLoader }]) => {
+    // Mermaid 12 drew these out of the box; Mermaid 13 moved them into plugins.
+    // Registering them keeps existing pages that use `layout: elk`, `$$…$$`
+    // maths in a label, or `look: handDrawn` rendering as they did. Each one
+    // fetches its heavy part (ELK, MathJax, Rough.js) only when a diagram uses it.
+    await mermaid.registerPlugins([elkLayouts, math, handDrawnLoader]);
+    return mermaid;
+  });
+  mermaidPromise.catch(() => {
+    // A failed chunk download (flaky network) should not poison every later render.
+    mermaidPromise = undefined;
+  });
   return mermaidPromise;
 }
 
 /**
  * Renders every unprocessed <pre class="mermaid"> block inside the container.
  *
- * This mirrors the approach used by VS Code's built-in markdown preview
- * (via the bierner.markdown-mermaid extension):
  *   1. markdown-it emits <pre class="mermaid">SOURCE</pre> for fenced blocks
- *   2. mermaid.run() reads .textContent of each node, generates the SVG, and
- *      mutates the node in place — no HTML-string round trip
- *   3. No post-render sanitization: mermaid's own securityLevel:"strict" runs
- *      DOMPurify internally on the diagram source. Passing the rendered SVG
- *      through DOMPurify again is what previously stripped the HTML content
- *      inside <foreignObject> node labels (DOMPurify's HTML parser doesn't
- *      correctly preserve SVG-to-HTML namespace transitions during
- *      string serialization).
+ *   2. each node's .textContent is rendered to an SVG string by mermaid.render()
+ *   3. the node's content is replaced by that SVG
+ *
+ * No post-render sanitization: Mermaid 13 draws every label as SVG <text> and
+ * escapes it (HTML tags in a label are shown as written, apart from the <br>,
+ * <b>, <i> and Markdown-string formatting it supports natively), refuses
+ * `javascript:` links, and emits no author stylesheet. securityLevel "strict"
+ * still applies on top.
  */
 export async function renderMermaidDiagrams(
   container: HTMLElement,
-  mode?: "dark" | "light",
-  options?: MermaidRenderOptions
+  mode?: "dark" | "light"
 ): Promise<void> {
   normalizeMermaidCodeBlocks(container);
 
@@ -64,7 +65,7 @@ export async function renderMermaidDiagrams(
   try {
     const mermaid = await loadMermaid();
     const theme = resolveTheme(mode);
-    ensureMermaidInitialized(mermaid, theme, options?.htmlLabels ?? true);
+    ensureMermaidInitialized(mermaid, theme);
 
     for (const node of nodes) {
       await renderMermaidNode(mermaid, node);
@@ -88,16 +89,12 @@ function resolveTheme(mode?: "dark" | "light"): string {
     : "default";
 }
 
-function ensureMermaidInitialized(mermaid: MermaidApi, theme: string, htmlLabels: boolean): void {
-  const signature = `${theme}|${htmlLabels}`;
-  if (currentSignature === signature) {
+function ensureMermaidInitialized(mermaid: MermaidApi, theme: string): void {
+  if (currentTheme === theme) {
     return;
   }
 
   mermaid.initialize({
-    // Root-level htmlLabels wins over the deprecated per-diagram settings, so
-    // one flag covers flowcharts, class, state, and ER diagrams alike.
-    htmlLabels,
     // Mermaid 12 switched these diagram types to the ELK layout. Keep dagre so
     // pages already in the wiki don't re-flow; front matter can still opt in
     // with `layout: elk`. Pinned per diagram type, not globally: a global
@@ -107,21 +104,16 @@ function ensureMermaidInitialized(mermaid: MermaidApi, theme: string, htmlLabels
     state: { layout: "dagre" },
     er: { layout: "dagre" },
     requirement: { layout: "dagre" },
-    // Mermaid 12's default look is "neo" for most diagram types; keep the
-    // classic look, which follows the Azure DevOps theme via `theme` below.
-    look: "classic",
     logLevel: "error",
     securityLevel: "strict",
     startOnLoad: false,
     // While a diagram is being edited its source is briefly invalid on almost
-    // every keystroke. Left to its own devices Mermaid renders a big "Syntax
-    // error" bomb graphic into a temporary node on document.body (which it then
-    // fails to clean up, so it lands below the editor and shoves the layout).
-    // Suppress it and let renderMermaidNode show a small inline message instead.
+    // every keystroke. renderMermaidNode shows a small inline message instead
+    // of Mermaid's own error graphic.
     suppressErrorRendering: true,
     theme: theme as Parameters<typeof mermaid.initialize>[0]["theme"],
   });
-  currentSignature = signature;
+  currentTheme = theme;
 }
 
 function normalizeMermaidCodeBlocks(container: HTMLElement): void {
@@ -152,11 +144,9 @@ async function renderMermaidNode(mermaid: MermaidApi, node: HTMLElement): Promis
   node.setAttribute(MERMAID_SOURCE_ATTR, source);
 
   // Validate the source before rendering. While a diagram is edited it is
-  // briefly invalid on almost every keystroke; mermaid.render() would throw and
-  // leave orphaned temp nodes on document.body (which shove the page/editor and
-  // dump stray markup below the editor). mermaid.parse() with suppressErrors
-  // returns false for bad input without touching the DOM, so we can show a small
-  // inline message and skip render entirely.
+  // briefly invalid on almost every keystroke; mermaid.parse() with
+  // suppressErrors returns false for bad input, so we can show a small inline
+  // message and skip the render entirely.
   let parsed: unknown = false;
   try {
     parsed = await mermaid.parse(source, { suppressErrors: true });
@@ -170,19 +160,12 @@ async function renderMermaidNode(mermaid: MermaidApi, node: HTMLElement): Promis
 
   const id = `powerwiki-mermaid-${++diagramId}`;
   try {
-    const { svg, bindFunctions } = await withMermaidLabelWrapFix(() => mermaid.render(id, source));
+    const { svg } = await mermaid.render(id, source);
     node.classList.remove("mermaid");
     node.classList.add("mermaid-rendered");
     node.innerHTML = svg;
-    bindFunctions?.(node);
   } catch (error: unknown) {
     renderMermaidError(node, error);
-  } finally {
-    // mermaid.render renders into a temporary <div id="d{id}"> on document.body
-    // that isn't always cleaned up, so nodes accumulate as the user edits.
-    // Remove only that temp div — the rendered SVG has id="{id}" (no "d"
-    // prefix) and lives inside our node, so it is never matched here.
-    document.getElementById(`d${id}`)?.remove();
   }
 }
 

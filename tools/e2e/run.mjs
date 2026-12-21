@@ -105,11 +105,12 @@ async function main() {
       await page.waitForSelector(".powerwiki-page-not-found", { state: "detached", timeout: 15_000 });
     });
 
-    // Mermaid wraps a long label only when it measures exactly its wrapping
-    // width. At a fractional device scale (90% zoom, some display scaling) it
-    // measured a hair under, skipped the wrap, and cut the text off. A real
-    // device scale is a browser launch flag, so this needs its own browser.
-    await test("Mermaid labels are not cut off at 90% scale", () => checkMermaidLabelsAtScale(0.9));
+    // Mermaid 13 sizes each node from its own font metrics rather than by
+    // measuring the label in the page, so a browser font wider than Mermaid
+    // assumed would overflow its box. Mermaid 12 cut labels off at a fractional
+    // device scale (90% zoom, some display scaling); keep checking there. A
+    // real device scale is a browser launch flag, so this needs its own browser.
+    await test("Mermaid labels fit their shapes at 90% scale", () => checkMermaidLabelsAtScale(0.9));
 
     await test("no uncaught errors were logged while doing all that", () => {
       // Filter the noise a local static server produces (favicon, source maps)
@@ -430,7 +431,7 @@ async function runSuite(page) {
   });
 }
 
-/** Opens the Diagrams page at a forced device scale and measures every label. */
+/** Opens the Diagrams page at a forced device scale and checks every flowchart label fits its shape. */
 async function checkMermaidLabelsAtScale(scale) {
   const scaled = await launchBrowser([`--force-device-scale-factor=${scale}`]);
   try {
@@ -445,14 +446,25 @@ async function checkMermaidLabelsAtScale(scale) {
       { timeout: 60_000 }
     );
 
+    const htmlLabels = await page.locator(".markdown-preview pre.mermaid-rendered foreignObject").count();
+    assert(htmlLabels === 0, `${htmlLabels} Mermaid labels are HTML in a <foreignObject>, not SVG text`);
+
     const clipped = await page.evaluate(() =>
-      [...document.querySelectorAll(".markdown-preview pre.mermaid-rendered foreignObject")].flatMap((box) => {
-        const label = box.firstElementChild;
-        const text = (label?.textContent ?? "").trim();
-        const width = box.width.baseVal.value;
-        // scrollWidth is whole pixels, so allow one for rounding.
-        return text && label.scrollWidth > width + 1 ? [`"${text}" needs ${label.scrollWidth}px, has ${width}px`] : [];
-      })
+      [...document.querySelectorAll(".markdown-preview pre.mermaid-rendered svg.mermaid-flowchart")].flatMap((svg) =>
+        [...svg.querySelectorAll("g.node, g.edgeLabel")].flatMap((group) => {
+          const shape = group.querySelector(":scope > rect, :scope > polygon, :scope > path, :scope > circle");
+          if (!shape) {
+            return [];
+          }
+          const box = shape.getBBox();
+          return [...group.querySelectorAll("text")].flatMap((text) => {
+            const label = text.getBBox();
+            // Allow a pixel for anti-aliasing and rounding.
+            const over = Math.max(box.x - label.x, label.x + label.width - (box.x + box.width)) - 1;
+            return over > 0 ? [`"${text.textContent}" overflows its shape by ${over.toFixed(1)}px`] : [];
+          });
+        })
+      )
     );
     assert(clipped.length === 0, `labels cut off: ${clipped.join("; ")}`);
   } finally {
