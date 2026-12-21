@@ -19,6 +19,8 @@ import type { MentionIdentity } from "../../rendering/MarkdownPreview";
 import type { MentionSearch } from "./mentionCompletions";
 import { searchMentions } from "./mentionCompletions";
 import { insideExistingMention, matchMentionTrigger } from "./mentionTrigger";
+import type { CleanedPaste } from "./pastedHtmlCleanup";
+import { pastedImageNotice, pastedRichTextHtml, richPasteContent, uploadPastedImages } from "./pastedHtmlMarkdown";
 
 interface WikiRichTextEditorProps {
   readonly currentPath?: string;
@@ -125,6 +127,7 @@ export function WikiRichTextEditor({
   const activeCellRef = useRef<HTMLTableCellElement | null>(null);
   const [uploadCount, setUploadCount] = useState(0);
   const [uploadError, setUploadError] = useState<string>();
+  const [pasteNotice, setPasteNotice] = useState<string>();
   const [footnoteOpen, setFootnoteOpen] = useState(false);
   const [pendingFootnotes, setPendingFootnotes] = useState<readonly string[]>([]);
   const [editingFootnote, setEditingFootnote] = useState<{ node: HTMLElement; source: string; text: string } | null>(null);
@@ -798,6 +801,42 @@ export function WikiRichTextEditor({
     syncMarkdownFromDom();
   }
 
+  // Pastes Word, Outlook or Google Docs HTML through the same clean-up the
+  // Markdown editor uses, rather than letting their fonts, colours and typed
+  // list bullets into the page. Embedded images upload first, and the content
+  // goes in where the caret was when the paste happened.
+  async function pasteCleanedHtml(cleaned: CleanedPaste) {
+    const editor = editorRef.current;
+    if (!editor) {
+      return;
+    }
+    setUploadError(undefined);
+    setPasteNotice(undefined);
+    const selection = document.getSelection();
+    const range = selection && selection.rangeCount > 0 && editor.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : undefined;
+    let uploads: Awaited<ReturnType<typeof uploadPastedImages>> = { uploaded: new Map(), failed: 0 };
+    if (cleaned.images.length > 0) {
+      setUploadCount((count) => count + cleaned.images.length);
+      try {
+        uploads = await uploadPastedImages(cleaned, onUploadAttachment);
+      } finally {
+        setUploadCount((count) => count - cleaned.images.length);
+      }
+    }
+    setPasteNotice(pastedImageNotice(cleaned.droppedImages, uploads.failed));
+    const html = pastedRichTextHtml(cleaned, uploads.uploaded, (path) => resolveImageRef.current?.(path, currentPathRef.current ?? "") ?? path);
+    editor.focus();
+    if (range && editor.contains(range.startContainer)) {
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+    if (html.trim()) {
+      document.execCommand("insertHTML", false, html);
+      swapAttachmentImages(editor);
+      syncMarkdownFromDom();
+    }
+  }
+
   const uploadFiles = useCallback(
     async (files: readonly File[]) => {
       if (!onUploadAttachment || files.length === 0) {
@@ -805,6 +844,7 @@ export function WikiRichTextEditor({
       }
 
       setUploadError(undefined);
+      setPasteNotice(undefined);
       setUploadCount((count) => count + files.length);
       for (const file of files) {
         try {
@@ -1003,6 +1043,7 @@ export function WikiRichTextEditor({
         <button disabled={disabled} onClick={insertTable} type="button">Table</button>
         {uploadCount > 0 ? <span className="wiki-richtext-status" role="status">Uploading…</span> : null}
         {uploadError ? <span className="wiki-richtext-status wiki-richtext-status-error" role="alert">{uploadError}</span> : null}
+        {pasteNotice ? <span className="wiki-richtext-status" role="status">{pasteNotice}</span> : null}
         <input
           accept="image/*"
           hidden
@@ -1095,10 +1136,22 @@ export function WikiRichTextEditor({
           }
         }}
         onPaste={(event) => {
-          if (!onUploadAttachment) {
+          const data = event.clipboardData;
+          // Inside a code block, a paste is the text and nothing else.
+          const anchor = document.getSelection()?.anchorNode;
+          const anchorElement = anchor instanceof Element ? anchor : anchor?.parentElement;
+          if (anchorElement?.closest("pre, code") && data.types.includes("text/html")) {
+            event.preventDefault();
+            document.execCommand("insertText", false, data.getData("text/plain"));
             return;
           }
-          const images = filesFromDataTransfer(event.clipboardData).filter(isImageFile);
+          const images = onUploadAttachment ? filesFromDataTransfer(data).filter(isImageFile) : [];
+          const cleaned = richPasteContent(data, { requireOffice: true, hasImageFiles: images.length > 0 });
+          if (cleaned) {
+            event.preventDefault();
+            void pasteCleanedHtml(cleaned);
+            return;
+          }
           if (images.length === 0) {
             return;
           }

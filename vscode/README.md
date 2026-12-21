@@ -26,6 +26,7 @@ page in the reusable preview tab, so browsing would leave a tab per page.
 | Navigate | Wiki links open the target page's file, so the Explorer stays in step |
 | Search | Full-text across the wiki, with highlighted snippets |
 | Edit | Code, split, and rich-text editors; drafts autosave |
+| Paste | Word, Google Docs, Confluence and web content pastes as clean Markdown; embedded images become attachments |
 | Task lists | Tick and untick `- [ ]` items in the page view; each tick saves the file, and a file changed since it was shown is reloaded rather than overwritten |
 | Page operations | Create, rename, move, reorder (`.order` is maintained), delete |
 | Attachments | Insert, list, and **replace** — a local file has none of the API's create-only limits |

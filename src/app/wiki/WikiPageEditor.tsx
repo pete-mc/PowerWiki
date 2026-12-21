@@ -19,6 +19,15 @@ import { footnoteDefinitionSeparator, footnoteLabels, nextFootnoteLabel } from "
 import { formatEditorLoadError, loadMonaco, type MonacoApi } from "./monacoLoader";
 import { registerMentionCompletions, setMentionSearchHandler, type MentionSearch } from "./mentionCompletions";
 import { registerSlashCommands, setDiagramCommandHandler } from "./slashCommands";
+import type { CleanedPaste } from "./pastedHtmlCleanup";
+import {
+  isInsideFencedCode,
+  pastedImageNotice,
+  pastedMarkdown,
+  richPasteContent,
+  startsWithBlock,
+  uploadPastedImages,
+} from "./pastedHtmlMarkdown";
 
 /** A wiki page offered by the page-link picker. */
 export interface WikiPageLink {
@@ -97,6 +106,9 @@ export function WikiPageEditor({ disabled, onChange, onCreateDiagram, onListAtta
   const [editorReady, setEditorReady] = useState(false);
   const [uploadCount, setUploadCount] = useState(0);
   const [uploadError, setUploadError] = useState<string>();
+  const [pasteNotice, setPasteNotice] = useState<string>();
+  // When Ctrl+Shift+V was last pressed: that paste stays plain text.
+  const plainPasteAtRef = useRef(0);
   const [diagramPending, setDiagramPending] = useState(false);
   const themeMode = useThemeMode();
 
@@ -648,6 +660,7 @@ export function WikiPageEditor({ disabled, onChange, onCreateDiagram, onListAtta
       }
 
       setUploadError(undefined);
+      setPasteNotice(undefined);
       setUploadCount((count) => count + files.length);
       for (const file of files) {
         try {
@@ -705,17 +718,88 @@ export function WikiPageEditor({ disabled, onChange, onCreateDiagram, onListAtta
     return () => setMentionSearchHandler(undefined);
   }, [onSearchIdentities]);
 
-  // Handles paste (images only, so plain text paste is untouched) and drop of
-  // files onto the editor. Registered in the capture phase so it runs before
-  // Monaco's own clipboard handling.
+  // Pastes rich content (Word, Google Docs, Confluence, a web page) as clean
+  // Markdown. Embedded images upload first, through the same attachment path
+  // an image paste takes, so the Markdown lands in one edit with real paths.
+  const pasteRichContent = useCallback(
+    async (cleaned: CleanedPaste) => {
+      setUploadError(undefined);
+      setPasteNotice(undefined);
+      let uploads: Awaited<ReturnType<typeof uploadPastedImages>> = { uploaded: new Map(), failed: 0 };
+      if (cleaned.images.length > 0) {
+        setUploadCount((count) => count + cleaned.images.length);
+        try {
+          uploads = await uploadPastedImages(cleaned, onUploadAttachment);
+        } finally {
+          setUploadCount((count) => count - cleaned.images.length);
+        }
+      }
+      setPasteNotice(pastedImageNotice(cleaned.droppedImages, uploads.failed));
+      const markdown = pastedMarkdown(cleaned, uploads.uploaded);
+      const editor = editorRef.current;
+      const model = editor?.getModel();
+      const selection = editor?.getSelection();
+      const monaco = monacoRef.current;
+      if (!markdown || !editor || !model || !selection || !monaco) {
+        return;
+      }
+      // A heading or list pasted after text on the same line starts its own block.
+      const before = model.getLineContent(selection.startLineNumber).slice(0, selection.startColumn - 1);
+      const text = before.trim() && startsWithBlock(markdown) ? `\n\n${markdown}` : markdown;
+      editor.pushUndoStop();
+      editor.executeEdits("wiki-paste", [{ range: selection, text, forceMoveMarkers: true }], (inverse) => {
+        const end = inverse[0]?.range;
+        return end ? [new monaco.Selection(end.endLineNumber, end.endColumn, end.endLineNumber, end.endColumn)] : null;
+      });
+      editor.pushUndoStop();
+      const end = editor.getPosition();
+      if (end) {
+        editor.revealPosition(end);
+      }
+      editor.focus();
+    },
+    [onUploadAttachment]
+  );
+
+  // Handles paste and drop onto the editor, in the capture phase so it runs
+  // before Monaco's own clipboard handling. A paste is left to Monaco (plain
+  // text, as before) unless it is rich content or images: plain text only on
+  // the clipboard, Ctrl+Shift+V, a copy from a code editor, or a cursor inside
+  // a fenced code block all paste the text as it is.
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !onUploadAttachment) {
+    if (!container) {
       return;
     }
 
+    const cursorInCodeBlock = () => {
+      const editor = editorRef.current;
+      const model = editor?.getModel();
+      const position = editor?.getSelection()?.getStartPosition();
+      if (!model || !position) {
+        return false;
+      }
+      return isInsideFencedCode(
+        model.getValueInRange({ startLineNumber: 1, startColumn: 1, endLineNumber: position.lineNumber, endColumn: position.column })
+      );
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "v") {
+        plainPasteAtRef.current = Date.now();
+      }
+    };
     const onPaste = (event: ClipboardEvent) => {
-      const images = filesFromDataTransfer(event.clipboardData).filter(isImageFile);
+      const images = onUploadAttachment ? filesFromDataTransfer(event.clipboardData).filter(isImageFile) : [];
+      const plainRequested = Date.now() - plainPasteAtRef.current < 1000;
+      if (!plainRequested && !cursorInCodeBlock()) {
+        const cleaned = richPasteContent(event.clipboardData, { hasImageFiles: images.length > 0 });
+        if (cleaned) {
+          event.preventDefault();
+          event.stopPropagation();
+          void pasteRichContent(cleaned);
+          return;
+        }
+      }
       if (images.length === 0) {
         return;
       }
@@ -724,12 +808,12 @@ export function WikiPageEditor({ disabled, onChange, onCreateDiagram, onListAtta
       void uploadFiles(images);
     };
     const onDragOver = (event: DragEvent) => {
-      if (dragHasFiles(event.dataTransfer)) {
+      if (onUploadAttachment && dragHasFiles(event.dataTransfer)) {
         event.preventDefault();
       }
     };
     const onDrop = (event: DragEvent) => {
-      const files = filesFromDataTransfer(event.dataTransfer);
+      const files = onUploadAttachment ? filesFromDataTransfer(event.dataTransfer) : [];
       if (files.length === 0) {
         return;
       }
@@ -738,15 +822,17 @@ export function WikiPageEditor({ disabled, onChange, onCreateDiagram, onListAtta
       void uploadFiles(files);
     };
 
+    container.addEventListener("keydown", onKeyDown, true);
     container.addEventListener("paste", onPaste, true);
     container.addEventListener("dragover", onDragOver, true);
     container.addEventListener("drop", onDrop, true);
     return () => {
+      container.removeEventListener("keydown", onKeyDown, true);
       container.removeEventListener("paste", onPaste, true);
       container.removeEventListener("dragover", onDragOver, true);
       container.removeEventListener("drop", onDrop, true);
     };
-  }, [onUploadAttachment, uploadFiles]);
+  }, [onUploadAttachment, pasteRichContent, uploadFiles]);
 
   const onFileInputChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -934,6 +1020,7 @@ export function WikiPageEditor({ disabled, onChange, onCreateDiagram, onListAtta
         </div>
         {uploadCount > 0 ? <span className="wiki-format-status" role="status">Uploading…</span> : null}
         {uploadError ? <span className="wiki-format-status wiki-format-status-error" role="alert">{uploadError}</span> : null}
+        {pasteNotice ? <span className="wiki-format-status" role="status">{pasteNotice}</span> : null}
         <span className="wiki-format-hint" aria-hidden="true">Type <kbd>/</kbd> for commands</span>
         <button
           className="wiki-format-button"

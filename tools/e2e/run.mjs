@@ -279,6 +279,46 @@ async function runSuite(page) {
     await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 15_000 });
   });
 
+  // AB#1947: rich content pasted into the Markdown editor arrives as clean
+  // Markdown. The paste is synthetic (the clipboard itself is out of reach),
+  // and the edit is discarded rather than saved.
+  await test("pasting Word HTML into the Markdown editor inserts clean Markdown", async () => {
+    await openPage(page, "Markdown-reference", "/Guides/Markdown-reference");
+    await clickMenuItem(page, "Edit page");
+    await page.waitForSelector(".wiki-editor-shell", { timeout: 60_000 });
+    try {
+      await page.locator(".wiki-editor-mode-select").selectOption("code");
+      const editor = page.locator(".wiki-editor-shell .monaco-editor").first();
+      await editor.waitFor({ timeout: 60_000 });
+      await editor.click();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.press("Enter");
+      await page.evaluate(() => {
+        const data = new DataTransfer();
+        data.setData(
+          "text/html",
+          "<html><body><!--StartFragment--><p class=MsoNormal><span style='color:#1F3864'>Pasted <b>from Word</b><o:p></o:p></span></p>" +
+            "<p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>\u00b7<span>&nbsp;&nbsp;</span></span><![endif]>First pasted item<o:p></o:p></p>" +
+            "<!--EndFragment--></body></html>"
+        );
+        data.setData("text/plain", "Pasted from Word\n\u00b7 First pasted item");
+        document.activeElement?.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      });
+      await page.waitForFunction(
+        () => (document.querySelector(".wiki-editor-shell .view-lines")?.textContent ?? "").replace(/\u00a0/g, " ").includes("- First pasted item"),
+        undefined,
+        { timeout: 20_000 }
+      );
+      const text = (await page.locator(".wiki-editor-shell .view-lines").first().innerText()).replace(/\u00a0/g, " ");
+      assert(text.includes("Pasted **from Word**"), `the bold was not converted: ${text}`);
+      assert(!/mso|o:p|\u00b7/.test(text), `Word markup leaked into the page: ${text}`);
+    } finally {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Cancel" }).click();
+      await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 15_000 });
+    }
+  });
+
   await test("the tree filter narrows the page list", async () => {
     const filter = page.locator(".powerwiki-nav-search-input");
     await filter.fill("diagram");
