@@ -124,6 +124,33 @@ describe("renderMermaidDiagrams", () => {
     expect(initialize).toHaveBeenCalledTimes(1);
   });
 
+  // The preview re-runs the render on the same container when the Azure DevOps
+  // theme changes; diagrams already on the page must follow it.
+  it("redraws diagrams already on the page when the theme changes", async () => {
+    const container = containerWith("flowchart LR\n A --> B");
+    await renderMermaidDiagrams(container, "light");
+    const node = container.querySelector("pre")!;
+    node.dataset.tools = "yes";
+
+    await renderMermaidDiagrams(container, "dark");
+
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(render.mock.calls[1][1]).toBe("flowchart LR\n A --> B");
+    expect(initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "dark" }));
+    expect(node.classList.contains("mermaid-rendered")).toBe(true);
+    expect(node.querySelector("svg")).not.toBeNull();
+    // Cleared so the diagram toolbar is added to the redrawn node again.
+    expect(node.dataset.tools).toBeUndefined();
+  });
+
+  it("does not redraw diagrams when the theme is unchanged", async () => {
+    const container = containerWith("flowchart LR\n A --> B");
+    await renderMermaidDiagrams(container, "dark");
+    await renderMermaidDiagrams(container, "dark");
+
+    expect(render).toHaveBeenCalledTimes(1);
+  });
+
   it("skips nodes that are already processed", async () => {
     const container = containerWith("flowchart LR\n A --> B");
     await renderMermaidDiagrams(container, "light");

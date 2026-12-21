@@ -13,6 +13,8 @@ let diagramId = 0;
 
 /** Kept on each rendered node so exporters can fall back to the source. */
 export const MERMAID_SOURCE_ATTR = "data-mermaid-source";
+/** The Mermaid theme a node was drawn with, so a host theme change can redraw it. */
+const MERMAID_THEME_ATTR = "data-mermaid-theme";
 
 function loadMermaid(): Promise<MermaidApi> {
   mermaidPromise ??= Promise.all([
@@ -53,6 +55,8 @@ export async function renderMermaidDiagrams(
   mode?: "dark" | "light"
 ): Promise<void> {
   normalizeMermaidCodeBlocks(container);
+  const theme = resolveTheme(mode);
+  resetDiagramsDrawnInAnotherTheme(container, theme);
 
   const nodes = Array.from(container.querySelectorAll<HTMLElement>(
     "pre.mermaid:not([data-processed='true'])"
@@ -64,16 +68,40 @@ export async function renderMermaidDiagrams(
 
   try {
     const mermaid = await loadMermaid();
-    const theme = resolveTheme(mode);
     ensureMermaidInitialized(mermaid, theme);
 
     for (const node of nodes) {
       await renderMermaidNode(mermaid, node);
+      node.setAttribute(MERMAID_THEME_ATTR, theme);
     }
   } catch (error: unknown) {
     for (const node of nodes) {
       renderMermaidError(node, error);
     }
+  }
+}
+
+/**
+ * Turns diagrams drawn with a different theme back into unprocessed source, so
+ * the render that follows redraws them. A host theme change re-runs
+ * renderMermaidDiagrams on the same container; without this every diagram
+ * already on the page would keep the old theme's colours until the page was
+ * reopened.
+ */
+function resetDiagramsDrawnInAnotherTheme(container: HTMLElement, theme: string): void {
+  const drawn = container.querySelectorAll<HTMLElement>(`pre[${MERMAID_THEME_ATTR}]`);
+  for (const node of Array.from(drawn)) {
+    const source = node.getAttribute(MERMAID_SOURCE_ATTR);
+    if (node.getAttribute(MERMAID_THEME_ATTR) === theme || source === null) {
+      continue;
+    }
+    node.classList.remove("mermaid-rendered", "mermaid-error");
+    node.classList.add("mermaid");
+    node.removeAttribute("data-processed");
+    node.removeAttribute(MERMAID_THEME_ATTR);
+    // The diagram toolbar marks the node it was added to; a redrawn node needs a new one.
+    delete node.dataset.tools;
+    node.textContent = source;
   }
 }
 
