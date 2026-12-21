@@ -56,6 +56,9 @@
     "serialize-javascript": "^7.1.4"
   },
   "dependencies": {
+    "@mermaid-js/layout-elk": "13.0.0",
+    "@mermaid-js/plugin-hand-drawn": "13.0.0",
+    "@mermaid-js/plugin-math": "13.0.0",
     "azure-devops-extension-api": "^5.282.0",
     "azure-devops-extension-sdk": "^4.2.0",
     "docx": "^9.17.0",
@@ -67,7 +70,7 @@
     "markdown-it-anchor": "^10.1.0",
     "markdown-it-emoji": "^3.1.0",
     "mathml2omml": "^0.5.0",
-    "mermaid": "^12.4.1",
+    "mermaid": "^13.0.0",
     "monaco-editor": "^0.58.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

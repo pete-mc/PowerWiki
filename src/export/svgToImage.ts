@@ -4,8 +4,8 @@
 //
 // The SVG must not contain a <foreignObject>: browsers treat drawing one onto a
 // canvas as a cross-origin taint, so reading the pixels back out throws and the
-// diagram cannot be embedded. Callers render Mermaid with `htmlLabels: false`
-// (see renderMermaidDiagrams) to keep labels as SVG <text>.
+// diagram cannot be embedded. Mermaid 13 draws every label as SVG <text>, so
+// its diagrams never contain one.
 
 export interface RasterImage {
   readonly data: Uint8Array;
