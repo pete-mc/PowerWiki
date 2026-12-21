@@ -2459,6 +2459,16 @@ export function WikiBrowser({
     },
     [workItemClient]
   );
+  const loadQueryChartImpl = useCallback(
+    async (queryId: string, field: string) => {
+      if (!workItemClient) {
+        throw new Error("Azure Boards query charts are unavailable in this host.");
+      }
+
+      return workItemClient.getQueryChartData(queryId, field);
+    },
+    [workItemClient]
+  );
   const loadWorkItemBadgeImpl = useCallback(
     async (id: number) => {
       if (!workItemClient) {
@@ -2473,6 +2483,7 @@ export function WikiBrowser({
   // renderer's own fallback then leaves the mention inert instead of showing a
   // chip that never resolves. Same for work items below.
   const loadQueryTable = workItemClient ? loadQueryTableImpl : undefined;
+  const loadQueryChart = workItemClient ? loadQueryChartImpl : undefined;
   const loadWorkItemBadge = workItemClient ? loadWorkItemBadgeImpl : undefined;
   const loadMention = useMemo(
     () => (identityClient ? (id: string) => identityClient.getMentionIdentity(id) : undefined),
@@ -2757,6 +2768,7 @@ export function WikiBrowser({
                     buildPageLinkUrl={buildPageLinkUrl}
                     onHeadingLinkActivated={handleHeadingLinkActivated}
                     onLoadQueryTable={loadQueryTable}
+                    onLoadQueryChart={loadQueryChart}
                     onLoadWorkItemBadge={loadWorkItemBadge}
                     onLoadMention={loadMention}
                     onNavigate={(path) => {
@@ -2809,6 +2821,7 @@ export function WikiBrowser({
               buildPageLinkUrl={buildPageLinkUrl}
               onHeadingLinkActivated={handleHeadingLinkActivated}
               onLoadQueryTable={loadQueryTable}
+              onLoadQueryChart={loadQueryChart}
               onLoadWorkItemBadge={loadWorkItemBadge}
               onLoadMention={loadMention}
               onNavigate={(path) => {
@@ -2943,6 +2956,7 @@ export function WikiBrowser({
             themeMode,
             resolveImageSrc,
             loadQueryTable,
+            loadQueryChart,
             loadWorkItemBadge,
             loadMention,
           }}

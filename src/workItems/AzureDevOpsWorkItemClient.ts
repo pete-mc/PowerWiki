@@ -10,6 +10,7 @@ import {
   type WorkItemLink
 } from "azure-devops-extension-api/WorkItemTracking";
 
+import type { QueryChartData } from "../rendering/queryChart";
 import type { LinkedWorkItem, LinkedWorkItemsResult } from "./LinkedWorkItem";
 import { workItemIdsForArtifactUri } from "./artifactUriQueryResult";
 import { orderLinkedWorkItems } from "./linkedWorkItemOrder";
@@ -69,6 +70,13 @@ const BADGE_FIELDS = [
 ];
 
 const QUERY_TOP = 200;
+
+/**
+ * Most work items a query chart counts. A chart is a summary, so it reads more
+ * than a table shows, in batches of the work items API's 200-id limit.
+ */
+const CHART_QUERY_TOP = 1000;
+const WORK_ITEMS_BATCH = 200;
 
 const LINKED_WORK_ITEM_FIELDS = [
   "System.WorkItemType",
@@ -215,6 +223,55 @@ export class AzureDevOpsWorkItemClient {
       isTree,
       name: queryDefinition?.name,
       rows
+    };
+  }
+
+  /**
+   * The display value of one field for every work item a saved query returns,
+   * for a query chart. Tree and one-hop queries count every item they contain
+   * (each once); the caller says so under the chart.
+   */
+  public async getQueryFieldValues(queryId: string, field: string): Promise<QueryChartData> {
+    const [queryDefinition, queryResult] = await Promise.all([
+      this.client.getQuery(this.projectName, queryId, QueryExpand.None).catch(() => undefined),
+      this.client.queryById(queryId, this.projectName, undefined, true, CHART_QUERY_TOP)
+    ]);
+
+    const relations = queryResult.workItemRelations ?? [];
+    const queryKind = queryResult.queryType === QueryType.Tree
+      ? "tree"
+      : queryResult.queryType === QueryType.OneHop
+        ? "oneHop"
+        : "flat";
+    const ids = queryResult.workItems?.length > 0
+      ? queryResult.workItems.map((workItem) => workItem.id)
+      : queryKind === "tree"
+        ? relationTargetIds(relations)
+        : queryRelationIds(relations);
+
+    const values: string[] = [];
+    for (let start = 0; start < ids.length; start += WORK_ITEMS_BATCH) {
+      const workItems = await this.client.getWorkItems(
+        ids.slice(start, start + WORK_ITEMS_BATCH),
+        this.projectName,
+        [field],
+        undefined,
+        undefined,
+        WorkItemErrorPolicy.Omit
+      );
+      for (const workItem of workItems) {
+        // Omitted (deleted or unreadable) items come back as null.
+        if (workItem) {
+          values.push(fieldValue(workItem, field) ?? "");
+        }
+      }
+    }
+
+    return {
+      name: queryDefinition?.name,
+      queryKind,
+      truncated: ids.length >= CHART_QUERY_TOP,
+      values
     };
   }
 

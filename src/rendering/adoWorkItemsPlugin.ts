@@ -1,4 +1,6 @@
-import type { MarkdownIt, StateCore, Token } from "markdown-it";
+import type { MarkdownIt, StateBlock, StateCore, Token } from "markdown-it";
+
+import { parseQueryChartArgs } from "./queryChart";
 
 /**
  * markdown-it 15 dropped its deep export paths, so `markdown-it/lib/token.mjs`
@@ -10,6 +12,13 @@ type TokenConstructor = StateCore["Token"];
 
 export const QUERY_TABLE_ATTR = "data-powerwiki-query-id";
 export const QUERY_TABLE_SELECTOR = `[${QUERY_TABLE_ATTR}]`;
+/** Carries the query id of a `::: query-chart :::` placeholder. */
+export const QUERY_CHART_ATTR = "data-powerwiki-query-chart";
+export const QUERY_CHART_SELECTOR = `[${QUERY_CHART_ATTR}]`;
+export const QUERY_CHART_TYPE_ATTR = "data-powerwiki-chart-type";
+export const QUERY_CHART_GROUP_BY_ATTR = "data-powerwiki-chart-group-by";
+export const QUERY_CHART_TITLE_ATTR = "data-powerwiki-chart-title";
+export const QUERY_CHART_TOP_ATTR = "data-powerwiki-chart-top";
 export const WORK_ITEM_ATTR = "data-powerwiki-work-item-id";
 export const WORK_ITEM_SELECTOR = `[${WORK_ITEM_ATTR}]`;
 
@@ -18,6 +27,7 @@ export const WORK_ITEM_SELECTOR = `[${WORK_ITEM_ATTR}]`;
  * portable:
  *
  *   ::: query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 :::
+ *   ::: query-chart 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 type=pie groupBy=System.State :::
  *   #1234
  */
 export function adoWorkItemsPlugin(md: MarkdownIt): void {
@@ -65,6 +75,51 @@ export function adoWorkItemsPlugin(md: MarkdownIt): void {
     return true;
   });
 
+  md.block.ruler.before("fence", "query_chart", (state, startLine, endLine, silent) => {
+    if (state.tShift[startLine] < 0) {
+      return false;
+    }
+
+    const lineStart = state.bMarks[startLine] + state.tShift[startLine];
+    const lineEnd = state.eMarks[startLine];
+    const openingLine = state.src.slice(lineStart, lineEnd).trim();
+    const inlineMatch = /^:::\s*query-chart(?:\s+(.*?))?\s*:::\s*$/i.exec(openingLine);
+    const blockMatch = inlineMatch ? null : /^:::\s*query-chart(?:\s+(.*))?$/i.exec(openingLine);
+
+    if (!inlineMatch && !blockMatch) {
+      return false;
+    }
+
+    if (silent) {
+      return true;
+    }
+
+    const nextLine = blockMatch ? skipToClosingFence(state, startLine + 1, endLine) : startLine + 1;
+    const parsed = parseQueryChartArgs(inlineMatch?.[1] ?? blockMatch?.[1] ?? "");
+    const escape = md.utils.escapeHtml;
+    const token = state.push("html_block", "", 0);
+    if (parsed.ok) {
+      const { spec } = parsed;
+      token.content =
+        `<div class="powerwiki-query-chart" ${QUERY_CHART_ATTR}="${escape(spec.queryId)}"` +
+        ` ${QUERY_CHART_TYPE_ATTR}="${spec.type}"` +
+        ` ${QUERY_CHART_GROUP_BY_ATTR}="${escape(spec.groupBy)}"` +
+        (spec.title ? ` ${QUERY_CHART_TITLE_ATTR}="${escape(spec.title)}"` : "") +
+        ` ${QUERY_CHART_TOP_ATTR}="${spec.top}">` +
+        "Loading query chart." +
+        "</div>\n";
+    } else {
+      token.content =
+        '<div class="powerwiki-query-chart powerwiki-query-table-error">' +
+        `<p class="powerwiki-query-table-status">Query chart: ${escape(parsed.error)}</p>` +
+        "</div>\n";
+    }
+    token.map = [startLine, nextLine];
+
+    state.line = nextLine;
+    return true;
+  });
+
   md.core.ruler.after("inline", "work_item_badges", (state) => {
     for (const token of state.tokens) {
       if (token.type !== "inline" || !token.children) {
@@ -74,6 +129,20 @@ export function adoWorkItemsPlugin(md: MarkdownIt): void {
       token.children = replaceWorkItemReferences(token.children, state.Token);
     }
   });
+}
+
+/** The line after the block's closing `:::`, or `endLine` when it is never closed. */
+function skipToClosingFence(state: StateBlock, fromLine: number, endLine: number): number {
+  let nextLine = fromLine;
+  while (nextLine < endLine) {
+    const closeStart = state.bMarks[nextLine] + state.tShift[nextLine];
+    const closeEnd = state.eMarks[nextLine];
+    nextLine += 1;
+    if (state.src.slice(closeStart, closeEnd).trim() === ":::") {
+      break;
+    }
+  }
+  return nextLine;
 }
 
 function replaceWorkItemReferences(tokens: Token[], TokenCtor: TokenConstructor): Token[] {

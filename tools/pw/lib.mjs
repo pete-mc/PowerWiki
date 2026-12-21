@@ -87,7 +87,10 @@ export function browserRequestContext(page) {
     request: {
       get: (url) => request(url),
       post: (url, { headers, data }) =>
-        request(url, { method: "POST", headers, body: JSON.stringify(data) })
+        request(url, { method: "POST", headers, body: JSON.stringify(data) }),
+      put: (url, { headers, data }) =>
+        request(url, { method: "PUT", headers, body: JSON.stringify(data) }),
+      delete: (url) => request(url, { method: "DELETE" })
     }
   };
 }

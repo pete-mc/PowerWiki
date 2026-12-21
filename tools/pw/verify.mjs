@@ -378,6 +378,64 @@ try {
   }
 
 
+  // Query chart (AB#1949): a temporary page charting the saved query Home's
+  // query table already uses must draw a Mermaid pie with at least one slice.
+  // The page goes in and out through the wiki pages REST API, and is deleted
+  // whether or not the check passes.
+  {
+    const api = authenticatedRequestContext.request;
+    const chartPage = `/PW-Smoke-Chart-${Date.now()}`;
+    let pagesUrl;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      const home = await api.get(`${pagesUrl}?path=${encodeURIComponent("/Home")}&includeContent=true&api-version=7.1`);
+      const queryId = /:::\s*query-table\s+([\w-]+)/i.exec((await home.json()).content ?? "")?.[1];
+      check(Boolean(queryId), "query chart: found the saved query Home's query table uses");
+      if (queryId) {
+        const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(chartPage)}&api-version=7.1`, {
+          headers: { "Content-Type": "application/json" },
+          data: {
+            content: `# Query chart smoke\n\n::: query-chart ${queryId} type=pie groupBy=System.State title="By state" :::\n`,
+          },
+        });
+        created = put.ok();
+        check(created, `query chart: created the temporary page (${put.status()})`);
+      }
+      if (created) {
+        frame = await openWikiPage(page, `#${chartPage}`);
+        await frame
+          .waitForSelector(".powerwiki-query-chart pre.mermaid-rendered svg", { timeout: 60000 })
+          .catch(() => {});
+        const chart = await frame.evaluate(() => {
+          const root = document.querySelector(".powerwiki-query-chart");
+          return {
+            slices: root?.querySelectorAll("pre.mermaid-rendered svg path.pieCircle").length ?? 0,
+            toolbar: Boolean(root?.querySelector(".powerwiki-mermaid-tools")),
+            text: (root?.textContent ?? "").slice(0, 200),
+          };
+        });
+        check(chart.slices >= 1, `query chart: SVG pie rendered with ${chart.slices} slice(s) (${chart.text})`);
+        check(chart.toolbar, "query chart: the diagram toolbar (zoom, SVG) is offered");
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-query-chart.png") });
+      }
+    } catch (error) {
+      check(false, `query chart failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-query-chart-error.png") });
+    } finally {
+      if (created) {
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(chartPage)}&api-version=7.1`);
+          check(removed.ok(), `query chart: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `query chart: could not delete ${chartPage} (${error.message})`);
+        }
+      }
+    }
+  }
+
   // Rendering features (callouts, heading anchors, copy-code, syntax
   // highlighting) via the split editor's live preview — set the Monaco model
   // directly so bracket auto-closing can't corrupt the [!NOTE] marker.

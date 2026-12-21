@@ -18,6 +18,7 @@ import type {
   QueryTableResult,
   WorkItemBadgeDetails
 } from "../rendering/MarkdownPreview";
+import type { QueryChartData } from "../rendering/queryChart";
 import type { WikiSummary } from "../wiki/WikiPage";
 import type { WikiRepositoryClient } from "../wiki/WikiRepositoryClient";
 import type { WikiSearchOutcome } from "../wiki/wikiSearch";
@@ -157,6 +158,12 @@ export interface LinkedPagesProvider {
 export interface WorkItemProvider {
   getWorkItemBadgeDetails(id: number): Promise<WorkItemBadgeDetails>;
   getQueryTable(queryId: string): Promise<QueryTableResult>;
+  /**
+   * One value of `field` per work item a saved query returns, for a query
+   * chart. The counting happens in the browser; this only reads work items,
+   * so it needs nothing beyond the work item read access query tables use.
+   */
+  getQueryChartData(queryId: string, field: string): Promise<QueryChartData>;
   /**
    * The work items linking to a wiki page.
    *
