@@ -194,7 +194,8 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
       await post(panel, {
         type: "response",
         id: request.id,
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : String(error),
+        errorName: error instanceof Error ? error.name : undefined
       });
     }
   }

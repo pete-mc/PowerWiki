@@ -522,6 +522,100 @@ try {
     }
   }
 
+  // Merge on conflict (AB#1953): someone saves the page in the built-in wiki
+  // (here, the wiki pages REST API) while it is open in the PowerWiki editor.
+  // PowerWiki's save is refused by the If-Match check (412), the two edits are
+  // merged, the merge review appears, and "Save merged" stores both changes.
+  // The page is created and deleted through the REST API, and deleted whether
+  // or not the check passes, after returning to Home.
+  {
+    const api = authenticatedRequestContext.request;
+    const mergePage = `/PW-Smoke-Merge-${Date.now()}`;
+    const original = "# Merge smoke\n\nLine A: original\n\nUnchanged middle paragraph.\n\nLine B: original\n";
+    let pagesUrl;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      const pageUrl = `${pagesUrl}?path=${encodeURIComponent(mergePage)}&api-version=7.1`;
+      const put = await api.put(pageUrl, {
+        headers: { "Content-Type": "application/json" },
+        data: { content: original },
+      });
+      created = put.ok();
+      check(created, `merge on conflict: created the temporary page (${put.status()})`);
+
+      if (created) {
+        frame = await openWikiPage(page, `#${mergePage}`);
+        await frame.waitForFunction(
+          () => (document.querySelector(".markdown-preview")?.textContent ?? "").includes("Line A: original"),
+          undefined,
+          { timeout: 60000 }
+        );
+        await frame.click(".powerwiki-header-menu-button");
+        await frame.getByRole("menuitem", { name: "Edit page" }).click();
+        await frame.waitForSelector(".wiki-editor-shell .monaco-editor", { timeout: 30000 });
+
+        // Line A, in PowerWiki. The model is set directly so Monaco's
+        // auto-closing cannot alter the text.
+        await frame.evaluate(() => {
+          const model = window.monaco.editor
+            .getModels()
+            .find((candidate) => candidate.getValue().includes("Line A: original"));
+          model.setValue(model.getValue().replace("Line A: original", "Line A: changed in PowerWiki"));
+        });
+
+        // Line B, as the built-in wiki would save it: read the ETag, write with it.
+        const current = await api.get(`${pageUrl}&includeContent=true`);
+        const etag = current.headers()["etag"];
+        const body = await current.json();
+        const elsewhere = await api.put(pageUrl, {
+          headers: { "Content-Type": "application/json", "If-Match": etag },
+          data: { content: body.content.replace("Line B: original", "Line B: changed elsewhere") },
+        });
+        check(elsewhere.ok(), `merge on conflict: saved line B through the REST API (${elsewhere.status()})`);
+
+        await frame.click('.wiki-editor-toolbar-actions button:has-text("Save")');
+        const review = await frame
+          .waitForSelector(".wiki-merge-review-dialog", { timeout: 60000 })
+          .then(() => true)
+          .catch(() => false);
+        check(review, "merge on conflict: the merge review appears instead of an error");
+        if (review) {
+          await frame.waitForSelector(".wiki-merge-review-dialog .monaco-diff-editor", { timeout: 30000 }).catch(() => {});
+          await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-merge-review.png") });
+          await frame.click('.wiki-merge-review-dialog button:has-text("Save merged")');
+          await frame.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 60000 });
+        } else {
+          const error = await frame.$eval(".wiki-editor-error", (node) => node.textContent).catch(() => "");
+          check(false, `merge on conflict: save showed ${JSON.stringify(error)}`);
+        }
+
+        const stored = (await (await api.get(`${pageUrl}&includeContent=true`)).json()).content ?? "";
+        check(
+          stored.includes("Line A: changed in PowerWiki") && stored.includes("Line B: changed elsewhere"),
+          `merge on conflict: the stored page holds both changes (${JSON.stringify(stored.slice(0, 160))})`
+        );
+      }
+    } catch (error) {
+      check(false, `merge on conflict failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-merge-error.png") });
+    } finally {
+      await leaveEditor(page, frame);
+      if (created) {
+        try {
+          // Off the page before deleting it, so the hub is not left showing it.
+          frame = await openWikiPage(page, "#/Home");
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(mergePage)}&api-version=7.1`);
+          check(removed.ok(), `merge on conflict: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `merge on conflict: could not delete ${mergePage} (${error.message})`);
+        }
+      }
+    }
+  }
+
   // Rendering features (callouts, heading anchors, copy-code, syntax
   // highlighting) via the split editor's live preview — set the Monaco model
   // directly so bracket auto-closing can't corrupt the [!NOTE] marker.

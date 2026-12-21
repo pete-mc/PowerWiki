@@ -52,6 +52,14 @@ const searchTransport = createFakeWikiSearchTransport(SANDBOX_PAGES, {
   latencyMs: Number.isFinite(latencyMs) ? latencyMs : 120
 });
 
+// Test hook for the end-to-end suite: lets a test save a page "as someone
+// else" while the editor is open, so a save collides the way it does when the
+// page is changed in the built-in wiki. Sandbox-only; never in the extension.
+(window as unknown as { powerWikiSandbox?: unknown }).powerWikiSandbox = {
+  saveAsSomeoneElse: (path: string, content: string) => wikiClient.saveAsSomeoneElse(path, content),
+  pageContent: async (path: string) => (await wikiClient.getPage("sandbox-wiki", path)).content
+};
+
 // Mirrors what SDK.getWebContext()/getUser() would return in a real hub. The
 // contribution id keeps shareable heading links working.
 const hostContext = {

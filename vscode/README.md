@@ -25,7 +25,7 @@ page in the reusable preview tab, so browsing would leave a tab per page.
 | Browse and render | Markdown (CommonMark + GFM), Mermaid, KaTeX, callouts, `[[_TOSP_]]` |
 | Navigate | Wiki links open the target page's file, so the Explorer stays in step |
 | Search | Full-text across the wiki, with highlighted snippets |
-| Edit | Code, split, and rich-text editors; drafts autosave |
+| Edit | Code, split, and rich-text editors; drafts autosave; a save over a file that changed since is merged, not overwritten |
 | Paste | Word, Google Docs, Confluence and web content pastes as clean Markdown; embedded images become attachments |
 | Task lists | Tick and untick `- [ ]` items in the page view; each tick saves the file, and a file changed since it was shown is reloaded rather than overwritten |
 | Page operations | Create, rename, move, reorder (`.order` is maintained), delete |
@@ -92,6 +92,11 @@ Saving writes the file. It does **not** commit — that stays with your normal G
 workflow, unlike the Azure DevOps wiki where every save is a commit. When the
 page is already open in a text editor, PowerWiki edits that document and saves
 it, so the change lands in the undo stack rather than behind the editor's back.
+
+If the file changed on disk after you started editing in PowerWiki (a `git
+pull`, another editor), the save does not overwrite it: PowerWiki merges your
+edit with the new file, shows the result for review, and marks any overlapping
+lines for you to resolve — the same flow as in Azure DevOps.
 
 ## Commands
 

@@ -61,7 +61,7 @@ export class ExtensionBridge {
 
       const message = event.data;
       if (message?.type === "response") {
-        this.settle(message.id, message.value, message.error);
+        this.settle(message.id, message.value, message.error, message.errorName);
         return;
       }
 
@@ -117,7 +117,7 @@ export class ExtensionBridge {
     });
   }
 
-  private settle(id: number, value: unknown, error: string | undefined): void {
+  private settle(id: number, value: unknown, error: string | undefined, errorName?: string): void {
     const call = this.pending.get(id);
     if (!call) {
       return;
@@ -125,7 +125,12 @@ export class ExtensionBridge {
     this.pending.delete(id);
 
     if (error !== undefined) {
-      call.reject(new Error(error));
+      // Keep the name: the UI tells a version conflict from other failures by it.
+      const rejection = new Error(error);
+      if (errorName && errorName !== "Error") {
+        rejection.name = errorName;
+      }
+      call.reject(rejection);
       return;
     }
 

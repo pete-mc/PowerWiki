@@ -38,6 +38,19 @@ describe("FakeWikiRepositoryClient", () => {
     await expect(fake.getPage(WIKI, "/Home")).resolves.toMatchObject({ content: "# Changed" });
   });
 
+  it("refuses a save from a stale version, as the hub's If-Match does", async () => {
+    const fake = client();
+    const opened = await fake.getPage(WIKI, "/Home");
+    await fake.saveAsSomeoneElse("/Home", "# Theirs");
+
+    await expect(fake.savePage(WIKI, { ...opened, content: "# Mine" })).rejects.toMatchObject({
+      name: "PageVersionConflictError"
+    });
+    const latest = await fake.getPage(WIKI, "/Home");
+    expect(latest.content).toBe("# Theirs");
+    await expect(fake.savePage(WIKI, { ...latest, content: "# Mine" })).resolves.toMatchObject({ content: "# Mine" });
+  });
+
   it("rejects a duplicate page and a move onto an occupied path", async () => {
     const fake = client();
     await expect(fake.createPage(WIKI, "/Home")).rejects.toThrow(/already exists/);

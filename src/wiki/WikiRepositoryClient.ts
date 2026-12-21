@@ -74,5 +74,12 @@ export interface WikiRepositoryClient {
    * Used by both the "Move page" action and drag-and-drop reordering.
    */
   movePage(wikiId: string, path: string, newPath: string, newOrder: number): Promise<WikiPage>;
+  /**
+   * Saves a page's content. `page.version` is the version the edit started
+   * from (as `getPage` returned it); when the stored page has moved on since,
+   * the save is refused with a `PageVersionConflictError` rather than
+   * overwriting someone else's change. A page without a version is written
+   * unconditionally.
+   */
   savePage(wikiId: string, page: WikiPage): Promise<WikiPage>;
 }

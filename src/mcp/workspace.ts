@@ -5,8 +5,8 @@
 // WikiRepositoryClient plus the wiki it is pointed at, so tool code is the
 // same for an organization and for a clone.
 
-import { createHash } from "node:crypto";
 
+import { contentVersion } from "../vscode/contentVersion";
 import { GitWikiRepositoryClient } from "../vscode/GitWikiRepositoryClient";
 import { discoverWikis } from "../vscode/wikiDiscovery";
 import type { WikiPage } from "../wiki/WikiPage";
@@ -245,6 +245,4 @@ function conflictMessage(path: string): string {
 }
 
 /** The version of a clone page: a hash of its content. */
-export function contentVersion(content: string): string {
-  return `sha256:${createHash("sha256").update(content, "utf8").digest("hex").slice(0, 16)}`;
-}
+export { contentVersion };

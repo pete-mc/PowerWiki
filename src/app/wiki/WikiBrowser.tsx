@@ -18,7 +18,11 @@ import type { WikiPage, WikiPageSummary, WikiSummary } from "../../wiki/WikiPage
 import { buildWikiPageTree } from "../../wiki/WikiPageTree";
 import type { WikiComment, WikiPageChange, WikiPageMeta, WikiPageRevision } from "../../wiki/WikiComment";
 import type { LinkedWorkItemsResult } from "../../workItems/LinkedWorkItem";
-import { clearDraft, loadDraft, saveDraft, type StoredDraft } from "./draftStore";
+import { clearDraft, loadDraft, saveDraft, type DraftBase, type StoredDraft } from "./draftStore";
+import { OURS_MARKER, THEIRS_MARKER, unresolvedConflicts } from "../../wiki/conflictMarkers";
+import { isPageVersionConflict } from "../../wiki/pageVersionConflict";
+import { threeWayMerge } from "../../wiki/threeWayMerge";
+import { WikiMergeReviewDialog } from "./WikiMergeReviewDialog";
 import { loadAllWikiPages, type IndexedWikiPage } from "./wikiContentIndex";
 import { rewriteWikiLinks } from "../../wiki/wikiLinkRewrite";
 import { PROJECT_TEMPLATE_WIKI_PATH } from "../../export/wordTemplate";
@@ -400,6 +404,16 @@ export function WikiBrowser({
   const themeMode = useThemeMode();
   const [activeWikiId, setActiveWikiId] = useState<string>();
   const [draftContent, setDraftContent] = useState("");
+  // The saved page the edit started from: the version a save is conditional
+  // on, and the base of the three-way merge when that save loses a race.
+  // Undefined means "the active page as loaded".
+  const [editBase, setEditBase] = useState<DraftBase | undefined>(undefined);
+  // A clean merge awaiting review: what is stored now, and what would be saved.
+  const [mergeReview, setMergeReview] = useState<{ latest: string; merged: string } | undefined>(undefined);
+  // Set when a merge (or a restored draft) left conflict blocks in the editor.
+  // Only then do markers block saving: a page that merely documents them in a
+  // code block, edited normally, must stay savable.
+  const [mergeConflictsPending, setMergeConflictsPending] = useState(false);
   const [error, setError] = useState<string>();
   const [editMode, setEditMode] = useState<EditMode>("code");
   const [isEditing, setIsEditing] = useState(false);
@@ -617,6 +631,20 @@ export function WikiBrowser({
     [activeWikiId, allPages, pageList]
   );
   const hasUnsavedChanges = Boolean(activePage && isEditing && draftContent !== activePage.content);
+  // Conflict blocks left by a merge (or restored with a draft): saving is
+  // blocked, and rich text is off, until the user has resolved them.
+  const draftConflictCount = useMemo(
+    () =>
+      isEditing && activePage && mergeConflictsPending ? unresolvedConflicts(draftContent, activePage.content) : 0,
+    [activePage, draftContent, isEditing, mergeConflictsPending]
+  );
+  useEffect(() => {
+    // The rich-text editor round-trips Markdown through its own model, which
+    // would mangle the marker lines; conflicts are resolved in the Markdown editor.
+    if (draftConflictCount > 0 && editMode === "richText") {
+      setEditMode("code");
+    }
+  }, [draftConflictCount, editMode]);
   // A task-list notice is about the page it was raised on.
   useEffect(() => {
     setTaskListNotice(undefined);
@@ -632,6 +660,8 @@ export function WikiBrowser({
     }
 
     setDraftContent(activePage.content);
+    setEditBase({ content: activePage.content, version: activePage.version });
+    setMergeConflictsPending(false);
     setEditMode("code");
     setSaveError(undefined);
     setSaveState("idle");
@@ -648,6 +678,9 @@ export function WikiBrowser({
     }
     setRecoverableDraft(undefined);
     setDraftContent(activePage?.content ?? "");
+    setEditBase(undefined);
+    setMergeConflictsPending(false);
+    setMergeReview(undefined);
     setSaveError(undefined);
     setSaveState("idle");
     setIsEditing(false);
@@ -680,9 +713,11 @@ export function WikiBrowser({
 
     const wikiId = activeWikiId;
     const path = activePage.path;
-    const timer = window.setTimeout(() => saveDraft(wikiId, path, draftContent), 800);
+    // The base goes with the draft, so a save after a reload can still merge.
+    const base = editBase ?? { content: activePage.content, version: activePage.version };
+    const timer = window.setTimeout(() => saveDraft(wikiId, path, draftContent, base), 800);
     return () => window.clearTimeout(timer);
-  }, [activePage, activeWikiId, draftContent, isEditing]);
+  }, [activePage, activeWikiId, draftContent, editBase, isEditing]);
 
   // On opening a page, surface any autosaved draft that differs from the saved
   // content; drop a stale draft that already matches.
@@ -709,12 +744,18 @@ export function WikiBrowser({
     }
 
     setDraftContent(recoverableDraft.content);
+    // A draft from before the base was recorded falls back to the page as
+    // loaded, which is how restoring always behaved.
+    setEditBase(recoverableDraft.base ?? (activePage ? { content: activePage.content, version: activePage.version } : undefined));
+    setMergeConflictsPending(
+      unresolvedConflicts(recoverableDraft.content, recoverableDraft.base?.content ?? activePage?.content ?? "") > 0
+    );
     setEditMode("code");
     setSaveError(undefined);
     setSaveState("idle");
     setIsEditing(true);
     setRecoverableDraft(undefined);
-  }, [recoverableDraft]);
+  }, [activePage, recoverableDraft]);
 
   const discardDraft = useCallback(() => {
     if (activeWikiId && activePage) {
@@ -725,6 +766,9 @@ export function WikiBrowser({
 
   useEffect(() => {
     setDraftContent(activePage?.content ?? "");
+    setEditBase(undefined);
+    setMergeConflictsPending(false);
+    setMergeReview(undefined);
     setIsEditing(false);
     setSaveError(undefined);
     setSaveState("idle");
@@ -736,6 +780,8 @@ export function WikiBrowser({
     if (activePage && pendingEditPathRef.current === activePage.path) {
       pendingEditPathRef.current = undefined;
       setDraftContent(activePage.content);
+      setEditBase({ content: activePage.content, version: activePage.version });
+      setMergeConflictsPending(false);
       setEditMode("code");
       setSaveError(undefined);
       setSaveState("idle");
@@ -782,6 +828,8 @@ export function WikiBrowser({
         return;
       }
       setDraftContent(content);
+      setEditBase({ content: activePage.content, version: activePage.version });
+      setMergeConflictsPending(false);
       setEditMode("code");
       setSaveError(undefined);
       setSaveState("idle");
@@ -2089,25 +2137,100 @@ export function WikiBrowser({
       return;
     }
 
+    if (draftConflictCount > 0) {
+      setSaveState("failed");
+      setSaveError(
+        `Resolve the marked conflicts before saving: keep the text you want in each block and delete the ` +
+          `"${OURS_MARKER}", "=======" and "${THEIRS_MARKER}" lines.`
+      );
+      return;
+    }
+
+    const wikiId = activeWikiId;
+    const page = activePage;
+    const ours = draftContent;
+    const base: DraftBase = editBase ?? { content: page.content, version: page.version };
+
     setSaveError(undefined);
     setSaveState("saving");
 
     try {
-      const savedPage = await wikiClient.savePage(activeWikiId, {
-        ...activePage,
-        content: draftContent,
-      });
-      clearDraft(activeWikiId, activePage.path);
+      // Conditional on the version the edit started from: if someone saved
+      // since, the client refuses with a PageVersionConflictError.
+      const savedPage = await wikiClient.savePage(wikiId, { ...page, content: ours, version: base.version });
+      clearDraft(wikiId, page.path);
       setRecoverableDraft(undefined);
       invalidateContentIndex();
       setActivePage(savedPage);
       setDraftContent(savedPage.content);
+      setEditBase(undefined);
+      setMergeConflictsPending(false);
+      setMergeReview(undefined);
       setIsEditing(false);
       setSaveState("idle");
     } catch (saveFailure: unknown) {
+      if (isPageVersionConflict(saveFailure)) {
+        try {
+          await mergeWithLatest(wikiId, page.path, base, ours);
+          return;
+        } catch (mergeFailure: unknown) {
+          setMergeReview(undefined);
+          setSaveState("failed");
+          setSaveError(
+            `Someone else saved this page while you were editing, and their version could not be loaded to merge: ` +
+              formatError(mergeFailure)
+          );
+          return;
+        }
+      }
+      setMergeReview(undefined);
       setSaveState("failed");
       setSaveError(formatError(saveFailure));
     }
+  }
+
+  /**
+   * A save lost a race: merge the edit with what is stored now.
+   *
+   * The latest version becomes the new base (its version is what the next save
+   * is conditional on) and the merged text the draft. A clean merge opens a
+   * review of the result against the stored page; nothing is saved until the
+   * user says so. Overlapping edits are left as marked conflict blocks in the
+   * Markdown editor, which blocks saving until they are resolved.
+   */
+  async function mergeWithLatest(wikiId: string, path: string, base: DraftBase, ours: string): Promise<void> {
+    if (!wikiClient) {
+      return;
+    }
+    const latest = await wikiClient.getPage(wikiId, path);
+    const merged = threeWayMerge(base.content, ours, latest.content);
+
+    setActivePage((current) => (current?.path === path ? latest : current));
+    setEditBase({ content: latest.content, version: latest.version });
+    setMergeConflictsPending(merged.conflicts > 0);
+    setDraftContent(merged.text);
+    setSaveError(undefined);
+    setSaveState("idle");
+
+    if (merged.conflicts > 0) {
+      setMergeReview(undefined);
+      return;
+    }
+    if (merged.text === latest.content) {
+      // Their save already contains everything this edit changed.
+      clearDraft(wikiId, path);
+      setRecoverableDraft(undefined);
+      invalidateContentIndex();
+      setMergeReview(undefined);
+      setEditBase(undefined);
+      setMergeConflictsPending(false);
+      setIsEditing(false);
+      setTaskListNotice(
+        "Someone else saved this page while you were editing, with the same changes you made, so there was nothing left to save."
+      );
+      return;
+    }
+    setMergeReview({ latest: latest.content, merged: merged.text });
   }
 
   /**
@@ -2685,11 +2808,14 @@ export function WikiBrowser({
                 >
                   <option value="code">Code</option>
                   <option value="splitCode">Split Code</option>
-                  <option value="richText">Rich Text</option>
+                  <option disabled={draftConflictCount > 0} value="richText">
+                    Rich Text
+                  </option>
                 </select>
                 <button
-                  disabled={saveState === "saving" || !hasUnsavedChanges}
+                  disabled={saveState === "saving" || !hasUnsavedChanges || draftConflictCount > 0}
                   onClick={() => void handleSavePage()}
+                  title={draftConflictCount > 0 ? "Resolve the marked conflicts before saving" : undefined}
                   type="button"
                 >
                   {saveState === "saving" ? "Saving" : "Save"}
@@ -2705,6 +2831,15 @@ export function WikiBrowser({
             </div>
             {saveState === "failed" && saveError ? (
               <p className="wiki-editor-error" role="alert">{saveError}</p>
+            ) : null}
+            {draftConflictCount > 0 ? (
+              <p className="wiki-editor-conflict-notice" role="status">
+                Someone else saved this page while you were editing, and {draftConflictCount === 1
+                  ? "one of their changes overlaps yours"
+                  : `${draftConflictCount} of their changes overlap yours`}. Each conflict is marked in the editor
+                between <code>{OURS_MARKER}</code> and <code>{THEIRS_MARKER}</code>: keep the text you want, delete
+                the marker lines, then save. Saving is blocked until no markers remain.
+              </p>
             ) : null}
             {editMode === "richText" ? (
               <WikiRichTextEditor
@@ -2930,6 +3065,17 @@ export function WikiBrowser({
           onConfirm={() => void handleConfirmLinkUpdates()}
           onSkip={() => setLinkUpdatePlan(undefined)}
           updates={linkUpdatePlan.updates}
+        />
+      ) : null}
+
+      {mergeReview && activePage && isEditing ? (
+        <WikiMergeReviewDialog
+          latestContent={mergeReview.latest}
+          mergedContent={mergeReview.merged}
+          onBackToEditing={() => setMergeReview(undefined)}
+          onSaveMerged={() => void handleSavePage()}
+          pageTitle={pageTitleFromPath(activePage.path)}
+          saving={saveState === "saving"}
         />
       ) : null}
 

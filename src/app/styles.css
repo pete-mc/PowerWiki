@@ -3312,6 +3312,52 @@ button.wiki-move-option:hover {
   overflow: hidden;
 }
 
+/* Save-conflict merge review: the history dialog's frame, without the list. */
+.wiki-merge-review-intro {
+  margin: 12px 0;
+}
+
+.wiki-merge-review-diff {
+  flex: 1;
+}
+
+.wiki-merge-review-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+/* Conflict blocks left in the editor after a save collided with another. */
+.wiki-editor-conflict-notice {
+  background: rgba(255, 185, 0, 0.12);
+  border-bottom: 1px solid rgba(255, 185, 0, 0.5);
+  margin: 0;
+  padding: 8px 12px;
+}
+
+.wiki-editor-conflict-notice code {
+  white-space: nowrap;
+}
+
+.wiki-conflict-marker-line {
+  background: rgba(255, 185, 0, 0.28);
+}
+
+.wiki-conflict-ours-line {
+  background: rgba(0, 120, 212, 0.12);
+}
+
+.wiki-conflict-theirs-line {
+  background: rgba(16, 124, 16, 0.12);
+}
+
+.wiki-conflict-glyph {
+  background: rgba(255, 185, 0, 0.9);
+  margin-left: 4px;
+  width: 4px !important;
+}
+
 /* Attachments dialog */
 .wiki-attachments-dialog {
   background: var(--pw-surface);
