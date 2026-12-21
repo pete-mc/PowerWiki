@@ -461,6 +461,7 @@ The one exception is a hash run followed immediately by a digit: `#1234` stays a
 - `src/host/` contains the `WikiHost` interface both hosts implement, and the Azure DevOps implementation.
 - `src/vscode/` contains the VS Code extension: wiki discovery, the filesystem/Git repository client, the custom editor, and the webview host.
 - `vscode/` contains the VS Code extension manifest and its build output.
+- `src/mcp/` contains the MCP server for AI assistants: connections, sign-in, the REST client and the tools. `mcp/` is its npm package.
 - `src/workItems/` contains Azure Boards work item and query access used by Markdown enhancements.
 - `vss-extension.json` defines the Azure DevOps extension metadata and contributions.
 - `overview.md` provides Marketplace package details.
@@ -492,6 +493,19 @@ tag and token rules.
 Comments, follow, work item enrichment and `@mention` resolution need Azure
 DevOps itself, so they are absent there rather than present and broken.
 [`vscode/README.md`](vscode/README.md) has the details.
+
+## Using PowerWiki with AI assistants
+
+The **PowerWiki MCP server** (`powerwiki-mcp`) lets Claude, Copilot, Cursor and
+other MCP clients read, search and safely edit Azure DevOps wikis across several
+organizations, or a local clone. It runs on your machine; PATs go in the OS
+keychain. Setup, tools and limits: [`mcp/README.md`](mcp/README.md). Design:
+[`docs/mcp-server-design.md`](docs/mcp-server-design.md).
+
+```bash
+npm run build:mcp
+node mcp/dist/powerwiki-mcp.mjs auth add https://dev.azure.com/<organization> --project <project>
+```
 
 ## Publishing
 

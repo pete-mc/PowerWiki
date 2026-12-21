@@ -1,6 +1,6 @@
 # PowerWiki for AI assistants: MCP server and agent skills (design)
 
-Status: **proposal**, not built. Tracked as AB#1958 (server), AB#1959 (render worker) and AB#1960 (skills).
+Status: part 1 (the local MCP server) is built: `src/mcp/`, packaged from `mcp/`. Parts 2 and 3 are proposals. Tracked as AB#1958 (server), AB#1959 (render worker) and AB#1960 (skills).
 
 People already ask Claude, ChatGPT and Copilot to read, search and write their
 Azure DevOps wikis. This design gives those assistants PowerWiki's knowledge of
@@ -159,14 +159,16 @@ where skills are not supported.
 
 The `WikiRepositoryClient` interface is the seam:
 
-- `GitWikiRepositoryClient` (clone) is already plain Node.
+- `GitWikiRepositoryClient` (clone) is already plain Node and is used as is.
 - `wikiLinkRewrite.ts`, `attachmentPath.ts`, `wikiPathEncoding.ts`,
+  `wikiSearch.ts` (with an injected transport), `localWikiSearch.ts`,
   `drawio/drawioDiagram.ts` and the `.order` logic have no host imports.
-- `AzureDevOpsWikiRepositoryClient` uses `azure-devops-extension-api` clients.
-  These are believed to accept a `rootPath` and an `authTokenProvider`, which
-  would let them run in Node with a PAT. **Spike first.**
-- `wikiSearchTransport.ts` imports the extension SDK directly and needs a
-  token-injected transport alongside it.
+- **Spike result:** `AzureDevOpsWikiRepositoryClient` cannot run in Node as it
+  stands. It gets its REST clients from the extension SDK (`getClient`), and the
+  API package's fetch layer loads a browser polyfill. Reusing it would mean
+  refactoring shared `src/wiki` code, so the server has its own small
+  fetch-based `RestWikiClient` (`src/mcp/restWikiClient.ts`) implementing the
+  same interface.
 
 The two-hosts rule extends naturally: the server is a third consumer of
 `src/wiki`, and nothing in `src/app`, `src/rendering` or `src/export` learns
