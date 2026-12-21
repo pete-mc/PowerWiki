@@ -65,7 +65,8 @@ describe("htmlElementToDocxBlocks", () => {
     const blocks = await htmlElementToDocxBlocks(elementFrom(html), { pagePath: "/Home", loadImage: async () => null });
     const zip = await JSZip.loadAsync(await Packer.toBuffer(new Document({ sections: [{ children: blocks }] })));
     const xml = await zip.file("word/document.xml")!.async("string");
-    const paragraphs = (xml.match(/<w:p[ >][\s\S]*?<\/w:p>/g) ?? []).map((p) => p.replace(/<[^>]+>/g, ""));
+    const parsed = new DOMParser().parseFromString(xml, "application/xml");
+    const paragraphs = Array.from(parsed.getElementsByTagName("w:p"), (paragraph) => paragraph.textContent ?? "");
     const first = paragraphs.find((p) => p.includes("First part."));
     expect(first).toBeDefined();
     expect(first).not.toContain("Second part.");
