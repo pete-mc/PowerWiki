@@ -633,6 +633,59 @@ try {
     // into the document — it used to be orphaned on document.body below the
     // editor and shove the layout.
     await page.keyboard.press("Escape").catch(() => {});
+
+    // #152: a host theme change redraws diagrams already on the page in the
+    // new theme. Flip the theme variables the way Azure DevOps does (on the
+    // iframe's root, then a themeChanged event), check the diagram is redrawn
+    // in the other theme, then put the real theme back.
+    const themeOf = () =>
+      frame.$eval(`${preview} pre.mermaid-rendered`, (node) => ({
+        theme: node.getAttribute("data-mermaid-theme"),
+        svgId: node.querySelector("svg")?.id ?? ""
+      }));
+    const before = await themeOf();
+    const flipped = before.theme === "dark" ? "light" : "dark";
+    const savedTheme = await frame.evaluate((mode) => {
+      const root = document.documentElement.style;
+      const saved = {
+        background: root.getPropertyValue("--background-color"),
+        text: root.getPropertyValue("--text-primary-color")
+      };
+      root.setProperty("--background-color", mode === "dark" ? "rgb(30, 30, 30)" : "rgb(255, 255, 255)");
+      root.setProperty("--text-primary-color", mode === "dark" ? "rgba(255, 255, 255, 0.9)" : "rgba(0, 0, 0, 0.9)");
+      window.dispatchEvent(new Event("themeChanged"));
+      return saved;
+    }, flipped);
+    const redrawn = await frame
+      .waitForFunction(
+        ([selector, previousId]) => {
+          const node = document.querySelector(`${selector} pre.mermaid-rendered`);
+          const svg = node?.querySelector("svg");
+          return Boolean(svg && svg.id !== previousId && node.querySelector(".powerwiki-mermaid-tools"));
+        },
+        [preview, before.svgId],
+        { timeout: 15000 }
+      )
+      .then(() => true, () => false);
+    const after = await themeOf();
+    check(
+      redrawn && after.theme !== before.theme,
+      `mermaid diagram redraws on a theme change (${before.theme} -> ${after.theme})`
+    );
+    // Put back exactly what was inline before (Azure DevOps may set the
+    // variables there itself), so later checks see the real theme.
+    await frame.evaluate((saved) => {
+      const root = document.documentElement.style;
+      for (const [name, value] of [["--background-color", saved.background], ["--text-primary-color", saved.text]]) {
+        if (value) {
+          root.setProperty(name, value);
+        } else {
+          root.removeProperty(name);
+        }
+      }
+      window.dispatchEvent(new Event("themeChanged"));
+    }, savedTheme);
+
     await frame.evaluate(() => {
       const models = window.monaco && window.monaco.editor ? window.monaco.editor.getModels() : [];
       if (models[0]) {
