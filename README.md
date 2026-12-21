@@ -521,8 +521,9 @@ DevOps itself, so they are absent there rather than present and broken.
 
 The **PowerWiki MCP server** (`powerwiki-mcp`) lets Claude, Copilot, Cursor and
 other MCP clients read, search and safely edit Azure DevOps wikis across several
-organizations, or a local clone. It runs on your machine; PATs go in the OS
-keychain. Setup, tools and limits: [`mcp/README.md`](mcp/README.md). Design:
+organizations, or a local clone. It can also preview and add Mermaid and draw.io
+diagrams and export pages to Word or PDF, using PowerWiki's own rendering in a
+headless browser. It runs on your machine; PATs go in the OS keychain. Setup, tools and limits: [`mcp/README.md`](mcp/README.md). Design:
 [`docs/mcp-server-design.md`](docs/mcp-server-design.md).
 
 ```bash

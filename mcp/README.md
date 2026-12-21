@@ -23,6 +23,11 @@ What it adds over a plain REST connection:
   attachments, unclosed blocks, links broken by spaces, and Mermaid written in a
   form the built-in wiki does not render.
 - **Attachments from your disk**, returned as the Markdown to insert.
+- **Diagrams the assistant can see.** Mermaid is checked with Mermaid itself
+  and returned as an image before it is saved; draw.io diagrams are created
+  from XML and stay editable in PowerWiki's draw.io editor.
+- **Word and PDF export** of a page or a whole section, with PowerWiki's own
+  export code: Mermaid, maths, images and the project's Word template.
 - **The wiki's conventions** are sent to the assistant as server instructions.
 
 ## Install
@@ -124,10 +129,12 @@ a server on your machine.
 
 ## Tools
 
-Toolsets choose what the assistant may do: `--toolsets read,write,delete`.
-`read` is always on, `write` is on by default, and `delete` is off unless you
-add it. `--read-only` offers only the read tools, whatever else is asked for.
-Read tools are marked read-only, so clients ask before every write.
+Toolsets choose what the assistant may do:
+`--toolsets read,write,diagrams,export,delete`. `read` is always on; `write`,
+`diagrams` and `export` are on by default; `delete` is off unless you add it.
+`--read-only` keeps reads, diagram previews and exports, and drops everything
+that changes the wiki, whatever else is asked for. Read tools are marked
+read-only, so clients ask before every write.
 
 | Tool | Toolset | What it does |
 | --- | --- | --- |
@@ -142,7 +149,35 @@ Read tools are marked read-only, so clients ask before every write.
 | `update_page` | write | Saves only at the version read; optional commit message |
 | `move_page` | write | Dry run by default; `apply: true` moves and rewrites links |
 | `upload_attachment` | write | Uploads a local file to `/.attachments` |
+| `preview_diagram` | diagrams | Checks a Mermaid diagram and returns it as an image, or the parser's error |
+| `add_mermaid_diagram` | diagrams + write | Checks, then adds a `::: mermaid` block under a heading |
+| `get_drawio_diagram` | diagrams | Lists a page's draw.io diagrams; returns one's XML and image |
+| `add_drawio_diagram` | diagrams + write | Renders draw.io XML to a `.drawio.png` attachment and adds it to a page |
+| `update_drawio_diagram` | diagrams + write | Stores a new revision and repoints every page that shows the old one |
+| `export_word` | export | A page, optionally with its subpages, to `.docx`, with the project Word template |
+| `export_pdf` | export | A page, optionally with its subpages, to PDF |
 | `delete_page` | delete | Deletes a page; the path must be confirmed |
+
+### What diagrams and exports need
+
+Diagram previews and exports run PowerWiki's own rendering code in a headless
+browser on your machine: **Chrome, Edge or Chromium**. The installed Edge or
+Chrome is used; otherwise run `npx playwright-core install chromium`, or set
+`POWERWIKI_MCP_BROWSER` to a channel (`msedge`, `chrome`) or a browser
+executable. The browser starts on first use, closes after a few idle minutes,
+and is not allowed to reach the network: images come from the wiki through the
+server, so your token never enters the browser.
+
+Creating or changing draw.io diagrams needs the free
+[draw.io desktop app](https://github.com/jgraph/drawio-desktop/releases),
+which renders the diagram on your machine; set `POWERWIKI_DRAWIO_PATH` if it is
+not in the usual place. (diagrams.net's hosted editor refuses headless
+browsers, so it cannot be used for this.) Reading a diagram's XML needs
+nothing.
+
+A tool whose requirement is missing is not offered. Exports are written to your
+Downloads folder unless the call names a path or `POWERWIKI_MCP_EXPORT_DIR` is
+set.
 
 ## Known limits
 
@@ -151,6 +186,12 @@ Read tools are marked read-only, so clients ask before every write.
 - **History after a rename** starts at the rename on Azure DevOps; earlier
   commits are under the old path.
 - **Comments** and follow are not offered.
+- **Updating a draw.io diagram** in Azure DevOps stores a new attachment (the
+  old one cannot be replaced) and repoints the pages that show it, one commit
+  per page.
+- **Exports** don't yet fill in query tables, work item titles or @mentions.
+- **Newer Mermaid diagram types** render in PowerWiki but may not in the
+  built-in wiki; `preview_diagram` says so.
 - **Search on a clone** is a local text search, not Azure DevOps search.
 - **Links** are rewritten when they use absolute wiki paths (the form the link
   picker writes). Relative links are left alone.

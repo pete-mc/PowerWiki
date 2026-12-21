@@ -33,7 +33,7 @@ export const VERSION = typeof POWERWIKI_MCP_VERSION === "string" ? POWERWIKI_MCP
 const HELP = `powerwiki-mcp ${VERSION}: an MCP server for Azure DevOps wikis
 
 Usage:
-  powerwiki-mcp [serve] [--toolsets read,write,delete] [--read-only]
+  powerwiki-mcp [serve] [--toolsets read,write,diagrams,export,delete] [--read-only]
   powerwiki-mcp auth add <collection-url> [--alias <name>] [--project <project>]
                          [--type pat|azcli|env] [--expires YYYY-MM-DD] [--no-check]
   powerwiki-mcp auth add-clone <folder> [--alias <name>]
@@ -50,7 +50,16 @@ Sign-in types:
   env    a PAT in the POWERWIKI_PAT_<ALIAS> environment variable (headless and CI).
 
 Connections are kept in ${connectionsFilePath()} (no secrets).
-Toolsets: read (always), write (default), delete (off by default).`;
+Toolsets: read (always); write, diagrams and export (on by default); delete (off by default).
+  diagrams  Mermaid previews and draw.io diagrams. Previews need Chrome, Edge or
+            Chromium; creating draw.io diagrams needs the draw.io desktop app.
+  export    Word and PDF export to a local file (needs Chrome, Edge or Chromium).
+--read-only keeps reads, previews and exports, and drops everything that changes the wiki.
+
+Environment:
+  POWERWIKI_MCP_BROWSER     browser channel (msedge, chrome) or executable path
+  POWERWIKI_DRAWIO_PATH     the draw.io desktop executable, if not in the usual place
+  POWERWIKI_MCP_EXPORT_DIR  where exports go by default (else Downloads)`;
 
 export interface CliIo {
   readonly stdout: (text: string) => void;
@@ -130,7 +139,7 @@ async function serve(args: ParsedArgs, deps: CliDependencies): Promise<void> {
     ?.split(",")
     .map((name) => name.trim())
     .filter(Boolean);
-  const known = new Set<string>([...TOOLSETS, "diagrams", "export"]);
+  const known = new Set<string>(TOOLSETS);
   const unknown = requested?.filter((name) => !known.has(name)) ?? [];
   if (unknown.length > 0) {
     throw new Error(`Unknown toolset(s): ${unknown.join(", ")}. Known: ${[...known].join(", ")}.`);
