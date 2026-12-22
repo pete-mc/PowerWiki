@@ -453,6 +453,9 @@ export function pagePathCandidates(rawPath: string): string[] {
   return candidates;
 }
 
+/** How long an Apply from Needs your review waits for its page to open. */
+const REVIEW_APPLY_WAIT_MS = 60_000;
+
 export function WikiBrowser({
   host,
   navDrawer,
@@ -492,7 +495,11 @@ export function WikiBrowser({
   const [reviewOpen, setReviewOpen] = useState(false);
   // A suggestion applied from that list: its page opens, and once its comments
   // have loaded the page's own Apply runs on it.
-  const [pendingReviewApply, setPendingReviewApply] = useState<{ readonly pageId: number; readonly threadId: number }>();
+  const [pendingReviewApply, setPendingReviewApply] = useState<{
+    readonly pageId: number;
+    readonly threadId: number;
+    readonly requestedAt: number;
+  }>();
   // A short note after Share or Copy link.
   const [shareNotice, setShareNotice] = useState<string>();
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -2091,7 +2098,7 @@ export function WikiBrowser({
   // A plain function of this render: handlePageSelected is declared further down.
   const applyFromReview = async (entry: ReviewEntry) => {
     setReviewOpen(false);
-    setPendingReviewApply({ pageId: entry.pageId, threadId: entry.thread.root.id });
+    setPendingReviewApply({ pageId: entry.pageId, requestedAt: Date.now(), threadId: entry.thread.root.id });
     if (pageMeta?.id !== entry.pageId) {
       await handlePageSelected(entry.pagePath);
     }
@@ -2099,7 +2106,16 @@ export function WikiBrowser({
 
   const pendingApplyThreads = anchoredComments.openThreads;
   useEffect(() => {
-    if (!pendingReviewApply || commentsLoading || pageMeta?.id !== pendingReviewApply.pageId || isEditing) {
+    if (!pendingReviewApply) {
+      return;
+    }
+    // A page that never opened (refused, gone, or left for another) must not
+    // start an Apply the next time it is visited.
+    if (Date.now() - pendingReviewApply.requestedAt > REVIEW_APPLY_WAIT_MS) {
+      setPendingReviewApply(undefined);
+      return;
+    }
+    if (commentsLoading || pageMeta?.id !== pendingReviewApply.pageId || isEditing) {
       return;
     }
     const thread = pendingApplyThreads.find((candidate) => candidate.root.id === pendingReviewApply.threadId);

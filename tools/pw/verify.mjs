@@ -3098,7 +3098,9 @@ try {
   // thread whose last comment is the user's own counts as answered and must
   // NOT be listed. Copy link is checked on the same page: the hub frame denies
   // web-share, so the ⋮ menu must offer Copy link, and the copied URL must
-  // carry the route in `?route=`. Returns to Home before deleting the page.
+  // carry the route in `?route=`. Last, a like from the comments sheet must be
+  // stored (reactions under the extension's existing scopes). Returns to Home
+  // before deleting the page.
   {
     const api = authenticatedRequestContext.request;
     const reviewPage = `/PW-Smoke-Review-${Date.now()}`;
@@ -3207,6 +3209,35 @@ try {
             }
           }
           check(answered, "review queue: the suggestion's thread is answered \"Applied\"");
+        }
+
+        // A like from the comments sheet, under the extension's own scopes
+        // (vso.wiki_write): read back through REST with reactions expanded.
+        const ownId = (await posted[1].json()).id;
+        if (!(await frame.locator(".powerwiki-comments").count())) {
+          await frame.click(".powerwiki-bottom-bar .powerwiki-bar-comments").catch(() => {});
+        }
+        const ownThread = frame.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: `Own comment ${token}` });
+        const likeShown = await ownThread
+          .locator('.powerwiki-comment-reaction[data-reaction="like"]')
+          .first()
+          .waitFor({ timeout: 30000 })
+          .then(() => true)
+          .catch(() => false);
+        check(likeShown, "reactions: the comment offers Like in the comments sheet");
+        if (likeShown) {
+          await ownThread.locator('.powerwiki-comment-reaction[data-reaction="like"]').first().click();
+          let liked;
+          for (let attempt = 0; attempt < 20 && !liked; attempt += 1) {
+            await page.waitForTimeout(1000);
+            const listedComments = (await (await api.get(`${commentsUrl}&$expand=33`)).json()).comments ?? [];
+            liked = listedComments
+              .find((comment) => comment.id === ownId)
+              ?.reactions?.find((reaction) => reaction.type === 0 || String(reaction.type).toLowerCase() === "like");
+          }
+          check(Boolean(liked && liked.count >= 1), `reactions: the like was stored (${JSON.stringify(liked ?? null)})`);
+          const alert = await frame.locator(".powerwiki-comments [role='alert']").allInnerTexts().catch(() => []);
+          check(alert.length === 0, `reactions: no error in the sheet (${alert.join(" | ")})`);
         }
       }
     } catch (error) {
