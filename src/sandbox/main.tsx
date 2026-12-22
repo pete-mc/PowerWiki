@@ -37,8 +37,10 @@ const parameters = new URLSearchParams(window.location.search);
 // empty states never render, and those are exactly the states that regress.
 const latencyMs = Number(parameters.get("latency") ?? 120);
 
+const SANDBOX_USER_ID = "11111111-1111-1111-1111-111111111111";
 const wikiClient = new FakeWikiRepositoryClient(SANDBOX_PAGES, {
-  latencyMs: Number.isFinite(latencyMs) ? latencyMs : 120
+  latencyMs: Number.isFinite(latencyMs) ? latencyMs : 120,
+  userId: SANDBOX_USER_ID
 });
 
 // Search would otherwise be the one feature the sandbox could not show at all,
@@ -57,6 +59,8 @@ const searchTransport = createFakeWikiSearchTransport(SANDBOX_PAGES, {
 // page is changed in the built-in wiki. Sandbox-only; never in the extension.
 (window as unknown as { powerWikiSandbox?: unknown }).powerWikiSandbox = {
   saveAsSomeoneElse: (path: string, content: string) => wikiClient.saveAsSomeoneElse(path, content),
+  commentAsSomeoneElse: (path: string, text: string, parentId?: number) =>
+    wikiClient.commentAsSomeoneElse(path, text, parentId),
   pageContent: async (path: string) => (await wikiClient.getPage("sandbox-wiki", path)).content
 };
 
@@ -69,7 +73,7 @@ const hostContext = {
   projectId: "00000000-0000-0000-0000-000000000000",
   projectName: "Sandbox",
   userDisplayName: "Sandbox User",
-  userId: "11111111-1111-1111-1111-111111111111"
+  userId: SANDBOX_USER_ID
 };
 
 createRoot(rootElement).render(

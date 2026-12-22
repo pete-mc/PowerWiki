@@ -629,6 +629,52 @@ async function runSuite(page) {
     assert(replies.some((reply) => reply.includes("Applied")), `no "Applied" reply: ${replies.join(" | ")}`);
   });
 
+  // Azure DevOps lets only a comment's creator resolve it (VS403664), and the
+  // sandbox enforces the same rule. Someone else's thread offers no Resolve;
+  // dismissing their suggestion answers it and shows it settled, unresolved.
+  await test("someone else's threads offer no Resolve, and their suggestion settles on Dismiss", async () => {
+    const pagePath = "/Release-process";
+    const suggestion = [
+      "**Suggested edit:** From someone else",
+      "",
+      "```diff",
+      "@@ -1,1 +1,1 @@",
+      "-# Release process",
+      "+# Release process, revised",
+      "```",
+      "",
+      '[pw-suggestion]: # "eyJ2IjoxfQ"',
+    ].join("\n");
+    await page.evaluate(
+      async ({ path, text }) => {
+        await window.powerWikiSandbox.commentAsSomeoneElse(path, "A page comment from someone else");
+        await window.powerWikiSandbox.commentAsSomeoneElse(path, text);
+      },
+      { path: pagePath, text: suggestion }
+    );
+    await openPage(page, "Home", "/Home");
+    await openPage(page, "Release-process", pagePath);
+    if (!(await page.locator(".powerwiki-comments").count())) {
+      await page.locator('[aria-label="Show comments"]').first().click();
+    }
+
+    const theirs = page.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: "A page comment from someone else" });
+    await theirs.waitFor({ timeout: 15_000 });
+    assert((await theirs.locator("button", { hasText: "Resolve" }).count()) === 0, "Resolve is offered on someone else's thread");
+
+    const card = page.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: "From someone else" }).locator(".powerwiki-suggestion-card");
+    await card.waitFor({ timeout: 15_000 });
+    page.once("dialog", (dialog) => void dialog.accept(""));
+    await card.locator("button", { hasText: "Dismiss" }).click();
+    const settled = page.locator(".powerwiki-comment-group-resolved .powerwiki-suggestion-card-outcome", { hasText: "Dismissed" });
+    await settled.waitFor({ state: "attached", timeout: 15_000 });
+    assert(
+      (await page.locator(".powerwiki-comments [role='alert']").count()) === 0,
+      `an error was shown: ${await page.locator(".powerwiki-comments [role='alert']").allInnerTexts()}`
+    );
+    await page.locator(".powerwiki-comments .powerwiki-sidecar-close").click();
+  });
+
   await test("creating a page opens it ready to edit", async () => {
     page.once("dialog", (dialog) => void dialog.accept("E2E Scratch"));
     await page.locator(".powerwiki-new-page").click();

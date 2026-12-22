@@ -790,6 +790,7 @@ function gitItemPathCandidates(gitItemPath: string): string[] {
 
 function toWikiComment(comment: ApiComment): WikiComment {
   return {
+    authorId: comment.createdBy?.id || undefined,
     authorImageUrl: comment.createdBy?.imageUrl,
     authorName: comment.createdBy?.displayName,
     createdDate: comment.createdDate ? new Date(comment.createdDate).toISOString() : undefined,

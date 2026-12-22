@@ -10,7 +10,13 @@ import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetState
 import { composeAnchoredCommentText } from "../../../wiki/commentAnchor";
 import type { WikiComment } from "../../../wiki/WikiComment";
 import type { WikiRepositoryClient } from "../../../wiki/WikiRepositoryClient";
-import { buildCommentThreads, groupCommentThreads, type CommentThread } from "./commentThreads";
+import {
+  buildCommentThreads,
+  canChangeThreadState,
+  groupCommentThreads,
+  isThreadClosed,
+  type CommentThread,
+} from "./commentThreads";
 import type { SelectionAnchor } from "./previewTextModel";
 import type { AnchorResolution } from "./reanchor";
 
@@ -23,11 +29,14 @@ interface UseAnchoredCommentsOptions {
   readonly setError: (message: string | undefined) => void;
   readonly openPanel: () => void;
   readonly formatError: (error: unknown) => string;
+  /** The signed-in user's identity id, where the host reports one. */
+  readonly currentUserId?: string;
 }
 
 export function useAnchoredComments({
   client,
   comments,
+  currentUserId,
   formatError,
   openPanel,
   pageId,
@@ -38,11 +47,11 @@ export function useAnchoredComments({
   const [activeThreadId, setActiveThreadId] = useState<number>();
   const [focusRequest, setFocusRequest] = useState<number>();
   const [resolutions, setResolutions] = useState<ReadonlyMap<number, AnchorResolution>>(new Map());
-  // Set once the service refuses a state change, so Resolve stops being offered.
-  const [resolveUnsupported, setResolveUnsupported] = useState(false);
 
   const threads = useMemo(() => buildCommentThreads(comments), [comments]);
-  const openThreads = useMemo(() => threads.filter((thread) => !thread.resolved), [threads]);
+  // A suggestion settled by a reply is done even where its author has not
+  // resolved it: no highlight on the page, not counted as open.
+  const openThreads = useMemo(() => threads.filter((thread) => !isThreadClosed(thread)), [threads]);
   const groups = useMemo(() => groupCommentThreads(threads, resolutions), [resolutions, threads]);
 
   useEffect(() => {
@@ -116,14 +125,16 @@ export function useAnchoredComments({
   );
 
   /**
-   * Closes a thread with a reply ("Applied", "Dismissed: …") and resolves it.
-   * Where the service refuses comment states the reply alone stands, quietly:
-   * the reply already says what happened. Resolves false if the reply failed.
+   * Closes a thread with a reply ("Applied", "Dismissed: …"), and resolves it
+   * when the current user wrote it - Azure DevOps lets no one else. The reply
+   * is what settles a suggestion (see `commentThreads.ts`), so where resolving
+   * is not allowed or is refused the reply alone stands, quietly. Resolves
+   * false if the reply failed.
    */
   const closeWithReply = useCallback(
     async (thread: CommentThread, text: string): Promise<boolean> => {
       const replied = await add(text, thread.root.id);
-      if (!replied || !client || !wikiId || !pageId || resolveUnsupported) {
+      if (!replied || !client || !wikiId || !pageId || !canChangeThreadState(thread, currentUserId)) {
         return replied !== undefined;
       }
       try {
@@ -140,11 +151,11 @@ export function useAnchoredComments({
           setActiveThreadId(undefined);
         }
       } catch {
-        setResolveUnsupported(true);
+        // The reply stands; the thread already reads as settled.
       }
       return true;
     },
-    [activeThreadId, add, client, pageId, resolveUnsupported, setComments, wikiId]
+    [activeThreadId, add, client, currentUserId, pageId, setComments, wikiId]
   );
 
   const reply = useCallback(
@@ -152,6 +163,10 @@ export function useAnchoredComments({
     [add]
   );
 
+  /**
+   * Resolves or reopens a thread. Throws when the service refuses, so the
+   * thread can say why where it was asked; other threads are unaffected.
+   */
   const setResolved = useCallback(
     async (thread: CommentThread, resolved: boolean) => {
       if (!client || !wikiId || !pageId) {
@@ -168,17 +183,17 @@ export function useAnchoredComments({
             comment.id === thread.root.id ? { ...comment, ...updated, state, text: comment.text } : comment
           )
         );
-        setError(undefined);
         if (resolved && activeThreadId === thread.root.id) {
           setActiveThreadId(undefined);
         }
       } catch (failure: unknown) {
-        setResolveUnsupported(true);
-        setError(`Comments cannot be resolved here: ${formatError(failure)}`);
+        throw new Error(formatError(failure));
       }
     },
-    [activeThreadId, client, formatError, pageId, setComments, setError, wikiId]
+    [activeThreadId, client, formatError, pageId, setComments, wikiId]
   );
+
+  const canResolve = useCallback((thread: CommentThread) => canChangeThreadState(thread, currentUserId), [currentUserId]);
 
   return {
     activeThreadId,
@@ -192,7 +207,9 @@ export function useAnchoredComments({
     reply,
     selectThread,
     setResolutions,
-    setResolved: resolveUnsupported ? undefined : setResolved,
+    setResolved,
+    /** Whether Resolve / Reopen is offered on a thread: only to its author. */
+    canResolve,
     /** Open threads, for the byline's count. */
     openThreadCount: openThreads.length,
   };

@@ -4072,6 +4072,30 @@ button.wiki-move-option:hover {
   margin-top: 6px;
 }
 
+.powerwiki-suggestion-card-outcome {
+  border: 1px solid var(--pw-border-strong);
+  border-radius: 999px;
+  color: var(--pw-text-secondary);
+  font-size: var(--pw-font-size-s);
+  padding: 0 8px;
+}
+
+.powerwiki-suggestion-card-outcome.is-applied {
+  background: var(--pw-diff-added);
+}
+
+.powerwiki-suggestion-card-outcome.is-dismissed {
+  background: var(--pw-subtle);
+}
+
+/* A refused resolve, said on the thread it was asked on. */
+.powerwiki-comment-error {
+  color: var(--pw-danger);
+  font-size: var(--pw-font-size-s);
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+
 .powerwiki-suggestion-card-spacer {
   flex: 1;
 }

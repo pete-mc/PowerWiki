@@ -232,8 +232,11 @@ the comments panel scrolls to the passage and flashes it.
 - **Replies and Resolve.** Threads take replies, and **Resolve** sets the
   comment's state (Active / Resolved) through the same comments API. Resolved
   threads collapse under **Resolved** and their highlights disappear; **Reopen**
-  brings them back. Should an Azure DevOps server refuse the state change,
-  PowerWiki says so and stops offering Resolve.
+  brings them back. Azure DevOps lets only a comment's creator change its
+  state, so **Resolve** and **Reopen** appear only on threads you started
+  (where the host cannot say who you are, they appear on every thread and the
+  service decides). Should the service still refuse, PowerWiki says so on that
+  thread alone.
 - Comments on a page as a whole work as before. Highlighting uses the browser's
   CSS Custom Highlight API; where it is missing the threads still work from the
   panel without the highlight. Very long selections are stored up to 1,000
@@ -296,7 +299,7 @@ storage of PowerWiki's own: a suggestion is an ordinary page comment.
   normal conditional save. Where the suggestion overlaps a later change, the
   editor opens with the conflicts marked, suggested text first, and saving is
   blocked until they are resolved. Once the page is saved the thread is
-  answered **Applied** and resolved.
+  answered **Applied**, and resolved if you made the suggestion.
 
   The merge needs the page as it was when the suggestion was made. PowerWiki
   rebuilds it by reversing the diff onto the stored suggested page, which needs
@@ -305,9 +308,15 @@ storage of PowerWiki's own: a suggestion is an ordinary page comment.
   applies the diff to the current page directly, matching its context; if the
   changed lines have since been rewritten, it says the suggestion cannot be
   applied automatically.
-- **Dismissing** asks for an optional reason, answers the thread
-  **Dismissed** (with the reason) and resolves it. Where an Azure DevOps server
-  refuses the resolved state, the reply alone is posted.
+- **Dismissing** asks for an optional reason and answers the thread
+  **Dismissed** (with the reason), resolving it if you made the suggestion.
+- **Who resolves.** Only a comment's creator can resolve it in Azure DevOps, so
+  applying or dismissing someone else's suggestion leaves it active in the
+  service. PowerWiki treats a suggestion answered with exactly **Applied**,
+  **Dismissed** or **Dismissed: *reason*** (by anyone) as settled: it moves
+  under **Resolved** with an Applied or Dismissed label, loses its Apply and
+  Dismiss buttons and its highlight on the page. Its author can still
+  **Resolve** it properly.
 - VS Code has no comments, so there are no suggestions there.
 
 ## Embeds

@@ -736,14 +736,16 @@ try {
               .locator(".powerwiki-comment-group-resolved .powerwiki-comment-thread", { hasText: token })
               .waitFor({ state: "attached", timeout: 30000 })
               .then(() => "resolved"),
+            // A refusal is said on the thread itself (AB#1950); Resolve is only
+            // offered on the user's own threads, and this run wrote this one.
             frame
-              .locator(".powerwiki-comments [role='alert']", { hasText: "cannot be resolved" })
+              .locator(".powerwiki-comments .powerwiki-comment-thread [role='alert']", { hasText: "Could not resolve" })
               .waitFor({ timeout: 30000 })
               .then(() => "refused"),
           ]).catch(() => "timeout");
           if (outcome === "refused") {
-            const message = await frame.locator(".powerwiki-comments [role='alert']").first().innerText();
-            console.log(`INFO: anchored comments: the wiki API refused Resolve, so PowerWiki hides it (${message})`);
+            const message = await frame.locator(".powerwiki-comments .powerwiki-comment-thread [role='alert']").first().innerText();
+            check(false, `anchored comments: the wiki API refused Resolve on the user's own thread (${message})`);
           } else {
             check(outcome === "resolved", `anchored comments: Resolve moves the thread to Resolved (${outcome})`);
             const cleared = await frame
@@ -905,6 +907,18 @@ try {
           after.some((comment) => comment.parentId === root?.id && comment.text === "Applied"),
           "suggested edits: the thread is answered \"Applied\""
         );
+        // The reply alone settles it in the panel, whether or not the service
+        // resolved it (only the suggestion's author can, AB#1950).
+        if (!(await frame.locator(".powerwiki-comments").count())) {
+          await frame.locator('[aria-label="Show comments"]').first().click().catch(() => {});
+        }
+        const settledInPanel = await frame
+          .locator(".powerwiki-comment-group-resolved .powerwiki-comment-thread", { hasText: token })
+          .locator(".powerwiki-suggestion-card-outcome", { hasText: "Applied" })
+          .waitFor({ state: "attached", timeout: 30000 })
+          .then(() => true)
+          .catch(() => false);
+        check(settledInPanel, "suggested edits: the panel shows the thread under Resolved, labelled Applied");
         const state = after.find((comment) => comment.id === root?.id)?.state;
         if (state === "resolved" || state === 1) {
           check(true, "suggested edits: the thread is resolved");

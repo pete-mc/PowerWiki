@@ -1772,6 +1772,7 @@ export function WikiBrowser({
   const anchoredComments = useAnchoredComments({
     client: wikiClient,
     comments,
+    currentUserId: userId,
     formatError,
     openPanel: showComments,
     pageId: pageMeta?.id,
@@ -2524,7 +2525,10 @@ export function WikiBrowser({
     }
   }
 
-  /** Dismisses a suggested edit: an optional reason, a "Dismissed" reply, resolved. */
+  /**
+   * Dismisses a suggested edit: an optional reason and a "Dismissed" reply,
+   * resolved too where the user wrote it (see closeWithReply).
+   */
   async function handleDismissSuggestion(thread: CommentThread) {
     const reason = await dialogs.prompt("Dismiss this suggestion? Give a reason (optional).", "");
     if (reason === undefined) {
@@ -3461,6 +3465,7 @@ export function WikiBrowser({
           onReply={anchoredComments.reply}
           onSelectThread={anchoredComments.selectThread}
           onSetResolved={anchoredComments.setResolved}
+          canResolve={anchoredComments.canResolve}
           // Applying and dismissing go with editing, which every host with
           // comments offers; the service's own permissions decide the save.
           onApplySuggestion={handleApplySuggestion}
