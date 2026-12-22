@@ -20,7 +20,7 @@ Azure DevOps wiki Markdown
 - Links to pages use the absolute page path, URL-encoded: [Text](/Parent/Child%20Page). Heading anchors: (/Page#heading-slug).
 - Images and files live in /.attachments: upload with upload_attachment and use the Markdown it returns. Image size: ![alt](/.attachments/name.png =400x).
 - [[_TOC_]] inserts a table of contents; [[_TOSP_]] lists the page's subpages.
-- #123 links work item 123. A saved query renders as a table with \`::: query-table <query id> :::\`, or as a chart with \`::: query-chart <query id> type=pie groupBy=System.State :::\` (type=pie or bar; optional title="..." and top=N). \`::: workitem-tree <work item id> depth=2 :::\` draws a work item and its children as a live diagram (depth 1-5; optional types="Epic,Feature" and hideDone).
+- #123 links work item 123. A saved query renders as a table with \`:::query-table <query id>\` on one line and \`:::\` on the next (the built-in wiki cannot read the one-line \`::: query-table <query id> :::\`), or as a chart with \`::: query-chart <query id> type=pie groupBy=System.State :::\` (type=pie or bar; optional title="..." and top=N). \`::: workitem-tree <work item id> depth=2 :::\` draws a work item and its children as a live diagram (depth 1-5; optional types="Epic,Feature" and hideDone).
 - Mentions are written @<identity GUID>; do not invent GUIDs. Write the person's name in plain text when the GUID is unknown.
 - Callouts: "> [!NOTE]", "> [!TIP]", "> [!IMPORTANT]", "> [!WARNING]", "> [!CAUTION]" as the first line of a blockquote.
 - Maths: $inline$ and $$block$$ (KaTeX).

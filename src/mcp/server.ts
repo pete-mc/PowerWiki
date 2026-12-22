@@ -14,6 +14,7 @@ import { searchLocalWiki } from "../vscode/localWikiSearch";
 import type { WikiSearchOutcome } from "../wiki/wikiSearch";
 import { searchServerWiki, searchWiki } from "../wiki/wikiSearch";
 import { normalizePagePath, splitPagePath } from "../wiki/wikiPathEncoding";
+import { normalizeQueryTables } from "../wiki/queryTableSyntax";
 import { checkMarkdown, type MarkdownFinding } from "./checkMarkdown";
 import { cloudOrganization, daysUntilExpiry } from "./connections";
 import { SERVER_INSTRUCTIONS } from "./conventions";
@@ -401,16 +402,19 @@ function registerWriteTools(server: McpServer, { workspace }: ToolContext): void
     },
     guarded(async (args) => {
       const page = await workspace.resolvePage(args);
+      // One-line query tables become the form the built-in wiki reads, as when
+      // PowerWiki saves a page.
+      const content = normalizeQueryTables(args.content);
       if (page.client instanceof RestWikiClient) {
-        await page.client.createPage(page.wiki.id, page.path, args.content, args.comment);
+        await page.client.createPage(page.wiki.id, page.path, content, args.comment);
       } else {
-        await page.client.createPage(page.wiki.id, page.path, args.content);
+        await page.client.createPage(page.wiki.id, page.path, content);
       }
       if (args.position !== undefined) {
         await page.client.movePage(page.wiki.id, page.path, page.path, args.position);
       }
       const snapshot = await workspace.readPage(page);
-      const findings = await runChecks(page, args.content).catch(() => []);
+      const findings = await runChecks(page, content).catch(() => []);
       return textResult(`Created ${snapshot.path} (version ${snapshot.version}).\n${formatFindings(findings)}`, {
         path: snapshot.path,
         version: snapshot.version
@@ -434,8 +438,9 @@ function registerWriteTools(server: McpServer, { workspace }: ToolContext): void
     },
     guarded(async (args) => {
       const page = await workspace.resolvePage(args);
-      const saved = await workspace.savePage(page, args.content, args.version, args.comment);
-      const findings = await runChecks(page, args.content).catch(() => []);
+      const content = normalizeQueryTables(args.content);
+      const saved = await workspace.savePage(page, content, args.version, args.comment);
+      const findings = await runChecks(page, content).catch(() => []);
       return textResult(`Saved ${saved.path} (version ${saved.version}).\n${formatFindings(findings)}`, {
         path: saved.path,
         version: saved.version

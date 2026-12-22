@@ -108,6 +108,20 @@ describe("PowerWiki MCP server", () => {
     expect((await fs.readFile(path.join(root, "Team/.order"), "utf8")).split(/\r?\n/).filter(Boolean)).toEqual(["Leave", "Onboarding"]);
   });
 
+  it("writes query tables in the form the built-in wiki reads", async () => {
+    const { call } = await connect();
+    const created = await call("create_page", { path: "/Team/Board", content: "# Board\n\n::: query-table abc :::\n" });
+    expect(created.isError).toBe(false);
+    expect(await fs.readFile(path.join(root, "Team/Board.md"), "utf8")).toBe("# Board\n\n:::query-table abc\n:::\n");
+
+    const version = (await call("read_page", { path: "/Team/Onboarding" })).structured?.version as string;
+    const content = "# Onboarding\n\n```\n::: query-table abc :::\n```\n\n::: query-table def :::\n";
+    expect((await call("update_page", { path: "/Team/Onboarding", content, version })).isError).toBe(false);
+    expect(await fs.readFile(path.join(root, "Team/Onboarding.md"), "utf8")).toBe(
+      "# Onboarding\n\n```\n::: query-table abc :::\n```\n\n:::query-table def\n:::\n"
+    );
+  });
+
   it("lists the tree and searches a clone", async () => {
     const { call } = await connect();
     expect((await call("get_page_tree")).text).toMatch(/- \/Home\n- \/Team\n {2}- \/Team\/Onboarding/);
