@@ -1,6 +1,6 @@
 {
   "name": "powerwiki-mcp",
-  "version": "2.0.0-beta.0",
+  "version": "2.0.0",
   "description": "MCP server for Azure DevOps wikis: lets Claude, ChatGPT, Copilot and other assistants read, search and safely edit wiki pages across several organizations, with PowerWiki's link rewriting, page order and Markdown checks.",
   "license": "MIT",
   "type": "module",

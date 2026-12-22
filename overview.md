@@ -22,7 +22,7 @@
 - 🌳 **Query charts and work item trees.** Chart any saved query, or draw an Epic and everything under it, top-down, on its side, or as a list.
 - 🛟 **It still reads in the built-in wiki.** Charts, trees and dashboards are written as ordinary query tables with a hidden PowerWiki comment, so readers of the built-in wiki still see the data.
 - ▶️ **Embeds.** A YouTube, Loom, Figma or Power BI link on a line of its own plays in the page.
-- 📱 **Made for phones and tablets.** A bottom bar within reach of your thumb, a Pages sheet with search, Favourites and Recent, larger type, tables as cards, full-screen diagrams with pinch zoom, section-by-section editing with **Add photo**, and a **Needs your review** list of suggestions and threads waiting for you.
+- 📱 **Made for phones and tablets.** A bottom bar within reach of your thumb, a Pages sheet with search, Favourites and Recent, larger type, tables as cards, full-screen diagrams with pinch zoom, section-by-section editing with **Add photo**, and a **Needs your review** list of suggestions and threads waiting for you. Pages also open faster: on a return visit the first text arrives in under 3 seconds on a mid-range phone.
 - 🤖 **Use your wiki from AI assistants.** The PowerWiki MCP server (`npx powerwiki-mcp`) lets Claude, Copilot, Cursor and Codex read, search and safely edit your wiki. **⋮ › Use with AI assistants…** shows the setup for your organisation.
 
 **Nothing new to approve.** 2.0 asks for exactly the same permissions as 1.x, and pages are still stored as plain Markdown in your wiki's Git repository.

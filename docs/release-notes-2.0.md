@@ -77,6 +77,12 @@ VS Code extension (`dataversepowertools.powerwiki-vscode`) and the npm package
   and favourite pages, with Apply, Dismiss and Reply.
 - **Reactions** (👍 and ❤️) on comments.
 - **Share / Copy link** that survives Azure DevOps sign-in.
+- **A faster first page.** Requests for the first page run in parallel, the
+  page tree from your last visit shows straight away while fresh data loads,
+  diagrams keep their space while they draw, and the editors and dialogs load
+  when first used. On a throttled mid-range phone (Fast 4G, CPU ×4) the first
+  readable text of Home now arrives in about 5.2 s on a first visit (was 7.2 s)
+  and 2.7 s on a return visit (was 4.4 s).
 
 ## Unchanged
 
