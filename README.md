@@ -148,7 +148,7 @@ The current implementation provides a working Power Wiki experience:
 - Creates new pages, opens them directly in edit mode, deletes pages, moves pages, and supports drag-and-drop tree reordering through Azure DevOps Wiki page APIs.
 - Resolves relative wiki images and Azure DevOps-hosted image URLs back to the wiki Git repository item API.
 - Shows the last known page edit author/date from Git history when available.
-- Lists and adds top-level page comments through the Azure DevOps comments APIs.
+- Lists and adds page comments through the Azure DevOps comments APIs, with replies and **Resolve**, and **comments on selected text**: select a passage in the page view, choose **Comment**, and the passage stays highlighted with its thread in the comments panel. They are ordinary wiki page comments. See [Anchored comments](#anchored-comments).
 - Page history from Git commits with a side-by-side Monaco diff and restore-through-edit. History follows renames, so a page's revisions from before it was renamed stay visible and restorable (see [Page history across renames](#page-history-across-renames)).
 - Follow/unfollow pages via Azure DevOps notification subscriptions (same contract as the built-in wiki).
 - Attachment management: browse and insert existing attachments with image previews.
@@ -190,6 +190,54 @@ appears in the page's history like any other edit.
   checkbox is put back and the reason is shown.
 - **While editing,** the editor's preview shows the checkboxes read-only, so a
   click there cannot save behind your back. Word exports show them as ☐ and ☒.
+
+## Anchored comments
+
+Select text in the page view and a **Comment** button appears beside it. What you
+write is posted as an ordinary Azure DevOps wiki page comment — no new
+permission and no storage of PowerWiki's own — and the passage is highlighted on
+the page. Clicking a highlight opens its thread; clicking a thread's quote in
+the comments panel scrolls to the passage and flashes it.
+
+- **What is stored.** The comment's text is readable Markdown: the passage as a
+  blockquote, then your comment, then one line that tells PowerWiki where the
+  passage is:
+
+  ```markdown
+  > the deployment runs nightly
+
+  Is this still true after the move to the new cluster?
+
+  [pw-anchor]: # "eyJ2IjoxLCJleGFjdCI6InRoZSBkZXBsb3ltZW50IHJ1bnMgbmlnaHRseSJ9"
+  ```
+
+  The last line is a Markdown *link reference definition* that nothing refers
+  to, which CommonMark renders as nothing. It holds the selected text, up to 32
+  characters either side of it, the nearest heading, and the page version, as
+  base64url JSON (in the spirit of the W3C Web Annotation `TextQuoteSelector`).
+  PowerWiki hides the line and the quote it already shows above the thread.
+- **In the built-in wiki** the comment appears with the quote and your text.
+  The anchor line is expected to be invisible there too, because the comment is
+  rendered as Markdown; if a renderer ever shows it, it reads as a short
+  bracketed line at the end of the comment and nothing else is affected. The
+  built-in wiki does not highlight the passage.
+- **After the page is edited,** PowerWiki looks for the passage again: the exact
+  text with its surroundings, then the exact text where it occurs once (or the
+  occurrence that fits best), then a close match under the same heading, so a
+  lightly reworded passage keeps its comment. If the passage has gone, the
+  thread is listed under **Detached comments** instead of being lost. A
+  selection inside a table or a Mermaid diagram comments on the whole table or
+  diagram.
+- **Replies and Resolve.** Threads take replies, and **Resolve** sets the
+  comment's state (Active / Resolved) through the same comments API. Resolved
+  threads collapse under **Resolved** and their highlights disappear; **Reopen**
+  brings them back. Should an Azure DevOps server refuse the state change,
+  PowerWiki says so and stops offering Resolve.
+- Comments on a page as a whole work as before. Highlighting uses the browser's
+  CSS Custom Highlight API; where it is missing the threads still work from the
+  panel without the highlight. Very long selections are stored up to 1,000
+  characters. VS Code has no comments (they are Azure DevOps service state, not
+  files), so none of this appears there.
 
 ## Embeds
 

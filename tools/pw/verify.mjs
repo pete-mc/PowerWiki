@@ -616,6 +616,151 @@ try {
     }
   }
 
+  // Anchored comments (AB#1950): select a phrase on a temporary page, comment
+  // on it, and check the passage is painted (CSS Custom Highlight API) and the
+  // thread quotes it; then reply, resolve, and read the comment back through
+  // the REST API to check the stored text carries the `[pw-anchor]` line. The
+  // page is created and deleted through the REST API (its comments go with
+  // it), after returning to Home.
+  {
+    const api = authenticatedRequestContext.request;
+    const commentPage = `/PW-Smoke-Comments-${Date.now()}`;
+    const phrase = "the deployment runs nightly";
+    const token = `smoke-${Date.now()}`;
+    let pagesUrl;
+    let pageId;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(commentPage)}&api-version=7.1`, {
+        headers: { "Content-Type": "application/json" },
+        data: { content: `# Comment smoke\n\n## Release\n\nIn production, ${phrase} at 02:00 UTC.\n` },
+      });
+      created = put.ok();
+      check(created, `anchored comments: created the temporary page (${put.status()})`);
+      if (created) {
+        pageId = (await put.json()).id;
+        frame = await openWikiPage(page, `#${commentPage}`);
+        await frame.waitForSelector('.powerwiki-anchored-layer[data-anchored-comments="on"]', { timeout: 60000 });
+        await frame.evaluate((needle) => {
+          const preview = document.querySelector(".powerwiki-anchored-layer .markdown-preview");
+          const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const at = node.data.indexOf(needle);
+            if (at >= 0) {
+              const range = document.createRange();
+              range.setStart(node, at);
+              range.setEnd(node, at + needle.length);
+              window.getSelection().removeAllRanges();
+              window.getSelection().addRange(range);
+              node.parentElement.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+              return;
+            }
+          }
+          throw new Error(`"${needle}" is not on the page`);
+        }, phrase);
+        await frame.locator(".powerwiki-anchored-offer").click({ timeout: 15000 });
+        await frame.locator(".powerwiki-anchored-compose textarea").fill(`Anchored ${token}`);
+        await frame.locator(".powerwiki-anchored-compose .powerwiki-comments-submit").click();
+
+        const thread = frame.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: token });
+        await thread.waitFor({ timeout: 30000 });
+        const quote = await thread.locator(".powerwiki-comment-quote").innerText();
+        check(quote === phrase, `anchored comments: the thread quotes the passage (${JSON.stringify(quote)})`);
+        const painted = await frame
+          .waitForFunction(() => (CSS.highlights?.get("pw-comment")?.size ?? 0) > 0, undefined, { timeout: 15000 })
+          .then(() => frame.evaluate(() => [...CSS.highlights.get("pw-comment")][0].toString()))
+          .catch(() => "");
+        check(painted === phrase, `anchored comments: the passage is highlighted (${JSON.stringify(painted)})`);
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-anchored-comment.png") });
+
+        const listUrl = `${pagesUrl}/${pageId}/comments?api-version=7.1-preview.1`;
+        const stored = (await (await api.get(listUrl)).json()).comments ?? [];
+        const root = stored.find((comment) => comment.text?.includes(token));
+        check(
+          Boolean(root) && /^\[pw-anchor\]: # "[A-Za-z0-9_-]+"$/m.test(root.text) && root.text.startsWith(`> ${phrase}`),
+          `anchored comments: the stored text holds the quote and the anchor line (${JSON.stringify(root?.text?.slice(0, 200))})`
+        );
+
+        await thread.getByRole("button", { name: "Reply" }).click();
+        await thread.locator(".powerwiki-comment-reply-compose textarea").fill(`Reply ${token}`);
+        await thread.locator(".powerwiki-comment-reply-compose .powerwiki-comments-submit").click();
+        const replied = await thread
+          .locator(".powerwiki-comment-reply", { hasText: `Reply ${token}` })
+          .waitFor({ timeout: 30000 })
+          .then(() => true)
+          .catch(() => false);
+        check(replied, "anchored comments: a reply appears under the thread");
+
+        // Reload so the reply is read back from the service, not from memory.
+        frame = await returnHome(page, frame);
+        frame = await openWikiPage(page, `#${commentPage}`);
+        await frame.waitForSelector('.powerwiki-anchored-layer[data-anchored-comments="on"]', { timeout: 60000 });
+        // The drawer may still be open from before; the byline button toggles it.
+        if ((await frame.locator(".powerwiki-comments").count()) === 0) {
+          await frame.locator(".wiki-byline-comments").first().click();
+        }
+        const reloaded = frame.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: token });
+        const replyReloaded = await reloaded
+          .locator(".powerwiki-comment-reply", { hasText: `Reply ${token}` })
+          .waitFor({ timeout: 30000 })
+          .then(() => true)
+          .catch(() => false);
+        check(replyReloaded, "anchored comments: the reply is listed under its thread after a reload");
+
+        const resolveButton = reloaded.getByRole("button", { name: "Resolve" });
+        if (await resolveButton.count()) {
+          await resolveButton.click();
+          const outcome = await Promise.race([
+            frame
+              .locator(".powerwiki-comment-group-resolved .powerwiki-comment-thread", { hasText: token })
+              .waitFor({ state: "attached", timeout: 30000 })
+              .then(() => "resolved"),
+            frame
+              .locator(".powerwiki-comments [role='alert']", { hasText: "cannot be resolved" })
+              .waitFor({ timeout: 30000 })
+              .then(() => "refused"),
+          ]).catch(() => "timeout");
+          if (outcome === "refused") {
+            const message = await frame.locator(".powerwiki-comments [role='alert']").first().innerText();
+            console.log(`INFO: anchored comments: the wiki API refused Resolve, so PowerWiki hides it (${message})`);
+          } else {
+            check(outcome === "resolved", `anchored comments: Resolve moves the thread to Resolved (${outcome})`);
+            const cleared = await frame
+              .waitForFunction(() => (CSS.highlights?.get("pw-comment")?.size ?? 0) === 0, undefined, { timeout: 15000 })
+              .then(() => true)
+              .catch(() => false);
+            check(cleared, "anchored comments: a resolved thread's highlight disappears");
+            const after = (await (await api.get(listUrl)).json()).comments ?? [];
+            const state = after.find((comment) => comment.id === root?.id)?.state;
+            check(
+              state === "resolved" || state === 1,
+              `anchored comments: the service stores the resolved state (${JSON.stringify(state)})`
+            );
+          }
+        } else {
+          check(false, "anchored comments: no Resolve button on the thread");
+        }
+      }
+    } catch (error) {
+      check(false, `anchored comments failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-anchored-comment-error.png") });
+    } finally {
+      if (created) {
+        frame = await returnHome(page, frame);
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(commentPage)}&api-version=7.1`);
+          check(removed.ok(), `anchored comments: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `anchored comments: could not delete ${commentPage} (${error.message})`);
+        }
+        frame = await returnHome(page, frame);
+      }
+    }
+  }
+
   // Work item tree (AB#1951): a temporary page drawing the Power Wiki epic
   // (#5, which has many child Issues) one level deep must render a Mermaid
   // flowchart with more than one node, each work item node wired to open its

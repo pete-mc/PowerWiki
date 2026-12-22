@@ -39,6 +39,8 @@ body {
   --pw-border-strong: rgba(128, 128, 128, 0.45);
   --pw-code-bg: rgba(128, 128, 128, 0.12);
 
+  /* The rule beside a commented passage's quote. */
+  --pw-comment-quote-border: rgba(255, 185, 0, 0.8);
   --pw-danger: #d13438;
   --pw-danger-hover: rgba(209, 52, 56, 0.16);
 
@@ -792,6 +794,209 @@ body {
   border-color: var(--pw-border);
   color: var(--pw-disabled-text);
   cursor: default;
+}
+
+/* Comment threads (anchored comments, replies, resolve). */
+.powerwiki-sidecar-list > .powerwiki-comment-group {
+  flex: 0 0 auto;
+}
+
+.powerwiki-comment-thread-active {
+  border-left: 3px solid var(--pw-accent);
+  margin-left: -8px;
+  padding-left: 5px;
+}
+
+.powerwiki-comment-quote {
+  background: transparent;
+  border: 0;
+  border-left: 3px solid var(--pw-comment-quote-border);
+  color: var(--pw-text-secondary);
+  cursor: pointer;
+  display: block;
+  font: inherit;
+  font-style: italic;
+  margin: 0 0 8px;
+  max-height: 4.5em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding: 2px 0 2px 8px;
+  text-align: left;
+  width: 100%;
+}
+
+.powerwiki-comment-quote:hover {
+  background: var(--pw-hover);
+}
+
+.powerwiki-comment-reply {
+  border-left: 1px solid var(--pw-border);
+  margin: 8px 0 0 8px;
+  padding-left: 8px;
+}
+
+.powerwiki-comment-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.powerwiki-comment-action {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--pw-accent);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--pw-font-size-s);
+  padding: 2px 6px;
+}
+
+.powerwiki-comment-action:hover:not(:disabled) {
+  background: var(--pw-hover);
+}
+
+.powerwiki-comment-action:disabled {
+  color: var(--pw-disabled-text);
+  cursor: default;
+}
+
+.powerwiki-comment-reply-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.powerwiki-comment-reply-compose textarea,
+.powerwiki-anchored-compose textarea {
+  background: transparent;
+  border: 1px solid var(--pw-border-strong);
+  border-radius: 4px;
+  box-sizing: border-box;
+  color: var(--pw-text);
+  font: inherit;
+  padding: 6px;
+  resize: vertical;
+  width: 100%;
+}
+
+.powerwiki-comment-group {
+  border-top: 1px solid var(--pw-border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+}
+
+.powerwiki-comment-group h3,
+.powerwiki-comment-group summary {
+  color: var(--pw-text-secondary);
+  cursor: default;
+  font-size: var(--pw-font-size-menu);
+  font-weight: 600;
+  margin: 0;
+}
+
+.powerwiki-comment-group summary {
+  cursor: pointer;
+}
+
+.powerwiki-comment-group[open] > summary {
+  margin-bottom: 8px;
+}
+
+.powerwiki-comment-group-note {
+  color: var(--pw-text-secondary);
+  font-size: var(--pw-font-size-s);
+  margin: -8px 0 0;
+}
+
+.powerwiki-comment-group-resolved .powerwiki-comment-thread {
+  opacity: 0.8;
+}
+
+/* The page side: a floating offer on a selection, then a comment box. */
+.powerwiki-anchored-layer {
+  position: relative;
+}
+
+.powerwiki-anchored-offer,
+.powerwiki-anchored-compose {
+  background: var(--pw-surface);
+  border: 1px solid var(--pw-border-strong);
+  border-radius: 4px;
+  box-shadow: var(--pw-menu-shadow);
+  color: var(--pw-text);
+  position: absolute;
+  transform: translateX(-100%);
+  z-index: 20;
+}
+
+.powerwiki-anchored-offer {
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--pw-font-size-menu);
+  padding: 4px 10px;
+}
+
+.powerwiki-anchored-offer:hover {
+  background: var(--pw-hover);
+  color: var(--pw-accent);
+}
+
+.powerwiki-anchored-compose {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 10px;
+  width: 300px;
+}
+
+.powerwiki-anchored-compose-quote {
+  border-left: 3px solid var(--pw-comment-quote-border);
+  color: var(--pw-text-secondary);
+  font-style: italic;
+  margin: 0;
+  max-height: 4.5em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding-left: 8px;
+}
+
+.powerwiki-anchored-compose-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.powerwiki-anchored-compose-actions > button:not(.powerwiki-comments-submit) {
+  background: transparent;
+  border: 1px solid var(--pw-border-strong);
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  font: inherit;
+  min-height: 32px;
+  padding: 4px 12px;
+}
+
+/* Painted with the CSS Custom Highlight API (see commentHighlights.ts), so the
+   preview DOM is never touched. A ::highlight() rule takes only a few
+   properties, and custom properties are not reliably resolved inside it, so
+   these are literal: translucent amber, legible on light and dark themes alike. */
+::highlight(pw-comment) {
+  background-color: rgba(255, 185, 0, 0.26);
+}
+
+::highlight(pw-comment-active) {
+  background-color: rgba(255, 185, 0, 0.6);
+}
+
+::highlight(pw-comment-draft) {
+  background-color: rgba(0, 120, 212, 0.26);
 }
 
 /* The `@` mention picker in the rich text editor. Positioned at the caret, so

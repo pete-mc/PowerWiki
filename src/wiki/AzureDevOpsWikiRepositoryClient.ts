@@ -1,7 +1,11 @@
 import {
+  CommentExpandOptions,
   CommentSortOrder,
+  CommentState,
   type Comment as ApiComment,
-  type CommentCreateParameters
+  type CommentCreateParameters,
+  type CommentList,
+  type CommentUpdateParameters
 } from "azure-devops-extension-api/Comments";
 import { getClient } from "azure-devops-extension-api/Common";
 import {
@@ -21,7 +25,7 @@ import {
   type WikiV2
 } from "azure-devops-extension-api/Wiki";
 
-import type { WikiComment, WikiPageChange, WikiPageMeta, WikiPageRevision } from "./WikiComment";
+import type { WikiComment, WikiCommentState, WikiPageChange, WikiPageMeta, WikiPageRevision } from "./WikiComment";
 import { wikiAttachmentPath } from "./attachmentPath";
 import { isAzureDevOpsVersionConflict, PageVersionConflictError } from "./pageVersionConflict";
 import {
@@ -723,27 +727,48 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
   }
 
   public async listComments(wikiId: string, pageId: number): Promise<WikiComment[]> {
-    const result = await this.wikiClient.listComments(
-      this.projectName,
-      wikiId,
-      pageId,
-      undefined,
-      undefined,
-      true,
-      undefined,
-      CommentSortOrder.Asc
-    );
-    return (result.comments ?? [])
-      .filter((comment) => !comment.isDeleted)
-      .map((comment) => toWikiComment(comment));
+    const list = (expand?: CommentExpandOptions) =>
+      this.wikiClient.listComments(
+        this.projectName,
+        wikiId,
+        pageId,
+        undefined,
+        undefined,
+        true,
+        expand,
+        CommentSortOrder.Asc
+      );
+    // Replies come back nested under their parent with `Children`. Should a
+    // server refuse the expand, the plain list still has every top-level
+    // comment, which is what this returned before replies were shown.
+    let result: CommentList;
+    try {
+      result = await list(CommentExpandOptions.Children);
+    } catch {
+      result = await list();
+    }
+    return flattenComments(result.comments ?? []);
   }
 
-  public async addComment(wikiId: string, pageId: number, text: string): Promise<WikiComment> {
+  public async addComment(wikiId: string, pageId: number, text: string, parentId?: number): Promise<WikiComment> {
     // The generated SDK type requires parentId, but Azure DevOps rejects
     // parentId:0 for new top-level page comments.
-    const request = { text } as CommentCreateParameters;
+    const request = (parentId ? { parentId, text } : { text }) as CommentCreateParameters;
     const created = await this.wikiClient.addComment(request, this.projectName, wikiId, pageId);
     return toWikiComment(created);
+  }
+
+  public async setCommentState(
+    wikiId: string,
+    pageId: number,
+    comment: WikiComment,
+    state: WikiCommentState
+  ): Promise<WikiComment> {
+    // The text goes back unchanged: the update contract carries both, and an
+    // omitted text must not be read as "clear it".
+    const request: CommentUpdateParameters = { state: toApiCommentState(state), text: comment.text };
+    const updated = await this.wikiClient.updateComment(request, this.projectName, wikiId, pageId, comment.id);
+    return toWikiComment(updated);
   }
 }
 
@@ -769,9 +794,51 @@ function toWikiComment(comment: ApiComment): WikiComment {
     authorName: comment.createdBy?.displayName,
     createdDate: comment.createdDate ? new Date(comment.createdDate).toISOString() : undefined,
     id: comment.id,
-    parentId: comment.parentId,
+    parentId: comment.parentId || undefined,
+    state: fromApiCommentState(comment.state),
     text: comment.text,
   };
+}
+
+/** Top-level comments and their nested replies, as one list without duplicates. */
+export function flattenComments(comments: readonly ApiComment[]): WikiComment[] {
+  const seen = new Set<number>();
+  const flat: WikiComment[] = [];
+  const visit = (comment: ApiComment) => {
+    if (!comment || seen.has(comment.id)) {
+      return;
+    }
+    seen.add(comment.id);
+    if (!comment.isDeleted) {
+      flat.push(toWikiComment(comment));
+    }
+    for (const reply of comment.replies?.comments ?? []) {
+      visit(reply);
+    }
+  };
+  comments.forEach(visit);
+  return flat;
+}
+
+function fromApiCommentState(state: CommentState | string | undefined): WikiCommentState | undefined {
+  // The REST payload spells the enum as a string; the SDK types it as a number.
+  switch (typeof state === "string" ? state.toLowerCase() : state) {
+    case CommentState.Active:
+    case "active":
+      return "active";
+    case CommentState.Resolved:
+    case "resolved":
+      return "resolved";
+    case CommentState.Closed:
+    case "closed":
+      return "closed";
+    default:
+      return undefined;
+  }
+}
+
+function toApiCommentState(state: WikiCommentState): CommentState {
+  return state === "resolved" ? CommentState.Resolved : state === "closed" ? CommentState.Closed : CommentState.Active;
 }
 
 function normalizeMappedPath(mappedPath: string | undefined): string {

@@ -119,6 +119,20 @@ describe("FakeWikiRepositoryClient", () => {
     await expect(fake.listComments(WIKI, other.id!)).resolves.toEqual([]);
   });
 
+  it("threads replies and resolves comments, as the anchored comments need", async () => {
+    const fake = client();
+    const { id } = await fake.getPageMeta(WIKI, "/Home");
+    const root = await fake.addComment(WIKI, id!, "root");
+    await fake.addComment(WIKI, id!, "reply", root.id);
+    await fake.setCommentState(WIKI, id!, root, "resolved");
+
+    const comments = await fake.listComments(WIKI, id!);
+    expect(comments.map((comment) => [comment.text, comment.parentId, comment.state])).toEqual([
+      ["root", undefined, "resolved"],
+      ["reply", root.id, "active"],
+    ]);
+  });
+
   it("exposes a single wiki and a synthetic revision so history opens", async () => {
     const fake = client();
     await expect(fake.getWikis()).resolves.toHaveLength(1);
