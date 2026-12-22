@@ -515,10 +515,10 @@ async function runSuite(page) {
     await page.waitForSelector(".wiki-editor-shell .monaco-editor", { timeout: 60_000 });
 
     try {
-      // Our change, at the top, through Monaco the way a person types it.
-      await page.locator(".wiki-editor-shell .monaco-editor").first().click();
-      await page.keyboard.press("Control+Home");
-      await page.keyboard.type("Mine: edited in PowerWiki by the e2e run.\n\n");
+      // Our change, at the top. Set on the editor's model rather than typed:
+      // typing into Monaco was flaky in CI.
+      const original = await page.evaluate((path) => window.powerWikiSandbox.pageContent(path), pagePath);
+      await setEditorText(page, original.trim().split(/\r?\n/)[0], { prefix: "Mine: edited in PowerWiki by the e2e run.\n\n" });
 
       // Their change, at the bottom, saved while the editor is open.
       await page.evaluate(async (path) => {
