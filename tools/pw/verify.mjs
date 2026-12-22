@@ -3086,6 +3086,149 @@ try {
     }
   }
 
+  // Phone emulation (AB#1978): the hub reloaded as a phone would ask for it,
+  // with a mobile user agent and touch, at a Pixel 7's 412x839. A mobile user
+  // agent changes what Azure DevOps serves (its compact header, no left nav),
+  // which the window-size checks above cannot show. Then: the narrow layout, no
+  // sideways scroll, the page drawer and the search icon, and landscape. Time to
+  // the first readable text is logged, not checked.
+  //
+  // Limits, measured in docs/azure-devops-constraints.md: the size is set as a
+  // window size, not as a mobile layout viewport, because Azure DevOps' empty
+  // viewport meta gives a real phone a 980px page, and Chromium's emulation of
+  // the cross-origin frame inside that is not faithful. Read the results as
+  // "Azure DevOps' mobile chrome around a phone-width frame".
+  {
+    const phone = { width: 412, height: 839 };
+    const phoneUserAgent =
+      "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36";
+    let cdp;
+    const phoneFrameState = (f) =>
+      f.evaluate(() => ({
+        layout: document.querySelector(".powerwiki-shell")?.getAttribute("data-layout") ?? "",
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+        clientHeight: document.documentElement.clientHeight,
+        header: document.querySelector(".powerwiki-header")?.getBoundingClientRect().height ?? 0,
+        title: document.querySelector(".powerwiki-header-title h1")?.textContent?.trim() ?? "",
+      }));
+    try {
+      cdp = await context.newCDPSession(page);
+      await cdp.send("Emulation.setUserAgentOverride", {
+        userAgent: phoneUserAgent,
+        platform: "Linux armv81",
+        userAgentMetadata: {
+          brands: [{ brand: "Chromium", version: "143" }],
+          fullVersion: "143.0.0.0",
+          platform: "Android",
+          platformVersion: "14",
+          architecture: "",
+          model: "Pixel 7",
+          mobile: true,
+        },
+      });
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      await page.setViewportSize(phone);
+      // A full load, so Azure DevOps sees the mobile user agent from the start.
+      await page.goto("about:blank");
+      const started = Date.now();
+      frame = await openWikiPage(page, "#/Home");
+      await frame.waitForFunction(
+        () =>
+          document.querySelector(".powerwiki-header-title h1")?.textContent?.trim() === "Home" &&
+          (document.querySelector(".powerwiki-content .markdown-preview")?.textContent ?? "").trim().length > 20,
+        undefined,
+        { timeout: 90000 }
+      );
+      console.log(`INFO: phone: first readable text of Home after ${Date.now() - started} ms (unthrottled)`);
+
+      const host = await page.evaluate(() => {
+        const iframe = [...document.querySelectorAll("iframe")].find((f) => f.getBoundingClientRect().width > 200);
+        const box = iframe?.getBoundingClientRect();
+        return {
+          mobile: navigator.userAgentData?.mobile ?? /Mobile/.test(navigator.userAgent),
+          frame: box ? { left: Math.round(box.left), top: Math.round(box.top), width: Math.round(box.width) } : null,
+        };
+      });
+      console.log(
+        `INFO: phone: Azure DevOps sees a mobile agent: ${host.mobile}; extension frame at x=${host.frame?.left}, ` +
+          `y=${host.frame?.top}, ${host.frame?.width}px wide of ${phone.width}`
+      );
+      let state = await phoneFrameState(frame);
+      const label = `phone ${phone.width}x${phone.height} (frame ${state.clientWidth}px, ${state.layout})`;
+      check(state.layout === "narrow", `${label}: the narrow layout is in use`);
+      check(
+        state.scrollWidth <= state.clientWidth,
+        `${label}: no sideways scroll in the frame (${state.scrollWidth} of ${state.clientWidth})`
+      );
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "26-phone-home.png") });
+
+      // The drawer opens and a tree link navigates (and closes it).
+      await frame.click(".powerwiki-nav-toggle");
+      await frame.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 15000 });
+      const treeLink = frame
+        .locator(".powerwiki-nav.drawer .wiki-page-tree-link")
+        .filter({ hasNotText: /^\s*Home\s*$/ })
+        .first();
+      const linkName = ((await treeLink.textContent()) ?? "").trim();
+      await treeLink.click();
+      await waitForPageTitle(frame, linkName, 60000);
+      const drawerClosed = await frame
+        .waitForSelector(".powerwiki-nav.drawer:not(.open)", { state: "attached", timeout: 15000 })
+        .then(() => true)
+        .catch(() => false);
+      check(drawerClosed, `${label}: the drawer opened, "${linkName}" navigated, and the drawer closed`);
+
+      // The search icon opens a field over the header, and a title match there
+      // navigates (page titles are matched in the app, so no search index is
+      // needed).
+      await frame.click(".powerwiki-header-search-toggle");
+      const searchField = frame.locator(".powerwiki-header .powerwiki-header-search-input");
+      await searchField.waitFor({ state: "visible", timeout: 10000 });
+      await searchField.fill("Home");
+      await frame
+        .locator(".powerwiki-search-results .powerwiki-search-hit", { hasText: "Home" })
+        .first()
+        .click({ timeout: 30000 });
+      await waitForPageTitle(frame, "Home", 60000);
+      check(true, `${label}: the search icon opened the search, and a result opened Home`);
+
+      // Landscape: the same phone turned sideways.
+      await page.setViewportSize({ width: phone.height, height: phone.width });
+      await frame
+        .waitForFunction(
+          (width) => document.documentElement.clientWidth > width,
+          phone.width,
+          { timeout: 15000 }
+        )
+        .catch(() => {});
+      await sleep(800);
+      state = await phoneFrameState(frame);
+      const landscape = `phone landscape ${phone.height}x${phone.width} (frame ${state.clientWidth}px, ${state.layout})`;
+      check(state.layout !== "wide", `${landscape}: not the wide layout`);
+      check(
+        state.scrollWidth <= state.clientWidth,
+        `${landscape}: no sideways scroll in the frame (${state.scrollWidth} of ${state.clientWidth})`
+      );
+      check(
+        state.header > 0 && state.header <= state.clientHeight / 2,
+        `${landscape}: the header (${Math.round(state.header)}px) leaves most of the ${state.clientHeight}px height to the page`
+      );
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "26-phone-landscape.png") });
+    } catch (error) {
+      check(false, `phone emulation failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "26-phone-error.png") }).catch(() => {});
+    } finally {
+      // Back to the desktop: clear the overrides, restore the window and reload.
+      await cdp?.send("Emulation.setUserAgentOverride", { userAgent: "" }).catch(() => {});
+      await cdp?.send("Emulation.setTouchEmulationEnabled", { enabled: false }).catch(() => {});
+      await cdp?.detach().catch(() => {});
+      await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
+      await page.goto("about:blank").catch(() => {});
+      frame = await returnHome(page, frame);
+    }
+  }
+
   // Issue #85: a code wiki (a repository folder published as a wiki) rejects
   // every page write that does not name its branch. Create, edit with an
   // uploaded image, rename and delete a page there, and read what was stored
