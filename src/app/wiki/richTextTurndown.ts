@@ -87,6 +87,14 @@ export function createRichTextTurndown(): TurndownService {
   // Markdown table/`~~`/`- [ ]` syntax instead of being flattened to text.
   service.use(gfm);
 
+  // turndown-plugin-gfm writes strike-through with single tildes (`~gone~`),
+  // which markdown-it - here and in the built-in wiki - does not render as
+  // strike-through: the saved page shows the tildes. Write the GFM double form.
+  service.addRule("strikethrough", {
+    filter: ["del", "s", "strike" as keyof HTMLElementTagNameMap],
+    replacement: (content) => (content.trim() ? `~~${content}~~` : content)
+  });
+
   service.addRule("wikiFootnoteSource", {
     filter: (node) => footnoteSource(node) !== undefined,
     replacement: (_content, node) => {
