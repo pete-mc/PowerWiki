@@ -70,7 +70,9 @@ async function waitForPageTitle(frame, title, timeout = 60000) {
 async function leaveEditor(page, frame) {
   try {
     await page.keyboard.press("Escape");
-    const cancel = await frame.$('.wiki-editor-toolbar-actions button:has-text("Cancel"), .wiki-export-close');
+    const cancel = await frame.$(
+      '.wiki-editor-toolbar-actions button:has-text("Cancel"), .wiki-section-editor-actions button:has-text("Cancel"), .wiki-export-close'
+    );
     if (cancel) {
       await cancel.click();
       await sleep(400);
@@ -1167,6 +1169,131 @@ try {
           check(removed.ok(), `work item tree: deleted the temporary page (${removed.status()})`);
         } catch (error) {
           check(false, `work item tree: could not delete ${treePage} (${error.message})`);
+        }
+        frame = await returnHome(page, frame);
+      }
+    }
+  }
+
+  // Section editing on a phone (AB#1982): at 390x844 the frame is narrow and
+  // each heading has an edit button. On a temporary page, the middle section
+  // is opened, a photo added (a 1x1 PNG through the chooser "Add photo" opens:
+  // the attachments API is create-only, so it stays in the wiki, as the upload
+  // check's does), its text changed and saved. Through REST, everything before
+  // and after that section must be byte for byte what was stored, and the
+  // section must hold the change and the photo's link. The page is created and
+  // deleted through the REST API, after returning to Home.
+  {
+    const api = authenticatedRequestContext.request;
+    const sectionPage = `/PW-Smoke-Section-${Date.now()}`;
+    const original = [
+      "# Section smoke",
+      "",
+      "Intro stays as it is.",
+      "",
+      "## Alpha",
+      "",
+      "Alpha stays as it is.",
+      "",
+      "```",
+      "## not a heading",
+      "```",
+      "",
+      "## Beta",
+      "",
+      "Beta original.",
+      "",
+      "## Gamma",
+      "",
+      "Gamma stays as it is.",
+      "",
+    ].join("\r\n");
+    let pagesUrl;
+    let pageUrl;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      pageUrl = `${pagesUrl}?path=${encodeURIComponent(sectionPage)}&api-version=7.1`;
+      const put = await api.put(pageUrl, { headers: { "Content-Type": "application/json" }, data: { content: original } });
+      created = put.ok();
+      check(created, `section editing: created the temporary page (${put.status()})`);
+
+      if (created) {
+        // What the service stored is the baseline, whatever it did to the line breaks.
+        const before = (await (await api.get(`${pageUrl}&includeContent=true`)).json()).content ?? "";
+        await page.setViewportSize({ width: 390, height: 844 });
+        frame = await openWikiPage(page, `#${sectionPage}`);
+        await frame.waitForFunction(
+          () => (document.querySelector(".markdown-preview")?.textContent ?? "").includes("Beta original."),
+          undefined,
+          { timeout: 60000 }
+        );
+        const buttons = await frame.$eval(".markdown-preview .powerwiki-section-edit", (nodes) =>
+          nodes.map((node) => node.getAttribute("aria-label"))
+        );
+        check(
+          buttons.join("|") === "Edit section: Section smoke|Edit section: Alpha|Edit section: Beta|Edit section: Gamma",
+          `section editing 390px: an edit button on each heading and none in the fence (${JSON.stringify(buttons)})`
+        );
+
+        await frame.click('.markdown-preview .powerwiki-section-edit[aria-label="Edit section: Beta"]');
+        const textarea = frame.locator(".wiki-section-editor-text");
+        await textarea.waitFor({ timeout: 30000 });
+        const opened = await textarea.inputValue();
+        check(opened.startsWith("## Beta") && !opened.includes("Gamma"), `section editing: only the section is open (${JSON.stringify(opened)})`);
+
+        // The photo first, at the end of the section's text.
+        await textarea.evaluate((element) => {
+          element.focus();
+          element.setSelectionRange(element.value.length, element.value.length);
+        });
+        const chooser = page.waitForEvent("filechooser", { timeout: 15000 });
+        await frame.click(".wiki-section-toolbar-photo");
+        await (await chooser).setFiles({ name: `pw-smoke-section-${Date.now()}.png`, mimeType: "image/png", buffer: Buffer.from(PNG_BASE64, "base64") });
+        const linked = await frame
+          .waitForFunction(() => /\]\(\/\.attachments\/pw-smoke-section-/.test(document.querySelector(".wiki-section-editor-text")?.value ?? ""), undefined, {
+            timeout: 60000,
+          })
+          .then(() => true)
+          .catch(() => false);
+        check(linked, "section editing: Add photo uploaded the image and inserted its link");
+
+        const withPhoto = await textarea.inputValue();
+        await textarea.fill(withPhoto.replace("Beta original.", "Beta changed on a phone."));
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-section-editor-390.png") });
+        await frame.click('.wiki-section-editor-primary:has-text("Save")');
+        await frame.waitForSelector(".wiki-section-editor", { state: "detached", timeout: 60000 });
+
+        const stored = (await (await api.get(`${pageUrl}&includeContent=true`)).json()).content ?? "";
+        const betaStart = before.indexOf("## Beta");
+        const gammaStart = before.indexOf("## Gamma");
+        const head = before.slice(0, betaStart);
+        const tail = before.slice(gammaStart);
+        const section = stored.slice(head.length, stored.length - tail.length);
+        check(
+          stored.startsWith(head) && stored.endsWith(tail),
+          `section editing: everything outside the section is stored unchanged (${JSON.stringify(stored.slice(0, 200))})`
+        );
+        check(
+          section.includes("Beta changed on a phone.") && !section.includes("Beta original.") && (!linked || section.includes("/.attachments/pw-smoke-section-")),
+          `section editing: the section holds the change${linked ? " and the photo" : ""} (${JSON.stringify(section)})`
+        );
+      }
+    } catch (error) {
+      check(false, `section editing failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-section-editor-error.png") });
+    } finally {
+      await leaveEditor(page, frame);
+      await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
+      if (created) {
+        frame = await returnHome(page, frame);
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(sectionPage)}&api-version=7.1`);
+          check(removed.ok(), `section editing: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `section editing: could not delete ${sectionPage} (${error.message})`);
         }
         frame = await returnHome(page, frame);
       }
