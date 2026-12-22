@@ -1320,7 +1320,7 @@ try {
           .waitForSelector(".powerwiki-mermaid-zoom", { timeout: 10000 })
           .then(() => frame.evaluate(() => {
             const box = document.querySelector(".powerwiki-mermaid-zoom").getBoundingClientRect();
-            return { width: Math.round(box.width), height: Math.round(box.height), frameWidth: window.innerWidth, frameHeight: window.innerHeight };
+            return { width: Math.round(box.width), height: Math.round(box.height), frameWidth: document.documentElement.clientWidth, frameHeight: document.documentElement.clientHeight };
           }))
           .catch(() => undefined);
         check(
