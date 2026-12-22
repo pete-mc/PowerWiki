@@ -75,6 +75,9 @@ import { organizationUrl } from "./aiSetup/aiSetupContent";
 import { filterWikiPageTree } from "./wikiTreeFilter";
 import { CloseIcon, CollapsePanelIcon, ExpandPanelIcon, PlusIcon, SearchIcon } from "./WikiPageIcons";
 import { WikiSelector } from "./WikiSelector";
+import { SectionEditor } from "./sectionEditing/SectionEditor";
+import { findPageSections, findSectionAtLine, matchLineEndings, sectionText, spliceSection } from "./sectionEditing/pageSections";
+import { sectionEditingAvailable, useCoarsePointer } from "./sectionEditing/sectionEditAvailability";
 
 /** Stable empty result, so clearing between pages is not a new object each time. */
 const NO_LINKED_WORK_ITEMS: LinkedWorkItemsResult = { items: [] };
@@ -514,6 +517,13 @@ export function WikiBrowser({
   // The suggestion being applied: once the page saves, its thread is answered
   // "Applied" and resolved.
   const [applyingSuggestion, setApplyingSuggestion] = useState<CommentThread | undefined>(undefined);
+  // Editing one section in a plain textarea (AB#1982). The draft is still the
+  // whole page - the section spliced into the text the edit started from - so
+  // saving, suggesting, drafts and merging all work as for any edit. Offsets
+  // are into editBase's content; `text` is the textarea's value as typed.
+  const [sectionEdit, setSectionEdit] = useState<
+    { readonly start: number; readonly end: number; readonly heading: string; readonly text: string } | undefined
+  >(undefined);
   const [error, setError] = useState<string>();
   const [editMode, setEditMode] = useState<EditMode>("code");
   const [isEditing, setIsEditing] = useState(false);
@@ -818,12 +828,55 @@ export function WikiBrowser({
     },
     [activePage]
   );
+  // Opens one section, by its heading's source line, in the section editor.
+  const startSectionEditing = useCallback(
+    (line: number) => {
+      if (!activePage) {
+        return;
+      }
+      const section = findSectionAtLine(activePage.content, line);
+      if (!section) {
+        return;
+      }
+
+      setDraftContent(activePage.content);
+      setEditBase({ content: activePage.content, version: activePage.version });
+      setMergeConflictsPending(false);
+      setEditMode("code");
+      setSaveError(undefined);
+      setSaveState("idle");
+      setSuggesting(undefined);
+      setSuggestionSummary("");
+      setSectionEdit({
+        start: section.start,
+        end: section.end,
+        heading: section.title,
+        // As a textarea reports it, so offsets into the value match the
+        // selection; the section's own line breaks go back on when it is spliced.
+        text: sectionText(activePage.content, section).replace(/\r\n?/g, "\n"),
+      });
+      setIsEditing(true);
+    },
+    [activePage]
+  );
+  const changeSectionText = useCallback(
+    (text: string) => {
+      if (!sectionEdit || !editBase) {
+        return;
+      }
+      setSectionEdit({ ...sectionEdit, text });
+      const original = editBase.content.slice(sectionEdit.start, sectionEdit.end);
+      setDraftContent(spliceSection(editBase.content, sectionEdit, matchLineEndings(text, original)));
+    },
+    [editBase, sectionEdit]
+  );
   // Leaving the editor, however it happens, ends suggestion mode and any apply.
   useEffect(() => {
     if (!isEditing) {
       setSuggesting(undefined);
       setSuggestionSummary("");
       setApplyingSuggestion(undefined);
+      setSectionEdit(undefined);
     }
   }, [isEditing]);
   const cancelEditing = useCallback(async () => {
@@ -1836,6 +1889,16 @@ export function WikiBrowser({
   // phone), so one left open would hide the next page entirely. Close them when
   // the page changes there; docked beside the page, they stay open as before.
   const layoutMode = useLayoutMode();
+  // Phones get an edit button on each heading (AB#1982); see sectionEditAvailability.
+  const coarsePointer = useCoarsePointer();
+  const canEditSections = sectionEditingAvailable(layoutMode, coarsePointer) && Boolean(wikiClient && activeWikiId);
+  const sectionEditing = useMemo(
+    () =>
+      canEditSections && activePage && !isEditing
+        ? { lines: new Set(findPageSections(activePage.content).map((section) => section.line)), onEdit: startSectionEditing }
+        : undefined,
+    [activePage, canEditSections, isEditing, startSectionEditing]
+  );
   const drawerPagePath = useRef(activePage?.path);
   useEffect(() => {
     if (drawerPagePath.current === activePage?.path) {
@@ -2651,6 +2714,9 @@ export function WikiBrowser({
     }
     const latest = await wikiClient.getPage(wikiId, path);
     const merged = threeWayMerge(base.content, ours, latest.content);
+    // The section's offsets were into the text the edit started from; the
+    // merged page goes to the full editor, which is where conflicts are marked.
+    setSectionEdit(undefined);
 
     setActivePage((current) => (current?.path === path ? latest : current));
     setEditBase({ content: latest.content, version: latest.version });
@@ -3399,6 +3465,35 @@ export function WikiBrowser({
               pageTitle: pageTitle(activePage.path),
             }}
           />
+        ) : activePage && isEditing && sectionEdit ? (
+          <SectionEditor
+            changed={hasUnsavedChanges}
+            error={saveState === "failed" ? saveError : undefined}
+            heading={sectionEdit.heading}
+            onCancel={cancelEditing}
+            onChange={changeSectionText}
+            onOpenFullEditor={() => setSectionEdit(undefined)}
+            onSave={() => void (suggesting ? handleSubmitSuggestion() : handleSavePage())}
+            onUploadAttachment={wikiClient && activeWikiId ? uploadAttachment : undefined}
+            pageTitle={pageTitle(activePage.path)}
+            saving={saveState === "saving"}
+            suggest={
+              capabilities.comments && pageMeta?.id
+                ? {
+                    enabled: Boolean(suggesting),
+                    onToggle: (enabled) => {
+                      setSuggesting(enabled ? {} : undefined);
+                      setSuggestionSummary("");
+                      setSaveError(undefined);
+                      setSaveState("idle");
+                    },
+                    summary: suggestionSummary,
+                    onSummaryChange: setSuggestionSummary,
+                  }
+                : undefined
+            }
+            value={sectionEdit.text}
+          />
         ) : activePage && isEditing ? (
           <section className="wiki-editor-shell" aria-label={`Editing ${pageTitle(activePage.path)}`}>
             <div className="wiki-editor-toolbar">
@@ -3645,6 +3740,7 @@ export function WikiBrowser({
               onEditDiagram={handleEditDiagram}
               onToggleTask={handleToggleTask}
               linkEmbeds={capabilities.embeds ? "frames" : undefined}
+              sectionEditing={sectionEditing}
               onThisPage
             />
             </AnchoredCommentsLayer>

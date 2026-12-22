@@ -1277,6 +1277,213 @@ body {
   padding: 8px 12px;
 }
 
+/*
+ * The section editor (AB#1982): one section of a page in a plain textarea, for
+ * phones. It fills the content area like the full editor; the formatting
+ * toolbar is fixed to the bottom of the frame and lifted above the on-screen
+ * keyboard by the inline `bottom` that follows visualViewport.
+ */
+.wiki-section-editor {
+  --pw-section-toolbar-height: 48px;
+  box-sizing: border-box;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.wiki-section-editor-header {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.wiki-section-editor-title {
+  min-width: 0;
+}
+
+.wiki-section-editor-title strong,
+.wiki-section-editor-title span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wiki-section-editor-title span {
+  color: var(--pw-text-secondary);
+  font-size: var(--pw-font-size-s);
+}
+
+.wiki-section-editor-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.wiki-section-editor-actions button,
+.wiki-section-editor-full {
+  background: transparent;
+  border: 1px solid var(--pw-border-strong);
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  font: inherit;
+  min-height: 36px;
+  padding: 4px 14px;
+}
+
+.wiki-section-editor-actions .wiki-section-editor-primary {
+  background: var(--pw-accent);
+  border-color: var(--pw-accent);
+  color: var(--pw-on-accent, #ffffff);
+}
+
+.wiki-section-editor-actions button:disabled {
+  background: var(--pw-subtle);
+  border-color: var(--pw-border);
+  color: var(--pw-disabled-text);
+  cursor: default;
+}
+
+.wiki-section-editor-full {
+  align-self: flex-start;
+  border: 0;
+  color: var(--pw-accent);
+  min-height: 32px;
+  padding: 4px 0;
+}
+
+.wiki-section-editor-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wiki-section-editor-suggest label {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.wiki-section-editor-suggest input[type="text"] {
+  background: var(--pw-surface);
+  border: 1px solid var(--pw-border-strong);
+  border-radius: 4px;
+  color: var(--pw-text);
+  font: inherit;
+  min-height: 36px;
+  padding: 4px 8px;
+}
+
+.wiki-section-editor .wiki-editor-error {
+  border: 0;
+  border-radius: 4px;
+}
+
+.wiki-section-editor-photo-status {
+  color: var(--pw-text-secondary);
+  margin: 0;
+}
+
+.wiki-section-editor-photo-status.failed {
+  color: var(--pw-danger);
+}
+
+/* 16px stops iOS zooming the page when the field takes focus. */
+.wiki-section-editor-text {
+  background: var(--pw-surface);
+  border: 1px solid var(--pw-border-strong);
+  border-radius: 4px;
+  box-sizing: border-box;
+  color: var(--pw-text);
+  flex: 1;
+  font-family: var(--pw-mono);
+  font-size: 16px;
+  line-height: 1.5;
+  /* The content area is not always a definite height on a phone; keep the
+     field a good part of the screen, which shrinks with the keyboard. */
+  min-height: max(160px, 45vh);
+  padding: 8px;
+  resize: none;
+  width: 100%;
+}
+
+.wiki-section-editor-toolbar {
+  align-items: center;
+  background: var(--pw-surface);
+  border-top: 1px solid var(--pw-border);
+  box-sizing: border-box;
+  display: flex;
+  gap: 4px;
+  height: var(--pw-section-toolbar-height);
+  left: 0;
+  overflow-x: auto;
+  padding: 4px 8px;
+  position: fixed;
+  right: 0;
+  z-index: 30;
+}
+
+.wiki-section-editor-toolbar button {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: 16px;
+  height: 40px;
+  min-width: 40px;
+}
+
+.wiki-section-editor-toolbar button:hover,
+.wiki-section-editor-toolbar button:focus-visible {
+  background: var(--pw-hover);
+}
+
+.wiki-section-editor-toolbar button:disabled {
+  color: var(--pw-disabled-text);
+}
+
+.wiki-section-editor-toolbar .wiki-section-toolbar-bold {
+  font-weight: 700;
+}
+
+.wiki-section-editor-toolbar .wiki-section-toolbar-italic {
+  font-style: italic;
+}
+
+.wiki-section-editor-toolbar .wiki-section-toolbar-photo {
+  margin-left: auto;
+}
+
+/* The small pencil on each heading of the read view, on phones. */
+.markdown-preview .powerwiki-section-edit {
+  align-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--pw-text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  height: 28px;
+  justify-content: center;
+  margin-left: 8px;
+  padding: 0;
+  vertical-align: middle;
+  width: 28px;
+}
+
+.markdown-preview .powerwiki-section-edit:hover,
+.markdown-preview .powerwiki-section-edit:focus-visible {
+  background: var(--pw-hover);
+  color: var(--pw-accent);
+}
+
 .wiki-editor-split-shell {
   display: flex;
   height: 72vh;
