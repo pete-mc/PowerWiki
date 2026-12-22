@@ -68,9 +68,10 @@ export function WikiAiSetupPage({ target, onOpenExternal, onClose }: WikiAiSetup
           <p>{setup.where}</p>
           <CodeBlock code={setup.code} label={`${setup.name} setup`} />
           {setup.note ? (
-            <p className="powerwiki-ai-setup-note">
-              {setup.note.text} <code>{setup.note.command}</code>
-            </p>
+            <>
+              <p className="powerwiki-ai-setup-note">{setup.note.text}</p>
+              <CodeBlock code={setup.note.command} label={`${setup.name} on Windows`} />
+            </>
           ) : null}
         </div>
       ))}
