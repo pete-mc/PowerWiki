@@ -3,6 +3,7 @@
 import type { HeaderMenuAction } from "../HeaderMenuAction";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { useThemeMode } from "../themeMode";
+import { useCloseOnPageChange } from "../layout/useCloseOnPageChange";
 import { useDrawerFocus } from "../layout/useDrawerFocus";
 import { MarkdownPreview, type WikiSubPage } from "../../rendering/MarkdownPreview";
 import { setTaskListItemChecked } from "../../rendering/taskListPlugin";
@@ -1157,17 +1158,18 @@ export function WikiBrowser({
     }
   }, [navCollapsed]);
 
-  // The drawer: modal while open, and it closes once a page is chosen.
+  // The drawer: modal while open, and it closes once a page is chosen - by a
+  // tree link (the aside's onClick below), Escape, a press outside it, or the
+  // page changing to another (Back, say). Not when the first page finishes
+  // loading: see useCloseOnPageChange.
   const navDrawerOpen = Boolean(navDrawer?.open);
-  const closeNavDrawer = useCallback(() => navDrawer?.onOpenChange(false), [navDrawer]);
+  // The host passes a new navDrawer object on every render; close through a ref
+  // so this callback, and the effects that hold it, stay the same.
+  const navDrawerOpenChangeRef = useRef(navDrawer?.onOpenChange);
+  navDrawerOpenChangeRef.current = navDrawer?.onOpenChange;
+  const closeNavDrawer = useCallback(() => navDrawerOpenChangeRef.current?.(false), []);
   useDrawerFocus({ drawerRef: navRef, onClose: closeNavDrawer, open: navDrawerOpen, triggerRef: navDrawer?.triggerRef });
-  const navDrawerPagePath = useRef(activePage?.path);
-  useEffect(() => {
-    if (navDrawerPagePath.current !== activePage?.path) {
-      navDrawerPagePath.current = activePage?.path;
-      closeNavDrawer();
-    }
-  }, [activePage?.path, closeNavDrawer]);
+  useCloseOnPageChange(activePage?.path, closeNavDrawer);
 
   useEffect(() => {
     try {

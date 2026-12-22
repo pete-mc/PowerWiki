@@ -88,6 +88,13 @@ export function greet(name: string): string {
 | a | b | 1 |
 | c | d | 22 |
 
+## Wide table
+
+| Column one | Column two | Column three | Column four | Column five | Column six | Column seven | Column eight | Reference |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Alpha | Bravo | Charlie | Delta | Echo | Foxtrot | Golf | Hotel | https://example.com/a/very/long/path/that/only/wraps/where/it/must |
+| India | Juliet | Kilo | Lima | Mike | November | Oscar | Papa | [A link](https://example.com/another/long/path) |
+
 ## Task list
 
 - [x] Render Markdown

@@ -93,6 +93,33 @@ async function main() {
     await runSuite(page);
     await runResponsiveSuite(page);
 
+    // Reloads the sandbox, slowly. On the Azure DevOps hub the header (and the
+    // drawer's button) is ready seconds before the first page; a drawer opened
+    // in that gap closed itself when the page landed.
+    await test("at 390px a drawer opened while the first page loads stays open when it lands", async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      try {
+        await page.goto(`${BASE}/dist/sandbox.html?latency=600#/Guides`, { waitUntil: "domcontentloaded" });
+        const toggle = page.locator(".powerwiki-nav-toggle");
+        await toggle.waitFor({ timeout: 30_000 });
+        await toggle.click();
+        await page.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 10_000 });
+        assert(
+          (await page.locator(".markdown-preview").count()) === 0,
+          "the first page landed before the drawer opened; raise the latency so the check means something"
+        );
+        await page.waitForSelector(".markdown-preview", { timeout: 30_000 });
+        await page.waitForTimeout(1_000);
+        assert((await page.locator(".powerwiki-nav.drawer.open").count()) === 1, "the drawer closed when the first page landed");
+        // A page chosen from it still puts it away.
+        await openPage(page, "Release-process", "/Release-process");
+        // Attached, not visible: a closed drawer is hidden once it has slid away.
+        await page.waitForSelector(".powerwiki-nav.drawer:not(.open)", { state: "attached", timeout: 10_000 });
+      } finally {
+        await page.setViewportSize({ width: 1400, height: 900 });
+      }
+    });
+
     // Last, because it reloads the sandbox and its in-memory wiki with it. A
     // different query forces the reload: a hash-only change is same-document.
     await test("a link to a missing page shows Page not found, keeping the tree", async () => {
@@ -909,6 +936,9 @@ async function runResponsiveSuite(page) {
   const viewports = [
     { width: 1366, height: 768, layout: "wide", maxHeader: 90 },
     { width: 1024, height: 768, layout: "medium", maxHeader: 90 },
+    // The hub's iframe at a 1024px window: the tree docked leaves the header
+    // about 520px, where the byline used to wrap onto a second row.
+    { width: 764, height: 768, layout: "medium", maxHeader: 90 },
     { width: 390, height: 844, layout: "narrow", maxHeader: 100 },
   ];
   try {
@@ -1029,6 +1059,15 @@ async function assertLayoutSound(page, viewport) {
   if (viewport.layout === "narrow") {
     const content = await page.locator(".powerwiki-content").boundingBox();
     assert(content.width >= 300, `the page is only ${content.width}px wide`);
+    // A wide table scrolls; it must not squeeze its columns to a letter a line.
+    const narrowest = await page.evaluate(() =>
+      Math.min(
+        ...[...document.querySelectorAll(".markdown-preview table:not(.powerwiki-query-table table) :is(th, td)")].map(
+          (cell) => cell.getBoundingClientRect().width
+        )
+      )
+    );
+    assert(narrowest >= 60, `a table column is squeezed to ${Math.round(narrowest)}px`);
   }
 }
 
