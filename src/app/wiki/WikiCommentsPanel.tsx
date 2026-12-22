@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
-import type { WikiComment } from "../../wiki/WikiComment";
+import { WIKI_COMMENT_REACTION_TYPES, type WikiComment, type WikiCommentReactionType } from "../../wiki/WikiComment";
+import { reactionOf } from "./anchoredComments/commentReactions";
 import { threadQuote, type CommentThread, type CommentThreadGroups } from "./anchoredComments/commentThreads";
 import { SuggestedChangeCard } from "./suggestedEdits/SuggestedChangeCard";
 import { CloseIcon } from "./WikiPageIcons";
@@ -33,6 +34,8 @@ interface WikiCommentsPanelProps {
   readonly onApplySuggestion?: (thread: CommentThread) => Promise<void>;
   /** Dismisses a suggested edit. Omitted where editing is not offered. */
   readonly onDismissSuggestion?: (thread: CommentThread) => Promise<void>;
+  /** Likes or hearts a comment (AB#1981). Omitted where the host has no reactions. */
+  readonly onReact?: (comment: WikiComment, type: WikiCommentReactionType) => Promise<void>;
 }
 
 /**
@@ -50,6 +53,7 @@ export function WikiCommentsPanel({
   onApplySuggestion,
   onClose,
   onDismissSuggestion,
+  onReact,
   onReply,
   onSelectThread,
   onSetResolved,
@@ -75,6 +79,7 @@ export function WikiCommentsPanel({
       key={thread.root.id}
       onApplySuggestion={onApplySuggestion}
       onDismissSuggestion={onDismissSuggestion}
+      onReact={onReact}
       onReply={onReply}
       onSelect={onSelectThread}
       onSetResolved={onSetResolved && (!canResolve || canResolve(thread)) ? onSetResolved : undefined}
@@ -165,12 +170,14 @@ interface CommentThreadViewProps {
   readonly onSetResolved?: (thread: CommentThread, resolved: boolean) => Promise<void>;
   readonly onApplySuggestion?: (thread: CommentThread) => Promise<void>;
   readonly onDismissSuggestion?: (thread: CommentThread) => Promise<void>;
+  readonly onReact?: (comment: WikiComment, type: WikiCommentReactionType) => Promise<void>;
 }
 
 function CommentThreadView({
   active,
   onApplySuggestion,
   onDismissSuggestion,
+  onReact,
   onReply,
   onSelect,
   onSetResolved,
@@ -246,7 +253,7 @@ function CommentThreadView({
       ) : null}
       {thread.suggestion ? (
         <>
-          <CommentEntry comment={thread.root} />
+          <CommentEntry comment={thread.root} onReact={onReact} />
           <SuggestedChangeCard
             onApply={onApplySuggestion ? () => onApplySuggestion(thread) : undefined}
             onDismiss={onDismissSuggestion ? () => onDismissSuggestion(thread) : undefined}
@@ -256,11 +263,11 @@ function CommentThreadView({
           />
         </>
       ) : (
-        <CommentEntry body={thread.body} comment={thread.root} />
+        <CommentEntry body={thread.body} comment={thread.root} onReact={onReact} />
       )}
       {thread.replies.map((entry) => (
         <div className="powerwiki-comment-reply" key={entry.comment.id}>
-          <CommentEntry body={entry.body} comment={entry.comment} />
+          <CommentEntry body={entry.body} comment={entry.comment} onReact={onReact} />
         </div>
       ))}
       {replying ? (
@@ -326,7 +333,15 @@ function CommentThreadView({
   );
 }
 
-function CommentEntry({ body, comment }: { readonly body?: string; readonly comment: WikiComment }) {
+export function CommentEntry({
+  body,
+  comment,
+  onReact,
+}: {
+  readonly body?: string;
+  readonly comment: WikiComment;
+  readonly onReact?: (comment: WikiComment, type: WikiCommentReactionType) => Promise<void>;
+}) {
   return (
     <>
       <div className="powerwiki-comment-head">
@@ -336,7 +351,45 @@ function CommentEntry({ body, comment }: { readonly body?: string; readonly comm
         ) : null}
       </div>
       {body !== undefined ? <p className="powerwiki-comment-text">{body}</p> : null}
+      {onReact ? <CommentReactions comment={comment} onReact={onReact} /> : null}
     </>
+  );
+}
+
+const REACTION_LABELS: Readonly<Record<WikiCommentReactionType, { readonly name: string; readonly symbol: string }>> = {
+  heart: { name: "Heart", symbol: "\u2764\ufe0f" },
+  like: { name: "Like", symbol: "\ud83d\udc4d" },
+};
+
+/** Like and heart, each with its count; pressed where the reaction is the user's. */
+function CommentReactions({
+  comment,
+  onReact,
+}: {
+  readonly comment: WikiComment;
+  readonly onReact: (comment: WikiComment, type: WikiCommentReactionType) => Promise<void>;
+}) {
+  return (
+    <div className="powerwiki-comment-reactions">
+      {WIKI_COMMENT_REACTION_TYPES.map((type) => {
+        const reaction = reactionOf(comment, type);
+        const label = REACTION_LABELS[type];
+        return (
+          <button
+            aria-label={`${label.name}${reaction.count ? ` (${reaction.count})` : ""}`}
+            aria-pressed={reaction.mine}
+            className="powerwiki-comment-reaction"
+            data-reaction={type}
+            key={type}
+            onClick={() => void onReact(comment, type)}
+            type="button"
+          >
+            <span aria-hidden="true">{label.symbol}</span>
+            {reaction.count ? <span className="powerwiki-comment-reaction-count">{reaction.count}</span> : null}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

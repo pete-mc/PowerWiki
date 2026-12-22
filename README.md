@@ -611,6 +611,49 @@ screen (a phone on its side, a tablet). A heading inside a list or a quote, or
 in YAML front matter at the top of the page, is part of the section around it
 and has no button of its own.
 
+### Reviewing and sharing from a phone
+
+- **Needs your review** lists the open suggested edits and the comment threads
+  waiting for you on the pages you read lately. Open it from the top of the
+  **Pages** sheet, or from the page menu (**⋮**, which is also the bottom bar's
+  **More**) in any width. Each entry has **Reply**, and a suggestion also has
+  **Apply** and **Dismiss**. **Apply** opens the page and does exactly what
+  **Apply** in the comments panel does: the change is merged with the page as
+  it is saved now, shown for review, and saved only when you say so, with the
+  same check that nobody saved in between.
+  - *What is listed.* An open suggestion (not resolved, applied or dismissed),
+    whoever wrote it. An ordinary thread that is still active and whose last
+    comment, the first one or the latest reply, is not yours: once you reply,
+    it drops off until someone answers you.
+  - *Which pages.* Azure DevOps has no wiki-wide comments query, so PowerWiki
+    asks page by page, and only about your **Recent** pages, then your
+    **Favourites**, at most 15 pages and four at a time. A page deleted since
+    is skipped; one whose comments cannot be read is named so you know the
+    list may be incomplete. The list is read when you open it and when you
+    press **Refresh**, never in the background.
+  - VS Code has no comments, so the list is not offered there.
+- **Comments** open as a sheet over the whole frame on a phone. Reply, Resolve
+  (on threads you started, as everywhere) and the reactions below work there
+  without leaving the page. While you type, the sheet stops above an on-screen
+  keyboard that covers the page.
+- **Like and heart.** Every comment has 👍 and ❤️ with their counts. They are
+  Azure DevOps comment reactions, the same ones the built-in wiki keeps, set
+  through the comments API under the permission PowerWiki already has. Tap
+  again to take yours back.
+- **Comment and Suggest edit on a selection** sit in a bar along the bottom on a
+  phone, above the bottom bar, and above the on-screen keyboard while you write
+  (PowerWiki follows the frame's `visualViewport`). A long-press selection
+  offers them once it settles.
+- **Share.** The page menu has **Share page…** where the browser lets
+  PowerWiki open the phone's share sheet, and **Copy link** where it does not.
+  Inside Azure DevOps it does not: Azure DevOps' frame does not allow
+  `web-share` (measured), so on a phone you get **Copy link** and a "Link
+  copied" note. The link carries the page in `?route=` as well as after `#`,
+  so it still opens the page when the person who opens it has to sign in
+  first.
+- **Task lists.** On a phone each checkbox is a 40 px target, though the box
+  drawn stays small. Ticking one saves the page exactly as on a wide screen.
+
 ## Theming
 
 PowerWiki follows the active Azure DevOps theme. The extension styles the UI through `--pw-*` tokens in `src/app/styles.css`, which map to host variables such as `--background-color`, `--text-primary-color`, and `--communication-foreground`.

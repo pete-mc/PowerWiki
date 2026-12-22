@@ -33,6 +33,7 @@ import {
   type PreviewTextIndex,
   type SelectionAnchor,
 } from "./previewTextModel";
+import { useLayoutMode } from "../../layout/layoutMode";
 import { isInteractiveClickTarget } from "./passageClick";
 import { resolveAnchor, type AnchorResolution } from "./reanchor";
 
@@ -74,6 +75,11 @@ export function AnchoredCommentsLayer({
   threads,
 }: AnchoredCommentsLayerProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
+  // On a phone the controls sit in a tray along the bottom of what is visible,
+  // above the bottom bar and above the on-screen keyboard (AB#1981), rather
+  // than beside the selection, where the phone's own selection menu and the
+  // keyboard would cover them.
+  const docked = useLayoutMode() === "narrow";
   const [index, setIndex] = useState<PreviewTextIndex>();
   const [pending, setPending] = useState<{ selection: SelectionAnchor; at: Point }>();
   const [composing, setComposing] = useState(false);
@@ -83,11 +89,11 @@ export function AnchoredCommentsLayer({
   // screen. Nudge each one back inside the page view and the window.
   useLayoutEffect(() => {
     const wrapper = wrapperRef.current;
-    if (!wrapper || !pending) {
+    if (!wrapper || !pending || docked) {
       return;
     }
     keepFloatingControlsInView(wrapper);
-  }, [composing, pending]);
+  }, [composing, docked, pending]);
   // Read by the selection handlers, which can run from a timer scheduled
   // before the comment box opened.
   const composingRef = useRef(false);
@@ -237,6 +243,24 @@ export function AnchoredCommentsLayer({
     });
   }, [commit, enabled, previewElement]);
 
+  // A phone selects with a long press and its handles, which raise no mouseup:
+  // offer once the selection has settled.
+  useEffect(() => {
+    if (!enabled || !docked) {
+      return;
+    }
+    let timer: number | undefined;
+    const onSelectionChange = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(offerForSelection, 250);
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      document.removeEventListener("selectionchange", onSelectionChange);
+      window.clearTimeout(timer);
+    };
+  }, [docked, enabled, offerForSelection]);
+
   // A collapsed selection (a click elsewhere) withdraws the offer.
   useEffect(() => {
     if (!enabled) {
@@ -303,30 +327,17 @@ export function AnchoredCommentsLayer({
     setDraft("");
   };
 
-  return (
-    <div
-      className="powerwiki-anchored-layer"
-      // Tells tests (and anyone inspecting) that selections are being offered.
-      data-anchored-comments={enabled ? "on" : "off"}
-      onClick={handleClick}
-      onKeyUp={(event) => {
-        if (event.shiftKey || event.key === "Shift") offerForSelection();
-      }}
-      onMouseUp={(event) => {
-        if (!(event.target as Element).closest(".powerwiki-anchored-offer, .powerwiki-anchored-suggest, .powerwiki-anchored-compose")) {
-          window.setTimeout(offerForSelection, 0);
-        }
-      }}
-      ref={wrapperRef}
-    >
-      {children}
+  // Beside the selection on a wide page; in the tray (no position) on a phone.
+  const floating = (at: Point, below: number) => (docked ? undefined : { left: at.left, top: at.top + below });
+  const controls = (
+    <>
       {enabled && pending && !composing ? (
         <button
           className="powerwiki-anchored-offer"
           // Keep the selection: a mousedown on a button would otherwise clear it.
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => setComposing(true)}
-          style={{ left: pending.at.left, top: pending.at.top }}
+          style={floating(pending.at, 0)}
           type="button"
         >
           Comment
@@ -343,7 +354,7 @@ export function AnchoredCommentsLayer({
             onSuggest(selection);
           }}
           // Below the Comment button, right-aligned with it.
-          style={{ left: pending.at.left, top: pending.at.top + 32 }}
+          style={floating(pending.at, 32)}
           type="button"
         >
           Suggest edit
@@ -354,7 +365,7 @@ export function AnchoredCommentsLayer({
           aria-label="Comment on the selected text"
           className="powerwiki-anchored-compose"
           role="dialog"
-          style={{ left: pending.at.left, top: pending.at.top }}
+          style={floating(pending.at, 0)}
         >
           <blockquote className="powerwiki-anchored-compose-quote">
             {pending.selection.label && !pending.selection.anchor.exact
@@ -393,6 +404,33 @@ export function AnchoredCommentsLayer({
             </button>
           </div>
         </div>
+      ) : null}
+    </>
+  );
+
+  return (
+    <div
+      className="powerwiki-anchored-layer"
+      // Tells tests (and anyone inspecting) that selections are being offered.
+      data-anchored-comments={enabled ? "on" : "off"}
+      onClick={handleClick}
+      onKeyUp={(event) => {
+        if (event.shiftKey || event.key === "Shift") offerForSelection();
+      }}
+      onMouseUp={(event) => {
+        if (!(event.target as Element).closest(".powerwiki-anchored-offer, .powerwiki-anchored-suggest, .powerwiki-anchored-compose")) {
+          window.setTimeout(offerForSelection, 0);
+        }
+      }}
+      ref={wrapperRef}
+    >
+      {children}
+      {enabled && pending ? (
+        docked ? (
+          <div className="powerwiki-anchored-tray">{controls}</div>
+        ) : (
+          controls
+        )
       ) : null}
     </div>
   );

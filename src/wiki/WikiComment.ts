@@ -26,6 +26,23 @@ export interface WikiPageRevision {
  */
 export type WikiCommentState = "active" | "resolved" | "closed";
 
+/**
+ * The reactions PowerWiki offers on a comment. Azure DevOps has more (dislike,
+ * hooray, smile, confused); a like and a heart are what a phone has room for.
+ */
+export type WikiCommentReactionType = "like" | "heart";
+
+export const WIKI_COMMENT_REACTION_TYPES: readonly WikiCommentReactionType[] = ["like", "heart"];
+
+/** One kind of reaction on a comment: how many, and whether one is the current user's. */
+export interface WikiCommentReaction {
+  readonly count: number;
+  /** The signed-in user has reacted this way. */
+  readonly mine: boolean;
+}
+
+export type WikiCommentReactions = Partial<Readonly<Record<WikiCommentReactionType, WikiCommentReaction>>>;
+
 /** A single comment on a wiki page. */
 export interface WikiComment {
   readonly authorImageUrl?: string;
@@ -42,4 +59,6 @@ export interface WikiComment {
   /** Absent when the host does not report one; treat as active. */
   readonly state?: WikiCommentState;
   readonly text: string;
+  /** Like and heart counts, where the host reports reactions. Absent: none reported. */
+  readonly reactions?: WikiCommentReactions;
 }

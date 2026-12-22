@@ -5882,3 +5882,273 @@ body {
   right: 6px;
   top: 6px;
 }
+
+/*
+ * Review and share on a phone (AB#1981): bigger task targets, reactions, the
+ * selection tray above the keyboard, and Needs your review.
+ */
+
+/* A 40px target around the task box on a phone; the box itself stays small.
+   The transparent border is part of the target; the box is drawn inside it. */
+.powerwiki-shell[data-layout="narrow"] .markdown-preview li.task-list-item {
+  padding-block: 8px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview .task-list-item-checkbox.powerwiki-task-interactive {
+  appearance: none;
+  background-clip: padding-box;
+  background-color: transparent;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 14px 14px;
+  border: 10px solid transparent;
+  border-radius: 13px;
+  box-shadow: inset 0 0 0 2px var(--pw-text-secondary);
+  box-sizing: border-box;
+  height: 40px;
+  margin: -8px calc(0.4em - 10px) -8px calc(-1.4em - 10px);
+  vertical-align: middle;
+  width: 40px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview .task-list-item-checkbox.powerwiki-task-interactive:checked {
+  background-color: var(--pw-accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3L13 4.5' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  box-shadow: inset 0 0 0 2px var(--pw-accent);
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview .task-list-item-checkbox.powerwiki-task-interactive:focus-visible {
+  outline: 2px solid var(--pw-accent);
+  outline-offset: -8px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview .task-list-item-checkbox.powerwiki-task-interactive:disabled {
+  opacity: 0.6;
+}
+
+/* Like and heart under a comment. */
+.powerwiki-comment-reactions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.powerwiki-comment-reaction {
+  align-items: center;
+  background: transparent;
+  border: 1px solid var(--pw-border);
+  border-radius: 12px;
+  color: var(--pw-text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--pw-font-size-s);
+  gap: 4px;
+  line-height: 18px;
+  min-height: 24px;
+  padding: 1px 8px;
+}
+
+.powerwiki-comment-reaction:hover {
+  background: var(--pw-hover);
+}
+
+.powerwiki-comment-reaction[aria-pressed="true"] {
+  border-color: var(--pw-accent);
+  color: var(--pw-accent);
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-comment-reaction {
+  min-height: 36px;
+  min-width: 44px;
+  justify-content: center;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-comment-action {
+  min-height: 36px;
+  padding: 4px 10px;
+}
+
+/* The comments sheet takes the whole frame on a phone, and stops short of an
+   on-screen keyboard laid over it so the box to type in stays in view. */
+.powerwiki-shell[data-layout="narrow"] .powerwiki-sidecar {
+  bottom: var(--pw-keyboard-inset, 0px);
+  left: 0;
+}
+
+/* The selection's Comment / Suggest edit on a phone: a tray along the bottom of
+   what is visible, above the bottom bar and the keyboard. */
+.powerwiki-anchored-tray {
+  bottom: calc(var(--pw-keyboard-inset, 0px) + 8px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  left: 8px;
+  position: fixed;
+  right: 8px;
+  z-index: 35;
+}
+
+.powerwiki-shell[data-bottom-bar="true"] .powerwiki-anchored-tray {
+  bottom: calc(max(var(--pw-keyboard-inset, 0px), var(--pw-bottom-bar-height)) + 8px + env(safe-area-inset-bottom, 0px));
+}
+
+.powerwiki-anchored-tray .powerwiki-anchored-offer,
+.powerwiki-anchored-tray .powerwiki-anchored-suggest,
+.powerwiki-anchored-tray .powerwiki-anchored-compose {
+  position: static;
+  transform: none;
+}
+
+.powerwiki-anchored-tray .powerwiki-anchored-offer,
+.powerwiki-anchored-tray .powerwiki-anchored-suggest {
+  min-height: 44px;
+  padding: 8px 16px;
+}
+
+.powerwiki-anchored-tray .powerwiki-anchored-compose {
+  max-width: none;
+  width: 100%;
+}
+
+/* Needs your review: in the content area, in place of the page. */
+.powerwiki-review {
+  box-sizing: border-box;
+  max-width: min(82ch, 100%);
+  min-width: 0;
+  padding: 4px 0 24px;
+}
+
+.powerwiki-review h2 {
+  margin: 8px 0;
+}
+
+.powerwiki-review-top {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.powerwiki-review-back {
+  background: transparent;
+  border: 1px solid var(--pw-border);
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  font: inherit;
+  min-height: 32px;
+  padding: 4px 10px;
+}
+
+.powerwiki-review-back:hover:not(:disabled) {
+  background: var(--pw-hover);
+}
+
+.powerwiki-review-note,
+.powerwiki-review-status,
+.powerwiki-review-more {
+  color: var(--pw-text-secondary);
+}
+
+.powerwiki-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.powerwiki-review-entry {
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.powerwiki-review-entry-head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  justify-content: space-between;
+}
+
+.powerwiki-review-page {
+  background: none;
+  border: 0;
+  color: var(--pw-accent);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  padding: 0;
+  text-align: left;
+}
+
+.powerwiki-review-page:hover {
+  text-decoration: underline;
+}
+
+.powerwiki-review-kind {
+  color: var(--pw-text-secondary);
+  font-size: var(--pw-font-size-s);
+}
+
+.powerwiki-review-quote {
+  border-left: 3px solid var(--pw-comment-quote-border);
+  color: var(--pw-text-secondary);
+  font-style: italic;
+  margin: 0;
+  max-height: 4.5em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding-left: 8px;
+}
+
+.powerwiki-review-more {
+  font-size: var(--pw-font-size-s);
+  margin: 0 0 4px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-review-page {
+  min-height: 40px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-review .powerwiki-comments-submit,
+.powerwiki-shell[data-layout="narrow"] .powerwiki-review-back {
+  min-height: 40px;
+}
+
+/* Its entry at the top of the phone's Pages sheet. */
+.powerwiki-sheet-review {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  box-sizing: border-box;
+  color: var(--pw-accent);
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 8px;
+  text-align: left;
+  width: 100%;
+}
+
+.powerwiki-sheet-review:hover {
+  background: var(--pw-hover);
+}
+
+/* The closed Pages sheet waits below the frame. It must not make the document
+   scrollable: a scrollIntoView (a heading link, a comment's passage, a task
+   box) would scroll the document and lift the whole app, bar and all. */
+.powerwiki-shell[data-layout="narrow"] {
+  overflow: clip;
+}

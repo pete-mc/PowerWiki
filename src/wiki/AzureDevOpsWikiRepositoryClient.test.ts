@@ -207,14 +207,28 @@ describe("page comments", () => {
     wikis.splice(0, wikis.length, projectWiki);
   });
 
-  it("asks for replies, and falls back to the plain list if the expand is refused", async () => {
+  it("asks for replies and reactions, stepping down to the plain list if each expand is refused", async () => {
     const client = new AzureDevOpsWikiRepositoryClient("Example");
+    nextFailure.push(Object.assign(new Error("Bad expand"), { status: 400 }));
     nextFailure.push(Object.assign(new Error("Bad expand"), { status: 400 }));
 
     await expect(client.listComments(projectWiki.id, 7)).resolves.toEqual([]);
-    const [withChildren, plain] = requests.splice(0);
+    const [withReactions, withChildren, plain] = requests.splice(0);
+    expect(withReactions.queryParams).toMatchObject({ $expand: 33 });
     expect(withChildren.queryParams).toMatchObject({ $expand: 32 });
     expect(plain.queryParams?.$expand).toBeUndefined();
+  });
+
+  it("adds a reaction with PUT and removes it with DELETE on the comment's reactions route", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    await client.setCommentReaction(projectWiki.id, 7, 41, "like", true).catch(() => undefined);
+    await client.setCommentReaction(projectWiki.id, 7, 41, "heart", false).catch(() => undefined);
+    const [add, remove] = requests.splice(0) as Array<RecordedRequest & { routeValues?: Record<string, unknown> }>;
+    expect(add.method).toBe("PUT");
+    expect(add.routeTemplate).toContain("/comments/{commentId}/reactions/{type}");
+    expect(add.routeValues).toMatchObject({ commentId: 41, pageId: 7, type: 0 });
+    expect(remove.method).toBe("DELETE");
+    expect(remove.routeValues).toMatchObject({ commentId: 41, type: 2 });
   });
 
   it("posts a reply with its parent, and a top-level comment without parentId", async () => {
@@ -232,6 +246,20 @@ describe("page comments", () => {
     const [update] = requests.splice(0) as Array<RecordedRequest & { body?: unknown; routeValues?: unknown }>;
     expect(update.method).toBe("PATCH");
     expect(update.body).toEqual({ state: 1, text: "Keep me" });
+  });
+});
+
+describe("toWikiReactions", () => {
+  it("keeps like and heart with a count, spelled either way, and drops the rest", async () => {
+    const { toWikiReactions } = await import("./AzureDevOpsWikiRepositoryClient");
+    expect(
+      toWikiReactions([
+        { type: 0, count: 2, isCurrentUserEngaged: true },
+        { type: "heart", count: 1, isCurrentUserEngaged: false },
+        { type: 3, count: 4, isCurrentUserEngaged: false },
+        { type: "like", count: 0, isCurrentUserEngaged: false },
+      ] as never)
+    ).toEqual({ heart: { count: 1, mine: false }, like: { count: 2, mine: true } });
   });
 });
 

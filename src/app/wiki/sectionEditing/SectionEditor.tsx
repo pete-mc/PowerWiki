@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { attachmentMarkdown, isImageFile, type UploadAttachment } from "../../../wiki/attachmentUpload";
 import { applyTextEdit, insertAtCursor, toolbarEdit, type TextEdit, type ToolbarAction } from "./markdownToolbarEdits";
 import { preparePhotoForUpload } from "./photoResize";
-import { useKeyboardInset } from "./useKeyboardInset";
+import { useKeyboardInsetPixels } from "../../layout/keyboardInset";
 
 export interface SectionEditorSuggest {
   /** Posting the change as a suggested edit instead of saving it. */
@@ -71,7 +71,7 @@ export function SectionEditor({
   // A selection to restore once React has written a value that changed.
   const pendingSelectionRef = useRef<{ start: number; end: number } | undefined>(undefined);
   const [photoStatus, setPhotoStatus] = useState<{ readonly kind: "busy" | "failed"; readonly message: string } | undefined>(undefined);
-  const keyboardInset = useKeyboardInset();
+  const keyboardInset = useKeyboardInsetPixels();
   const valueRef = useRef(value);
   valueRef.current = value;
 
