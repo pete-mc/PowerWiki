@@ -643,7 +643,16 @@ try {
       if (created) {
         pageId = (await put.json()).id;
         frame = await openWikiPage(page, `#${commentPage}`);
-        await frame.waitForSelector('.powerwiki-anchored-layer[data-anchored-comments="on"]', { timeout: 60000 });
+        // Wait for the new page itself, not just the comments layer: Home has
+        // the layer too, and the hub can still be showing it for a moment.
+        await frame.waitForFunction(
+          (needle) => {
+            const layer = document.querySelector('.powerwiki-anchored-layer[data-anchored-comments="on"]');
+            return Boolean(layer?.querySelector(".markdown-preview")?.textContent?.includes(needle));
+          },
+          phrase,
+          { timeout: 60000 }
+        );
         await frame.evaluate((needle) => {
           const preview = document.querySelector(".powerwiki-anchored-layer .markdown-preview");
           const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
@@ -697,7 +706,16 @@ try {
         // Reload so the reply is read back from the service, not from memory.
         frame = await returnHome(page, frame);
         frame = await openWikiPage(page, `#${commentPage}`);
-        await frame.waitForSelector('.powerwiki-anchored-layer[data-anchored-comments="on"]', { timeout: 60000 });
+        await frame.waitForFunction(
+          (needle) =>
+            Boolean(
+              document
+                .querySelector('.powerwiki-anchored-layer[data-anchored-comments="on"] .markdown-preview')
+                ?.textContent?.includes(needle)
+            ),
+          phrase,
+          { timeout: 60000 }
+        );
         // The drawer may still be open from before; the byline button toggles it.
         if ((await frame.locator(".powerwiki-comments").count()) === 0) {
           await frame.locator(".wiki-byline-comments").first().click();
