@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.0.0
+
+Shared with the Azure DevOps extension 2.0.0. The full notes are in
+[`docs/release-notes-2.0.md`](https://github.com/pete-mc/PowerWiki/blob/main/docs/release-notes-2.0.md).
+
+- **Tick task lists in the page.** Each tick saves the file; a file changed
+  since it was shown is reloaded rather than overwritten.
+- **Paste from Word and web pages** as clean Markdown, with embedded images
+  saved as attachments.
+- **Merge on save.** A file that changed on disk while you edited (a `git pull`,
+  another editor) is merged with your edit and shown for review; overlapping
+  lines are marked for you to resolve.
+- **Narrow panels** get the phone layout: a bottom bar, a Pages sheet with
+  Favourites and Recent (kept in the workspace's state), larger type, tables as
+  cards, full-screen diagrams, and section-by-section editing.
+- **Query tables are saved in the form the built-in Azure DevOps wiki reads**
+  (`:::query-table <id>`, then `:::` on the next line); the older one-line form
+  is converted when a page is saved.
+- Pages with query charts, work item trees and dashboards render their grid and
+  text; the Boards and Repos widgets say they are unavailable, as query tables
+  always have.
+
+Comments on selected text, suggested edits, reactions, *Needs your review* and
+embedded YouTube, Loom, Figma and Power BI frames are Azure DevOps only.
+
 ## 1.4.1
 
 - Fixed links to pages whose title contains a hyphen surrounded by spaces —

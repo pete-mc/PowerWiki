@@ -100,6 +100,15 @@ Marketplace, and attaches the `.vsix` to a GitHub Release.**
 4. Create an annotated Git tag for the patch version (for example, `v1.0.15`).
 5. Push both: `git push origin main --follow-tags`. The tag starts the release.
 
+**Release notes.** Each release workflow creates its GitHub Release with
+`gh release create --generate-notes`, so the body is GitHub's list of merged
+pull requests. For a release with hand-written notes (2.0's are in
+`docs/release-notes-2.0.md`), replace the generated body once the release
+exists: `gh release edit v2.0.0 --notes-file docs/release-notes-2.0.md`, and the
+same for the `vscode-v` and `mcp-v` releases if they should carry them too. The
+VS Code listing's Changelog tab is `vscode/CHANGELOG.md`, which ships in the
+`.vsix`.
+
 The workflow refuses to publish if the tag does not match *both* manifest
 versions, which is the usual way a release goes wrong. Watch the run — the
 Marketplace rejects a re-published version number, so a failure after upload
