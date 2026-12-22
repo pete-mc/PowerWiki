@@ -20,8 +20,14 @@ What it adds over a plain REST connection:
   the page, then moves it and rewrites those links.
 - **Page order kept right**, on a clone too (`.order` files).
 - **Markdown checks** before saving: links to missing pages, missing
-  attachments, unclosed blocks, links broken by spaces, and Mermaid written in a
-  form the built-in wiki does not render.
+  attachments, unclosed blocks, links broken by spaces, Mermaid written in a
+  form the built-in wiki does not render, and PowerWiki chart, tree, tile,
+  dashboard and pull request comments that are misplaced or have invalid
+  options.
+- **Pages that read in both wikis.** `create_page` and `update_page` write
+  query tables in the two-line form the built-in wiki reads, and the
+  conventions steer the assistant to charts, trees and dashboards that fall
+  back to query tables there (see [below](#markdown-that-works-in-both-wikis)).
 - **Attachments from your disk**, returned as the Markdown to insert.
 - **Diagrams the assistant can see.** Mermaid is checked with Mermaid itself
   and returned as an image before it is saved; draw.io diagrams are created
@@ -140,6 +146,38 @@ a server on your machine. ChatGPT on the web connects only to remote MCP
 servers and takes skills only as uploads on Business, Enterprise and Edu plans;
 use Codex instead.
 
+## Markdown that works in both wikis
+
+The server writes the same Markdown PowerWiki 2.0 does, so a page an assistant
+saves reads correctly in PowerWiki and in the built-in Azure DevOps wiki:
+
+- **Query tables** are `:::query-table <query id>` with `:::` on the next line.
+  The built-in wiki cannot read the older one-line
+  `::: query-table <query id> :::`, so `create_page` and `update_page` convert
+  it before saving. Code blocks are left alone.
+- **Charts and trees** are a PowerWiki comment on the line directly above a
+  query table: `<!-- powerwiki: chart type=pie groupBy=System.State -->` or
+  `<!-- powerwiki: tree layout=list -->` (the tree needs a saved *tree* query).
+  PowerWiki draws the chart or tree; the built-in wiki hides the comment and
+  shows the table, or for a tree query a tree grid.
+- **Dashboards** are `<!-- powerwiki: dashboard columns=3 -->` …
+  `<!-- powerwiki: end dashboard -->` around query tables with `tile`, `chart`,
+  `tree` or `table` comments, Markdown text, and
+  `<!-- powerwiki: pullrequests repo="Name" -->` followed by a link to that
+  repository's pull requests page. The built-in wiki shows the tables, the text
+  and the link. A link alone on its line to an Azure DevOps dashboard shows as
+  a card in PowerWiki; write it absolute.
+- **PowerWiki-only shortcuts**, `::: query-chart … :::` and
+  `::: workitem-tree <id> … :::`, show as plain text in the built-in wiki. The
+  conventions tell the assistant to use them only when the page is read in
+  PowerWiki or there is no saved query.
+
+The assistant cannot create saved queries (the server reads work items at most),
+so it asks you for a query id. `check_markdown` reports a comment that is not
+directly above a query table, an unknown option, an unbalanced dashboard and a
+relative dashboard link. The full syntax is in the
+[PowerWiki README](https://github.com/pete-mc/PowerWiki#azure-boards-markdown-enhancements).
+
 ## Tools
 
 Toolsets choose what the assistant may do:
@@ -203,7 +241,7 @@ the ability to do it.
 
 | Skill | For |
 | --- | --- |
-| `powerwiki-conventions` | Paths, links, attachments, Mermaid, `[[_TOC_]]`, work items, query tables, mentions, callouts, maths |
+| `powerwiki-conventions` | Paths, links, attachments, Mermaid, `[[_TOC_]]`, work items, query tables, charts, trees and dashboards that fall back in the built-in wiki, mentions, callouts, maths |
 | `powerwiki-write-page` | Placing, structuring, checking and saving a page without overwriting anyone |
 | `powerwiki-mermaid` | Choosing the type, syntax the built-in wiki also renders, preview before saving |
 | `powerwiki-drawio` | Clean draw.io XML, checking the image, revising from the embedded XML |
@@ -239,7 +277,9 @@ On Windows, if Claude Code can't start `npx`, add the server yourself with
   attachments API is create-only. An upload whose name is taken gets a suffix.
 - **History after a rename** starts at the rename on Azure DevOps; earlier
   commits are under the old path.
-- **Comments** and follow are not offered.
+- **Comments**, suggested edits and follow are not offered.
+- **Saved queries** cannot be created; charts, trees and tiles need the id of
+  a query made in Boards.
 - **Updating a draw.io diagram** in Azure DevOps stores a new attachment (the
   old one cannot be replaced) and repoints the pages that show it, one commit
   per page.
