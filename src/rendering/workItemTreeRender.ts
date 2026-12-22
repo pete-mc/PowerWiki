@@ -5,6 +5,7 @@
 // (Mermaid's own `click` directives are off under securityLevel "strict").
 
 import {
+  QUERY_TREE_ATTR,
   WORK_ITEM_TREE_ATTR,
   WORK_ITEM_TREE_DEPTH_ATTR,
   WORK_ITEM_TREE_DIRECTION_ATTR,
@@ -37,6 +38,8 @@ const VIEW_CHOICE_ATTR = "data-powerwiki-tree-choice";
 /** On the header's "Show list" / "Show diagram" button: the view it switches to. */
 export const TREE_VIEW_TOGGLE_ATTR = "data-powerwiki-tree-view-toggle";
 const TREE_VIEW_TOGGLE_SELECTOR = `[${TREE_VIEW_TOGGLE_ATTR}]`;
+/** Every drawn tree: a `::: workitem-tree :::`, or one drawn from a tree query. */
+const ANY_TREE_SELECTOR = `[${WORK_ITEM_TREE_ATTR}], [${QUERY_TREE_ATTR}]`;
 
 /**
  * Reads a tree placeholder's parameters back from the DOM. The renderer wrote
@@ -101,6 +104,13 @@ export interface WorkItemTreeRenderOptions {
   readonly narrow?: boolean;
   /** Painting for Word or PDF: no toggle, and a plain bullet list for `layout=list`. */
   readonly forExport?: boolean;
+  /** The tree comes from a saved tree query: its header names the query, not the root. */
+  readonly query?: {
+    readonly name?: string;
+    readonly nativeUrl?: string;
+    /** The root is the box standing for the query, so it is not counted as a work item. */
+    readonly queryRoot: boolean;
+  };
 }
 
 /**
@@ -143,7 +153,7 @@ export function renderWorkItemTree(
     view === "diagram"
       ? diagram.source
       : JSON.stringify(diagram.tree.order.map(({ item, more }) => [item.id, item.type, item.title, item.state, item.color, item.typeColor, more]));
-  const state = `tree:${view}:${toggle ? "toggle" : ""}:${options.forExport ? "export" : ""}:${content}`;
+  const state = `tree:${view}:${toggle ? "toggle" : ""}:${options.forExport ? "export" : ""}:${options.query?.name ?? ""}|${options.query?.nativeUrl ?? ""}:${content}`;
   if (container.getAttribute(RENDERED_ATTR) === state) {
     return;
   }
@@ -157,13 +167,28 @@ export function renderWorkItemTree(
 
   const title = document.createElement("strong");
   const root = diagram.root;
-  const titleText = `${root.type ?? "Work item"} ${root.id}${root.title ? `: ${root.title}` : ""}`;
+  const query = options.query;
+  const titleText = query
+    ? query.name || "Azure Boards query"
+    : `${root.type ?? "Work item"} ${root.id}${root.title ? `: ${root.title}` : ""}`;
   title.textContent = titleText;
   header.appendChild(title);
 
+  // The query's own box is not a work item.
+  const uncounted = query?.queryRoot ? 1 : 0;
+  const shown = diagram.shown - uncounted;
   const count = document.createElement("span");
-  count.textContent = `${diagram.shown} item${diagram.shown === 1 ? "" : "s"}`;
+  count.textContent = `${shown} item${shown === 1 ? "" : "s"}`;
   header.appendChild(count);
+
+  if (query?.nativeUrl) {
+    const nativeLink = document.createElement("a");
+    nativeLink.href = query.nativeUrl;
+    nativeLink.rel = "noopener noreferrer";
+    nativeLink.target = "_blank";
+    nativeLink.textContent = "Open in Azure DevOps";
+    header.appendChild(nativeLink);
+  }
 
   if (toggle) {
     const button = document.createElement("button");
@@ -191,7 +216,13 @@ export function renderWorkItemTree(
 
   const note = document.createElement("p");
   note.className = "powerwiki-query-chart-note";
-  note.textContent = describeWorkItemTree(spec, diagram, data, view);
+  note.textContent = describeWorkItemTree(
+    spec,
+    { ...diagram, shown, matched: diagram.matched - uncounted },
+    data,
+    view,
+    Boolean(query)
+  );
   container.appendChild(note);
 }
 
@@ -202,7 +233,7 @@ export function renderWorkItemTree(
  */
 export function switchWorkItemTreeView(target: EventTarget | null): HTMLElement | undefined {
   const button = target instanceof Element ? target.closest<HTMLElement>(TREE_VIEW_TOGGLE_SELECTOR) : null;
-  const tree = button?.closest<HTMLElement>(`[${WORK_ITEM_TREE_ATTR}]`);
+  const tree = button?.closest<HTMLElement>(ANY_TREE_SELECTOR);
   const view = parseTreeLayout(button?.getAttribute(TREE_VIEW_TOGGLE_ATTR) ?? "");
   if (!tree || !view) {
     return undefined;
@@ -219,7 +250,7 @@ export function switchWorkItemTreeView(target: EventTarget | null): HTMLElement 
  */
 export function wireWorkItemTreeNodes(container: HTMLElement): void {
   const nodes = container.querySelectorAll<SVGGElement>(
-    `[${WORK_ITEM_TREE_ATTR}] pre.mermaid-rendered svg g.node`
+    [WORK_ITEM_TREE_ATTR, QUERY_TREE_ATTR].map((attr) => `[${attr}] pre.mermaid-rendered svg g.node`).join(", ")
   );
   for (const node of Array.from(nodes)) {
     if (node.hasAttribute(TREE_ITEM_ATTR)) {

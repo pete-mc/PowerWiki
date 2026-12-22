@@ -28,6 +28,14 @@ import {
   type WorkItemTreeLoader,
 } from "./workItemTreeRender";
 import { handleTreeListClick, handleTreeListKey } from "./workItemTreeList";
+import {
+  addQueryFallbackToggles,
+  FALLBACK_TOGGLE_SELECTOR,
+  switchQueryFallbackView,
+  syncQueryFallbacks,
+} from "./queryFallbackRender";
+import type { QueryTreeData } from "./queryTree";
+import { enrichQueryTrees, type QueryTreeLoader } from "./queryTreeRender";
 import { toSafeImageUrl } from "./safeImageUrl";
 import { sanitizeRenderedHtml } from "./sanitizeRenderedHtml";
 import { TASK_CHECKBOX_CLASS, TASK_LINE_ATTR } from "./taskListPlugin";
@@ -102,6 +110,8 @@ interface MarkdownPreviewProps {
   readonly onLoadQueryChart?: QueryChartLoader;
   /** Loads a work item and its descendants for an embedded work item tree. */
   readonly onLoadWorkItemTree?: WorkItemTreeLoader;
+  /** Loads a saved tree query's work items, for a query table drawn as a tree. */
+  readonly onLoadQueryTree?: QueryTreeLoader;
   /** Called when an internal wiki link is clicked, with the resolved wiki path. */
   readonly onNavigate?: (path: string) => void;
   /** Opens the native Azure DevOps work item UI. */
@@ -292,6 +302,7 @@ export function MarkdownPreview({
   onLoadQueryTable,
   onLoadQueryChart,
   onLoadWorkItemTree,
+  onLoadQueryTree,
   onLoadWorkItemBadge,
   onNavigate,
   onOpenWorkItem,
@@ -321,6 +332,9 @@ export function MarkdownPreview({
   const treeCacheRef = useRef(new Map<string, WorkItemTreeData>());
   const treeErrorCacheRef = useRef(new Map<string, string>());
   const treeInFlightRef = useRef(new Set<string>());
+  const queryTreeCacheRef = useRef(new Map<string, QueryTreeData>());
+  const queryTreeErrorCacheRef = useRef(new Map<string, string>());
+  const queryTreeInFlightRef = useRef(new Set<string>());
   const workItemCacheRef = useRef(new Map<number, WorkItemBadgeDetails>());
   const workItemInFlightRef = useRef(new Set<number>());
   const workItemFailedRef = useRef(new Set<number>());
@@ -393,13 +407,6 @@ export function MarkdownPreview({
     }
 
     fillSubPagePlaceholders(container, subPages);
-    enrichQueryTables(container, {
-      cache: queryCacheRef.current,
-      errorCache: queryErrorCacheRef.current,
-      inFlight: queryInFlightRef.current,
-      onLoadQueryTable,
-      onSettled: bumpEnrichment,
-    });
     enrichQueryCharts(container, {
       cache: chartCacheRef.current,
       errorCache: chartErrorCacheRef.current,
@@ -415,6 +422,26 @@ export function MarkdownPreview({
       onSettled: bumpEnrichment,
       narrow,
     });
+    enrichQueryTrees(container, {
+      cache: queryTreeCacheRef.current,
+      errorCache: queryTreeErrorCacheRef.current,
+      inFlight: queryTreeInFlightRef.current,
+      onLoadQueryTree,
+      onSettled: bumpEnrichment,
+      narrow,
+    });
+    // After the chart and tree passes (a tree on a query that is not a tree
+    // query shows its table too) and before the table pass, so a table the
+    // reader asked for starts loading now.
+    syncQueryFallbacks(container);
+    enrichQueryTables(container, {
+      cache: queryCacheRef.current,
+      errorCache: queryErrorCacheRef.current,
+      inFlight: queryInFlightRef.current,
+      onLoadQueryTable,
+      onSettled: bumpEnrichment,
+    });
+    addQueryFallbackToggles(container);
     enrichWorkItemBadges(container, {
       cache: workItemCacheRef.current,
       failed: workItemFailedRef.current,
@@ -447,7 +474,7 @@ export function MarkdownPreview({
     }
     void highlightCodeBlocks(container);
     void renderMath(container);
-  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryChart, onLoadQueryTable, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, subPages, narrow]);
+  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryChart, onLoadQueryTable, onLoadQueryTree, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, subPages, narrow]);
 
   // Release the attachment object URLs this preview created when it unmounts.
   useEffect(() => {
@@ -546,6 +573,20 @@ export function MarkdownPreview({
       event.preventDefault();
       bumpEnrichment();
       window.setTimeout(() => switchedTree.querySelector<HTMLElement>(`[${TREE_VIEW_TOGGLE_ATTR}]`)?.focus(), 0);
+      return;
+    }
+
+    // A chart or tree drawn from a query table: "Show table" and back.
+    const switchedFallback = switchQueryFallbackView(event.target);
+    if (switchedFallback) {
+      event.preventDefault();
+      bumpEnrichment();
+      window.setTimeout(() => {
+        const visible = Array.from(switchedFallback.querySelectorAll<HTMLElement>(FALLBACK_TOGGLE_SELECTOR)).find(
+          (toggle) => !toggle.closest("[hidden]")
+        );
+        visible?.focus();
+      }, 0);
       return;
     }
 

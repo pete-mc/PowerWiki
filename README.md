@@ -721,6 +721,28 @@ On a phone (PowerWiki's narrow layout) a tree without a `layout` shows as the li
 
 Trees need only the `vso.work` read access query tables already use: one work item link query, then the work items in batches of 200. In VS Code and the local sandbox, where there is no Azure Boards connection, a tree shows an "unavailable" message as query tables and charts do. The built-in Azure DevOps Wiki does not know the directive and shows the line as plain text; PowerWiki writes no fallback content into the page.
 
+### Falling back in the built-in wiki
+
+The `::: query-chart` and `::: workitem-tree` directives are PowerWiki only: the built-in Azure DevOps Wiki shows them as plain text. To keep the data on the page for readers of the built-in wiki, write an ordinary query table with a PowerWiki comment on the line directly above it:
+
+```markdown
+<!-- powerwiki: chart type=pie groupBy=System.State -->
+:::query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61
+:::
+
+<!-- powerwiki: tree layout=list hideDone -->
+:::query-table be2a3b00-0fde-4d56-a66e-cc39ecd9d68f
+:::
+```
+
+The built-in wiki hides the comment and renders the query table as usual. PowerWiki reads the comment and draws the query as a chart or a work item tree instead, with a **Show table** switch in its header (and **Show chart** or **Show tree** to switch back; the choice lasts until the page is shown again). Word and PDF exports print the chart or tree.
+
+- `chart` takes the query chart parameters (`type`, `groupBy`, `title`, `top`).
+- `tree` takes `types`, `hideDone`, `direction` and `layout`, as for a work item tree. The query must be a **tree query**: in Boards, Queries, New query, choose *Tree of work items* (parent–child links) and save it, then paste its id. The tree is drawn from the query's own results, so the query decides the depth, the filters and the order, and the built-in wiki shows the same query as an expandable tree grid. A query with several top-level work items is drawn under one box for the query. A flat query with a `tree` comment shows a message ("This query isn't a tree query: …") and the table.
+- The comment must be alone on the line directly above the `:::query-table` line: with a blank line between them, or anywhere else, it does nothing in either wiki. A comment with an unknown kind or an invalid parameter shows an inline message above the table. Never put the options inside the `:::query-table` line itself: the built-in wiki then cannot read the query id.
+
+The trade-offs: a chart or tree from a comment needs a saved query, and PowerWiki cannot create queries (it has read access to work items only), so a tree needs a tree query made in Boards first. The `::: workitem-tree` shortcut needs no query, but it, like `::: query-chart`, has no fallback in the built-in wiki. The slash command list offers both kinds: "Query chart (shows a table in the built-in wiki)" and "Work item tree from a tree query (shows a tree grid in the built-in wiki)" write the comment form; the entries labelled "PowerWiki only" write the directives.
+
 ### Identity mentions
 
 Azure DevOps stores a mention as `@<identity-guid>` and resolves the name when it renders the page. PowerWiki does the same, so mentions read as `@Ada Lovelace` instead of a raw GUID, and group mentions drop the `[project]\` scope prefix the platform adds.

@@ -60,14 +60,21 @@ or edit files in a cloned wiki repository.
 | `[[_TOSP_]]` on its own line | List of the page's subpages |
 | `#123` | Link to work item 123, with its title |
 | `:::query-table <query-guid>`, then `:::` on the next line | A saved work item query as a table. The closing `:::` must be on its own line: the built-in wiki cannot read `::: query-table <query-guid> :::` on one line |
-| `::: query-chart <query-guid> type=pie groupBy=System.State :::` | A saved query counted by a field, as a pie or bar (`type=bar`) chart; optional `title="..."` and `top=N` |
-| `::: workitem-tree <id> depth=2 :::` | A work item and its children (parent–child links) as a live diagram; `depth` 1–5, optional `types="Epic,Feature"`, `hideDone`, `direction=auto\|down\|right` and `layout=diagram\|list` |
+| `<!-- powerwiki: chart type=pie groupBy=System.State -->` on the line directly above a two-line query table | In PowerWiki, the query counted by a field as a pie or bar (`type=bar`) chart, with a Show table switch; optional `title="..."` and `top=N`. The built-in wiki hides the comment and shows the table |
+| `<!-- powerwiki: tree -->` on the line directly above a two-line query table of a saved **tree** query | In PowerWiki, the query's work items as a tree diagram or list; optional `types="Epic,Feature"`, `hideDone`, `direction=auto\|down\|right` and `layout=diagram\|list` (depth comes from the query). The built-in wiki shows the query as a tree grid |
+| `::: query-chart <query-guid> type=pie groupBy=System.State :::` | PowerWiki only (plain text in the built-in wiki): the same chart without a fallback |
+| `::: workitem-tree <id> depth=2 :::` | PowerWiki only (plain text in the built-in wiki): a work item and its children (parent–child links) as a live diagram; `depth` 1–5, the same options as the tree comment |
 | `@<identity-guid>` | A mention of a person |
 | `> [!NOTE]` (also `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`) as a blockquote's first line | A callout box |
 | `$x^2$`, `$$ ... $$` | Maths (KaTeX) |
 | `- [ ] task` / `- [x] done` | Task list checkboxes |
 | `[^1]` with `[^1]: note` | Footnotes |
 
+- Prefer the comment forms for charts and trees: the page still shows the data
+  in the built-in wiki. Never put options inside the `:::query-table` line; the
+  built-in wiki then cannot read the query id. A tree needs a saved tree query
+  (Boards: Queries, New query, Tree of work items); you cannot create one, so
+  ask for its id.
 - Never invent a mention GUID or a query GUID. If you don't know it, write the
   person's name in plain text or ask for the query.
 - HTML is limited; prefer Markdown.

@@ -2954,6 +2954,16 @@ button.wiki-move-option:hover {
   overflow: hidden;
 }
 
+/* A query table drawn as a chart or tree (src/rendering/queryFallbackRender.ts):
+   the part not shown is hidden, whatever display the boxes above set. */
+.markdown-preview .powerwiki-query-fallback > [hidden] {
+  display: none;
+}
+
+.markdown-preview .powerwiki-tree-view-toggle + .powerwiki-fallback-toggle {
+  margin-left: 8px;
+}
+
 .markdown-preview .powerwiki-query-chart > pre,
 .markdown-preview .powerwiki-workitem-tree > pre {
   border: 0;

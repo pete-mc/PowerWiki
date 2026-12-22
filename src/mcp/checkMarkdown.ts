@@ -2,6 +2,8 @@
 // Pure: the caller supplies the wiki's page paths and attachment names, so it
 // needs no network and is the same for an organization and a clone.
 
+import { isFallbackMarker, parseFallbackMarker } from "../rendering/queryFallbackMarker";
+
 export type FindingSeverity = "error" | "warning";
 
 export interface MarkdownFinding {
@@ -72,6 +74,25 @@ export function checkMarkdown(markdown: string, context: CheckContext): Markdown
       return;
     }
     if (fence) {
+      return;
+    }
+
+    // `<!-- powerwiki: chart|tree … -->` directly above a query table draws it
+    // as a chart or tree in PowerWiki; the built-in wiki shows the table.
+    if (isFallbackMarker(text)) {
+      const table = /^\s*:::\s*query-table\s+([^\s:]+)/i.exec(lines[index + 1] ?? "");
+      if (!table) {
+        findings.push({
+          severity: "warning",
+          line,
+          message: "This PowerWiki comment does nothing here: put it on the line directly above a `:::query-table <query id>` line."
+        });
+      } else {
+        const marker = parseFallbackMarker(text, table[1]);
+        if (marker && !marker.ok) {
+          findings.push({ severity: "error", line, message: `${marker.label}: ${marker.error}` });
+        }
+      }
       return;
     }
 

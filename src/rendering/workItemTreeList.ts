@@ -14,6 +14,7 @@
 import {
   normalizeColor,
   otherProjectName,
+  QUERY_ROOT_ID,
   stateColor,
   toStateCategory,
   treeHeading,
@@ -76,10 +77,14 @@ function listItem(node: DrawnTreeNode, project: string | undefined, level: numbe
   }
   row.appendChild(type);
 
-  const id = document.createElement("span");
-  id.className = "powerwiki-tree-list-id";
-  id.textContent = `#${item.id}`;
-  row.appendChild(id);
+  // A query's box (QUERY_ROOT_ID) is not a work item: no id, and parseWorkItemId
+  // rejects its 0, so it opens nothing.
+  if (item.id !== QUERY_ROOT_ID) {
+    const id = document.createElement("span");
+    id.className = "powerwiki-tree-list-id";
+    id.textContent = `#${item.id}`;
+    row.appendChild(id);
+  }
   const otherProject = otherProjectName(item, project);
   if (otherProject) {
     const projectName = document.createElement("span");

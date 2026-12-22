@@ -521,8 +521,18 @@ function nodeLabel(item: WorkItemTreeItem, project: string | undefined, directio
   return [heading, ...lines.map((line) => line.replace(/</g, "#lt;").replace(/>/g, "#gt;"))].join("<br>");
 }
 
-/** `Type #id`, with ` · Project` for a work item from another project. */
+/**
+ * The id of the box that stands for a saved query when a tree drawn from it
+ * has several top-level items (see queryTree.ts). Never a work item id, so the
+ * box opens nothing.
+ */
+export const QUERY_ROOT_ID = 0;
+
+/** `Type #id`, with ` · Project` for a work item from another project; just `Query` for a query's box. */
 export function treeHeading(item: WorkItemTreeItem, project: string | undefined): string {
+  if (item.id === QUERY_ROOT_ID) {
+    return item.type || "Query";
+  }
   const other = otherProjectName(item, project);
   return `${item.type || "Work item"} #${item.id}${other ? ` · ${other}` : ""}`;
 }
@@ -630,10 +640,13 @@ export function describeWorkItemTree(
   spec: WorkItemTreeSpec,
   diagram: Pick<WorkItemTreeDiagram, "shown" | "matched" | "filtered" | "hidden">,
   data: WorkItemTreeData,
-  view: TreeLayout = "diagram"
+  view: TreeLayout = "diagram",
+  fromQuery = false
 ): string {
   const parts = [
-    `${diagram.shown} work item${diagram.shown === 1 ? "" : "s"}, ${spec.depth} level${spec.depth === 1 ? "" : "s"} of children.`,
+    fromQuery
+      ? `${diagram.shown} work item${diagram.shown === 1 ? "" : "s"} from the tree query.`
+      : `${diagram.shown} work item${diagram.shown === 1 ? "" : "s"}, ${spec.depth} level${spec.depth === 1 ? "" : "s"} of children.`,
   ];
   if (diagram.matched > diagram.shown) {
     parts.push(

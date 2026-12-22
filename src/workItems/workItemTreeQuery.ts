@@ -49,3 +49,55 @@ export function treeLinksFromRelations(relations: readonly RelationLike[]): Work
   }
   return links;
 }
+
+/** A saved tree query's results as roots and parent→child links. */
+export interface QueryTreeLinks {
+  /** Top-level work items (a relation with no source), in query order. */
+  readonly roots: number[];
+  /** Parent→child links, in query order, each once. */
+  readonly links: WorkItemTreeLink[];
+  /** Every work item in the results, roots and children, in query (pre-)order. */
+  readonly ids: number[];
+  /** True when the tree is over a link type other than parent–child. */
+  readonly otherLinkType: boolean;
+}
+
+/**
+ * Reads a tree query's `workItemRelations`: an entry without a source is a
+ * top-level item; one with a source is a link from parent to child. A link of
+ * another type than parent–child marks the whole query as not a work item tree.
+ */
+export function queryTreeFromRelations(relations: readonly RelationLike[]): QueryTreeLinks {
+  const roots: number[] = [];
+  const ids: number[] = [];
+  const seenIds = new Set<number>();
+  const add = (id: number) => {
+    if (!seenIds.has(id)) {
+      seenIds.add(id);
+      ids.push(id);
+    }
+  };
+  let otherLinkType = false;
+
+  for (const relation of relations) {
+    const parent = relation.source?.id;
+    const child = relation.target?.id;
+    if (!child) {
+      continue;
+    }
+    if (!parent) {
+      if (!roots.includes(child)) {
+        roots.push(child);
+      }
+      add(child);
+      continue;
+    }
+    if (relation.rel && relation.rel !== HIERARCHY_FORWARD) {
+      otherLinkType = true;
+    }
+    add(parent);
+    add(child);
+  }
+
+  return { roots, links: treeLinksFromRelations(relations), ids, otherLinkType };
+}
