@@ -811,7 +811,18 @@ try {
       if (created) {
         pageId = (await put.json()).id;
         frame = await openWikiPage(page, `#${suggestPage}`);
-        await frame.waitForSelector('.powerwiki-anchored-layer[data-anchored-comments="on"]', { timeout: 60000 });
+        // Wait for this page's own text before opening the menu: Home also has
+        // the comments layer, and a suggestion must never land on Home.
+        await frame.waitForFunction(
+          () =>
+            Boolean(
+              document
+                .querySelector('.powerwiki-anchored-layer[data-anchored-comments="on"] .markdown-preview')
+                ?.textContent?.includes("Suggestion smoke")
+            ),
+          undefined,
+          { timeout: 60000 }
+        );
         await frame.click(".powerwiki-header-menu-button");
         await frame.getByRole("menuitem", { name: "Suggest edit" }).click();
         await frame.waitForSelector(".wiki-editor-suggestion-banner", { timeout: 30000 });
@@ -883,7 +894,10 @@ try {
         // The reply and state are written after the save; give them a moment.
         let after = [];
         for (let attempt = 0; attempt < 10; attempt += 1) {
-          after = (await (await api.get(listUrl)).json()).comments ?? [];
+          // Replies are only returned when asked for ($expand=Children), nested
+          // under their parent; flatten them so they can be found by parentId.
+          const listed = (await (await api.get(`${listUrl}&$expand=32`)).json()).comments ?? [];
+          after = listed.flatMap((comment) => [comment, ...(comment.replies?.comments ?? [])]);
           if (after.some((comment) => comment.parentId === root?.id && comment.text === "Applied")) break;
           await page.waitForTimeout(1000);
         }
