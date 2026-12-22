@@ -79,6 +79,21 @@ async function leaveEditor(page, frame) {
   }
 }
 
+// A check that opened the comments (or linked work items) drawer closes it when
+// it is done. Docked beside the page at 1600px the drawer stays open from page
+// to page by design, so one left open follows every later check, and on a
+// phone it is a sheet over the whole page (canary 1.20.0.121: the work item
+// tree's 390px checks found the comments sheet from the suggested-edit check).
+async function closeDrawers(frame) {
+  try {
+    for (const close of await frame.$$(".powerwiki-sidecar .powerwiki-sidecar-close")) {
+      await close.click();
+    }
+  } catch {
+    // The page may have moved on; the next check starts from Home regardless.
+  }
+}
+
 // A temporary page must not be on screen when it is deleted. The query-chart
 // check used to delete its page while it was still open, leaving the app on a
 // page that no longer existed, and on one run the checks after it timed out.
@@ -768,6 +783,7 @@ try {
       check(false, `anchored comments failed: ${error.message}`);
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-anchored-comment-error.png") });
     } finally {
+      await closeDrawers(frame);
       if (created) {
         frame = await returnHome(page, frame);
         try {
@@ -956,6 +972,7 @@ try {
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-suggested-edit-error.png") });
     } finally {
       await leaveEditor(page, frame);
+      await closeDrawers(frame);
       if (created) {
         frame = await returnHome(page, frame);
         try {
@@ -1102,6 +1119,18 @@ try {
         check(phone.pageScroll <= 0, `work item tree 390px: no sideways page scroll (${phone.pageScroll}px over)`);
         await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-workitem-tree-390-list.png") });
 
+        // On a phone the comments and linked work items drawers are full-width
+        // sheets over the page. One open here is a bug (a drawer left open from
+        // an earlier page, or a click on the tree that opened it), not something
+        // to close and carry on past: say so rather than time out on the toggle.
+        const openDrawer = await frame.evaluate(() =>
+          [...document.querySelectorAll(".powerwiki-sidecar")]
+            .map((drawer) => drawer.getAttribute("aria-label") || drawer.className)
+            .join(", ")
+        );
+        if (openDrawer) {
+          throw new Error(`a drawer covers the 390px page before "Show diagram" can be pressed: ${openDrawer}`);
+        }
         await frame.locator(".powerwiki-workitem-tree").first().locator(".powerwiki-tree-view-toggle").click();
         const switched = await frame
           .waitForFunction(
@@ -2150,9 +2179,11 @@ try {
     await sleep(300);
     await page.keyboard.press("Enter");
     await sleep(300);
+    // Monaco's end of line follows the platform (CRLF on Windows) or the text
+    // it was given, so compare with line endings normalised.
     const slashValue = await frame.evaluate(() => {
       const models = (window.monaco && window.monaco.editor && window.monaco.editor.getModels()) || [];
-      return models[0] ? models[0].getValue() : "";
+      return models[0] ? models[0].getValue().replaceAll("\r\n", "\n") : "";
     });
     check(
       /^:::query-table .*\n:::/m.test(slashValue) && !slashValue.includes("/query"),
@@ -2814,11 +2845,13 @@ try {
             check(measured.content >= 300, `${label}: the page is ${Math.round(measured.content)}px wide`);
             await frame.click(".powerwiki-nav-toggle");
             await frame.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 15000 });
+            await sleep(400); // let the drawer finish sliding in before the screenshot
             await page.screenshot({ path: path.join(ARTIFACTS_DIR, "25-responsive-390-tree.png") });
             await frame.locator(".powerwiki-nav.drawer .wiki-page-tree-link", { hasText: "Home" }).first().click();
             await waitForPageTitle(frame, "Home", 60000);
             const closed = await frame
-              .waitForSelector(".powerwiki-nav.drawer:not(.open)", { timeout: 15000 })
+              // A closed drawer is hidden (slid away, inert), never "visible".
+              .waitForSelector(".powerwiki-nav.drawer:not(.open)", { state: "attached", timeout: 15000 })
               .then(() => true)
               .catch(() => false);
             check(closed, `${label}: the tree drawer navigated to Home and closed`);

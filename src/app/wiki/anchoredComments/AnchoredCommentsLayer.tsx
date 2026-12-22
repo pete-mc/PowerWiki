@@ -33,6 +33,7 @@ import {
   type PreviewTextIndex,
   type SelectionAnchor,
 } from "./previewTextModel";
+import { isInteractiveClickTarget } from "./passageClick";
 import { resolveAnchor, type AnchorResolution } from "./reanchor";
 
 interface AnchoredCommentsLayerProps {
@@ -264,7 +265,7 @@ export function AnchoredCommentsLayer({
       return;
     }
     const target = event.target as Element;
-    if (target.closest("a, button, input, .powerwiki-anchored-compose, .powerwiki-anchored-offer, .powerwiki-anchored-suggest")) {
+    if (isInteractiveClickTarget(target)) {
       return;
     }
     const selection = window.getSelection();
