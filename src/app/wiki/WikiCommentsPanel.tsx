@@ -19,8 +19,16 @@ interface WikiCommentsPanelProps {
   readonly onSelectThread: (threadId: number) => void;
   /** Replies to a thread. Resolves true once posted. */
   readonly onReply: (threadId: number, text: string) => Promise<boolean>;
-  /** Resolves or reopens a thread. Omitted where the host refuses comment states. */
+  /**
+   * Resolves or reopens a thread; rejects with the service's reason when it
+   * refuses. Omitted where the host refuses comment states.
+   */
   readonly onSetResolved?: (thread: CommentThread, resolved: boolean) => Promise<void>;
+  /**
+   * Whether Resolve / Reopen is offered on a thread. Azure DevOps lets only a
+   * comment's creator change its state. Absent: offered on every thread.
+   */
+  readonly canResolve?: (thread: CommentThread) => boolean;
   /** Applies a suggested edit. Omitted where editing is not offered. */
   readonly onApplySuggestion?: (thread: CommentThread) => Promise<void>;
   /** Dismisses a suggested edit. Omitted where editing is not offered. */
@@ -35,6 +43,7 @@ interface WikiCommentsPanelProps {
  */
 export function WikiCommentsPanel({
   activeThreadId,
+  canResolve,
   error,
   groups,
   loading,
@@ -68,7 +77,7 @@ export function WikiCommentsPanel({
       onDismissSuggestion={onDismissSuggestion}
       onReply={onReply}
       onSelect={onSelectThread}
-      onSetResolved={onSetResolved}
+      onSetResolved={onSetResolved && (!canResolve || canResolve(thread)) ? onSetResolved : undefined}
       thread={thread}
     />
   );
@@ -170,7 +179,9 @@ function CommentThreadView({
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resolveError, setResolveError] = useState<string>();
   const ref = useRef<HTMLElement>(null);
+  const closed = thread.resolved || thread.settled !== undefined;
   const quote = threadQuote(thread);
   const id = thread.root.id;
 
@@ -201,8 +212,16 @@ function CommentThreadView({
       return;
     }
     setBusy(true);
+    setResolveError(undefined);
     try {
       await onSetResolved(thread, resolved);
+    } catch (failure: unknown) {
+      // On this thread only: a refusal here says nothing about the others.
+      setResolveError(
+        `Could not ${resolved ? "resolve" : "reopen"} this thread: ${
+          failure instanceof Error ? failure.message : String(failure)
+        }`
+      );
     } finally {
       setBusy(false);
     }
@@ -231,7 +250,8 @@ function CommentThreadView({
           <SuggestedChangeCard
             onApply={onApplySuggestion ? () => onApplySuggestion(thread) : undefined}
             onDismiss={onDismissSuggestion ? () => onDismissSuggestion(thread) : undefined}
-            resolved={thread.resolved}
+            outcome={thread.settled}
+            resolved={closed}
             suggestion={thread.suggestion}
           />
         </>
@@ -277,8 +297,14 @@ function CommentThreadView({
           </div>
         </div>
       ) : (
+        <>
+        {resolveError ? (
+          <p className="powerwiki-comment-error" role="alert">
+            {resolveError}
+          </p>
+        ) : null}
         <div className="powerwiki-comment-actions">
-          {thread.resolved ? null : (
+          {closed ? null : (
             <button className="powerwiki-comment-action" onClick={() => setReplying(true)} type="button">
               Reply
             </button>
@@ -294,6 +320,7 @@ function CommentThreadView({
             </button>
           ) : null}
         </div>
+        </>
       )}
     </article>
   );

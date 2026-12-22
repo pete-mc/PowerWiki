@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { WikiHost } from "../host/WikiHost";
 import type { HeaderMenuAction } from "./HeaderMenuAction";
+import { HeaderSearch } from "./HeaderSearch";
+import { LayoutModeContext, useElementLayoutMode } from "./layout/layoutMode";
+import { MenuIcon } from "./wiki/WikiPageIcons";
 import { WikiPageByline, type WikiPageBylineProps } from "./wiki/WikiPageByline";
 import { WikiBrowser } from "./wiki/WikiBrowser";
 import packageMetadata from "../../package.json";
@@ -23,6 +26,12 @@ interface AppProps {
 }
 
 export function App({ error, host, logoUrl = "../media/logo_new.png", status }: AppProps) {
+  const shellRef = useRef<HTMLElement>(null);
+  const layoutMode = useElementLayoutMode(shellRef);
+  // The page tree is a slide-in drawer in a narrow window. Its button is in the
+  // header, so whether it is open lives here, beside the button.
+  const navDrawerTriggerRef = useRef<HTMLButtonElement>(null);
+  const [navDrawerOpen, setNavDrawerOpen] = useState(false);
   const headerMenuRef = useRef<HTMLDivElement>(null);
   const [headerMenuActions, setHeaderMenuActions] = useState<readonly HeaderMenuAction[]>([]);
   const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
@@ -62,6 +71,12 @@ export function App({ error, host, logoUrl = "../media/logo_new.png", status }: 
   }, [status]);
 
   useEffect(() => {
+    if (layoutMode !== "narrow") {
+      setNavDrawerOpen(false);
+    }
+  }, [layoutMode]);
+
+  useEffect(() => {
     if (!isHeaderMenuOpen) {
       return;
     }
@@ -78,50 +93,38 @@ export function App({ error, host, logoUrl = "../media/logo_new.png", status }: 
     };
   }, [isHeaderMenuOpen]);
 
+  const showNavToggle = layoutMode === "narrow" && status === "ready" && Boolean(host?.capabilities.pageTree);
+
   return (
-    <main className="powerwiki-shell">
+    <LayoutModeContext.Provider value={layoutMode}>
+    <main
+      className="powerwiki-shell"
+      data-layout={layoutMode}
+      // Read by the browser checks (tools/pw) to report which build loaded.
+      data-powerwiki-version={packageMetadata.version}
+      ref={shellRef}
+    >
       <header className="powerwiki-header">
+        {showNavToggle ? (
+          <button
+            aria-controls="powerwiki-nav"
+            aria-expanded={navDrawerOpen}
+            aria-label={navDrawerOpen ? "Hide page tree" : "Show page tree"}
+            className="powerwiki-header-icon-button powerwiki-nav-toggle"
+            onClick={() => setNavDrawerOpen((open) => !open)}
+            ref={navDrawerTriggerRef}
+            type="button"
+          >
+            <MenuIcon />
+          </button>
+        ) : null}
         <div className="powerwiki-header-title">
-          <h1>{headerTitle}</h1>
-          {pageByline ? <WikiPageByline {...pageByline} /> : null}
+          <h1 title={headerTitle}>{headerTitle}</h1>
         </div>
         <div className="powerwiki-header-right">
-          <div className="powerwiki-header-right-stack">
-            <div className="powerwiki-brand" aria-label={`PowerWiki version ${packageMetadata.version}`}>
-              <img alt="" src={logoUrl} />
-              <div>
-                <strong>PowerWiki</strong>
-                <span>Version {packageMetadata.version}</span>
-              </div>
-            </div>
-            {status === "ready" && host?.capabilities.search ? (
-              <div className="powerwiki-header-search">
-                <input
-                  aria-label="Search all pages"
-                  className="powerwiki-header-search-input"
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      setSearchQuery("");
-                    }
-                  }}
-                  placeholder="Search all pages…"
-                  type="search"
-                  value={searchQuery}
-                />
-                {searchQuery ? (
-                  <button
-                    aria-label="Clear search"
-                    className="powerwiki-header-search-clear"
-                    onClick={() => setSearchQuery("")}
-                    type="button"
-                  >
-                    ×
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+          {status === "ready" && host?.capabilities.search ? (
+            <HeaderSearch compact={layoutMode === "narrow"} onQueryChange={setSearchQuery} query={searchQuery} />
+          ) : null}
           {headerMenuActions.length > 0 ? (
             <div className="powerwiki-header-menu" ref={headerMenuRef}>
               <button
@@ -150,11 +153,16 @@ export function App({ error, host, logoUrl = "../media/logo_new.png", status }: 
                       {action.label}
                     </button>
                   ))}
+                  <div className="powerwiki-header-menu-about" role="presentation">
+                    <img alt="" src={logoUrl} />
+                    <span>PowerWiki {packageMetadata.version}</span>
+                  </div>
                 </div>
               ) : null}
             </div>
           ) : null}
         </div>
+        {pageByline ? <WikiPageByline {...pageByline} /> : null}
       </header>
 
       {status === "failed" ? (
@@ -166,6 +174,11 @@ export function App({ error, host, logoUrl = "../media/logo_new.png", status }: 
         host ? (
           <WikiBrowser
             host={host}
+            navDrawer={
+              layoutMode === "narrow"
+                ? { open: navDrawerOpen, onOpenChange: setNavDrawerOpen, triggerRef: navDrawerTriggerRef }
+                : undefined
+            }
             onHeaderMenuActionsChange={setHeaderMenuActions}
             onPageBylineChange={setPageByline}
             onPageTitleChange={handlePageTitleChange}
@@ -175,6 +188,7 @@ export function App({ error, host, logoUrl = "../media/logo_new.png", status }: 
         ) : null
       )}
     </main>
+    </LayoutModeContext.Provider>
   );
 }
 

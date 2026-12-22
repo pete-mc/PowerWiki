@@ -36,9 +36,11 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
   private nextCommentId = 1;
   /** Artificial delay per call, so loading states are visible in the sandbox. */
   private readonly latencyMs: number;
+  private readonly userId?: string;
 
   constructor(seed: readonly SeedPage[], options: FakeWikiOptions = {}) {
     this.latencyMs = options.latencyMs ?? 120;
+    this.userId = options.userId;
     this.wikis = options.wikis ?? [
       {
         id: "sandbox-wiki",
@@ -73,6 +75,7 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
   async addComment(_wikiId: string, pageId: number, text: string, parentId?: number): Promise<WikiComment> {
     await this.tick();
     const comment: WikiComment = {
+      ...(this.userId ? { authorId: this.userId } : {}),
       authorName: "Sandbox User",
       createdDate: FIXED_DATE,
       id: this.nextCommentId++,
@@ -232,6 +235,12 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
     if (!stored) {
       throw new Error(`Comment ${comment.id} not found.`);
     }
+    // Azure DevOps' rule, word for word: only a comment's creator may update it.
+    if (this.userId && stored.authorId && stored.authorId !== this.userId) {
+      throw new Error(
+        `VS403664: Unable to update the comment ${comment.id}, you must be a creator of the comment to update it.`
+      );
+    }
     const updated: WikiComment = { ...stored, state };
     this.comments.set(pageId, existing.map((candidate) => (candidate.id === comment.id ? updated : candidate)));
     return updated;
@@ -312,6 +321,29 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
     existing.revision += 1;
   }
 
+  /**
+   * Test hook: someone else comments on a page (or replies to a comment), so
+   * the creator-only rule for resolving can be exercised. Exposed by the
+   * sandbox page like `saveAsSomeoneElse`.
+   */
+  async commentAsSomeoneElse(path: string, text: string, parentId?: number): Promise<WikiComment> {
+    const page = this.pages.get(path);
+    if (!page) {
+      throw new Error(`Page not found: ${path}`);
+    }
+    const comment: WikiComment = {
+      authorId: "22222222-2222-2222-2222-222222222222",
+      authorName: "Someone Else",
+      createdDate: FIXED_DATE,
+      id: this.nextCommentId++,
+      parentId: parentId || undefined,
+      state: "active",
+      text,
+    };
+    this.comments.set(page.id, [...(this.comments.get(page.id) ?? []), comment]);
+    return comment;
+  }
+
   private hasChildren(path: string): boolean {
     for (const key of this.pages.keys()) {
       if (parentPath(key) === path) {
@@ -357,6 +389,11 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
 
 export interface FakeWikiOptions {
   readonly latencyMs?: number;
+  /**
+   * The signed-in user's identity id. When set, comments record their author
+   * and only the author may change a comment's state, as in Azure DevOps.
+   */
+  readonly userId?: string;
   readonly wikis?: readonly WikiSummary[];
 }
 

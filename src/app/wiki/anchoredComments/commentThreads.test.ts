@@ -3,7 +3,14 @@ import { describe, expect, it } from "vitest";
 import { composeAnchoredCommentText } from "../../../wiki/commentAnchor";
 import { composeSuggestionText } from "../../../wiki/suggestedEdit";
 import type { WikiComment } from "../../../wiki/WikiComment";
-import { buildCommentThreads, groupCommentThreads, threadQuote } from "./commentThreads";
+import {
+  buildCommentThreads,
+  canChangeThreadState,
+  groupCommentThreads,
+  isThreadClosed,
+  suggestionOutcome,
+  threadQuote,
+} from "./commentThreads";
 import type { AnchorResolution } from "./reanchor";
 
 const anchored = (id: number, exact: string, extra: Partial<WikiComment> = {}): WikiComment => ({
@@ -99,5 +106,60 @@ describe("suggestion threads", () => {
 
   it("are absent on ordinary comments", () => {
     expect(buildCommentThreads([{ id: 1, text: "Hello" }])[0].suggestion).toBeUndefined();
+  });
+});
+
+describe("who may resolve, and suggestions settled by a reply", () => {
+  const suggestionText = composeSuggestionText({ base: "a\n", proposed: "b\n", summary: "Swap" });
+
+  it("offers Resolve only to the root comment's author, when both are known", () => {
+    const [mine, theirs, unknown] = buildCommentThreads([
+      { id: 1, text: "Mine", authorId: "AAA-1" },
+      { id: 2, text: "Theirs", authorId: "bbb-2" },
+      { id: 3, text: "No author reported" },
+    ]);
+
+    expect(canChangeThreadState(mine, "aaa-1")).toBe(true);
+    expect(canChangeThreadState(theirs, "aaa-1")).toBe(false);
+    expect(canChangeThreadState(unknown, "aaa-1")).toBe(true);
+    // A host that cannot say who the user is: the service decides, as before.
+    expect(canChangeThreadState(theirs, undefined)).toBe(true);
+  });
+
+  it("matches only the exact replies PowerWiki posts", () => {
+    expect(suggestionOutcome("Applied")).toBe("applied");
+    expect(suggestionOutcome(" Applied \n")).toBe("applied");
+    expect(suggestionOutcome("Dismissed")).toBe("dismissed");
+    expect(suggestionOutcome("Dismissed: Out of scope")).toBe("dismissed");
+    expect(suggestionOutcome("Applied, thanks")).toBeUndefined();
+    expect(suggestionOutcome("Dismissed:")).toBeUndefined();
+    expect(suggestionOutcome("applied")).toBeUndefined();
+    expect(suggestionOutcome("Not dismissed")).toBeUndefined();
+  });
+
+  it("treats a suggestion answered Applied or Dismissed by anyone as settled, though still active", () => {
+    const threads = buildCommentThreads([
+      { id: 1, text: suggestionText, authorId: "author", state: "active" },
+      { id: 2, parentId: 1, text: "Applied", authorId: "editor" },
+      { id: 3, text: suggestionText, authorId: "author", state: "active" },
+      { id: 4, parentId: 3, text: "Dismissed: Not now", authorId: "editor" },
+      { id: 5, text: suggestionText, authorId: "author", state: "active" },
+      { id: 6, parentId: 5, text: "Looks good", authorId: "editor" },
+      { id: 7, text: "An ordinary comment" },
+      { id: 8, parentId: 7, text: "Applied" },
+    ]);
+    const byId = new Map(threads.map((thread) => [thread.root.id, thread]));
+
+    expect(byId.get(1)!.settled).toBe("applied");
+    expect(byId.get(1)!.resolved).toBe(false);
+    expect(byId.get(3)!.settled).toBe("dismissed");
+    expect(byId.get(5)!.settled).toBeUndefined();
+    // Only suggestions settle: "Applied" on an ordinary comment is just a reply.
+    expect(byId.get(7)!.settled).toBeUndefined();
+
+    const groups = groupCommentThreads(threads, new Map());
+    expect(groups.resolved.map((thread) => thread.root.id)).toEqual([1, 3]);
+    expect(groups.page.map((thread) => thread.root.id)).toEqual([5, 7]);
+    expect(isThreadClosed(byId.get(1)!)).toBe(true);
   });
 });

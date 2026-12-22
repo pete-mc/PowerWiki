@@ -736,14 +736,16 @@ try {
               .locator(".powerwiki-comment-group-resolved .powerwiki-comment-thread", { hasText: token })
               .waitFor({ state: "attached", timeout: 30000 })
               .then(() => "resolved"),
+            // A refusal is said on the thread itself (AB#1950); Resolve is only
+            // offered on the user's own threads, and this run wrote this one.
             frame
-              .locator(".powerwiki-comments [role='alert']", { hasText: "cannot be resolved" })
+              .locator(".powerwiki-comments .powerwiki-comment-thread [role='alert']", { hasText: "Could not resolve" })
               .waitFor({ timeout: 30000 })
               .then(() => "refused"),
           ]).catch(() => "timeout");
           if (outcome === "refused") {
-            const message = await frame.locator(".powerwiki-comments [role='alert']").first().innerText();
-            console.log(`INFO: anchored comments: the wiki API refused Resolve, so PowerWiki hides it (${message})`);
+            const message = await frame.locator(".powerwiki-comments .powerwiki-comment-thread [role='alert']").first().innerText();
+            check(false, `anchored comments: the wiki API refused Resolve on the user's own thread (${message})`);
           } else {
             check(outcome === "resolved", `anchored comments: Resolve moves the thread to Resolved (${outcome})`);
             const cleared = await frame
@@ -857,7 +859,7 @@ try {
         const card = frame.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: token }).locator(".powerwiki-suggestion-card");
         const shown = await card.waitFor({ timeout: 30000 }).then(() => true).catch(() => false);
         check(shown, "suggested edits: the thread shows a Suggested change card");
-        await card.locator(".monaco-diff-editor").first().waitFor({ timeout: 30000 }).catch(() => {});
+        await card.locator(".powerwiki-compact-diff ins").first().waitFor({ timeout: 30000 }).catch(() => {});
         await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-suggested-edit.png") });
 
         // Line B, as the built-in wiki would save it: read the ETag, write with it.
@@ -905,6 +907,18 @@ try {
           after.some((comment) => comment.parentId === root?.id && comment.text === "Applied"),
           "suggested edits: the thread is answered \"Applied\""
         );
+        // The reply alone settles it in the panel, whether or not the service
+        // resolved it (only the suggestion's author can, AB#1950).
+        if (!(await frame.locator(".powerwiki-comments").count())) {
+          await frame.locator('[aria-label="Show comments"]').first().click().catch(() => {});
+        }
+        const settledInPanel = await frame
+          .locator(".powerwiki-comment-group-resolved .powerwiki-comment-thread", { hasText: token })
+          .locator(".powerwiki-suggestion-card-outcome", { hasText: "Applied" })
+          .waitFor({ state: "attached", timeout: 30000 })
+          .then(() => true)
+          .catch(() => false);
+        check(settledInPanel, "suggested edits: the panel shows the thread under Resolved, labelled Applied");
         const state = after.find((comment) => comment.id === root?.id)?.state;
         if (state === "resolved" || state === 1) {
           check(true, "suggested edits: the thread is resolved");
@@ -2368,6 +2382,116 @@ try {
   } catch (error) {
     check(false, `history-across-rename failed: ${error.message}`);
     await page.screenshot({ path: path.join(ARTIFACTS_DIR, "23-rename-history-error.png") });
+  }
+
+  // Responsive layout (AB#1977): in a phone-sized and a tablet-sized window the
+  // extension frame must not scroll sideways, the search must not sit on the
+  // title, and at phone size the page tree is a drawer that opens and navigates.
+  // Measured inside the real frame, whose width Azure DevOps' own navigation
+  // decides - the sandbox cannot show that. A temporary page with a wide table,
+  // a long code line and a diagram goes in and out through the REST API.
+  {
+    const api = authenticatedRequestContext.request;
+    const responsivePage = `/PW-Smoke-Responsive-${Date.now()}`;
+    let pagesUrl;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      const wideRow = Array.from({ length: 14 }, (_, index) => `Column ${index + 1}`);
+      const content = [
+        "# A responsive smoke page with a title long enough to need an ellipsis on a phone",
+        "",
+        `| ${wideRow.join(" | ")} |`,
+        `| ${wideRow.map(() => "---").join(" | ")} |`,
+        `| ${wideRow.map((cell) => `${cell} value`).join(" | ")} |`,
+        "",
+        "```",
+        `const aVeryLongLine = "${"x".repeat(240)}";`,
+        "```",
+        "",
+        "```mermaid",
+        "flowchart LR",
+        "  A[Start] --> B[Second step] --> C[Third step] --> D[Fourth step] --> E[Fifth step] --> F[Done]",
+        "```",
+        "",
+      ].join("\n");
+      const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(responsivePage)}&api-version=7.1`, {
+        headers: { "Content-Type": "application/json" },
+        data: { content },
+      });
+      created = put.ok();
+      check(created, `responsive: created the temporary page (${put.status()})`);
+      if (created) {
+        for (const size of [
+          { width: 1024, height: 768, phone: false },
+          { width: 390, height: 844, phone: true },
+        ]) {
+          await page.setViewportSize({ width: size.width, height: size.height });
+          frame = await openWikiPage(page, `#${responsivePage}`);
+          await frame.waitForSelector(".markdown-preview table", { timeout: 60000 });
+          await frame.waitForSelector(".markdown-preview pre.mermaid-rendered svg", { timeout: 60000 }).catch(() => {});
+          await sleep(1000);
+          const measured = await frame.evaluate(() => {
+            const box = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+            const title = box(".powerwiki-header-title h1");
+            const search = box(".powerwiki-header-search, .powerwiki-header-search-toggle");
+            const overlap = Boolean(
+              title && search &&
+                title.left < search.right && search.left < title.right &&
+                title.top < search.bottom && search.top < title.bottom
+            );
+            return {
+              layout: document.querySelector(".powerwiki-shell")?.getAttribute("data-layout") ?? "",
+              scrollWidth: document.documentElement.scrollWidth,
+              clientWidth: document.documentElement.clientWidth,
+              header: box(".powerwiki-header")?.height ?? 0,
+              content: box(".powerwiki-content")?.width ?? 0,
+              overlap,
+            };
+          });
+          const label = `responsive ${size.width}px (frame ${measured.clientWidth}px, ${measured.layout})`;
+          check(
+            measured.scrollWidth <= measured.clientWidth,
+            `${label}: no sideways scroll in the frame (${measured.scrollWidth} of ${measured.clientWidth})`
+          );
+          check(!measured.overlap, `${label}: search does not overlap the page title`);
+          check(measured.header <= (size.phone ? 100 : 90), `${label}: header is ${Math.round(measured.header)}px tall`);
+          await page.screenshot({ path: path.join(ARTIFACTS_DIR, `25-responsive-${size.width}.png`) });
+
+          if (size.phone) {
+            check(measured.layout === "narrow", `${label}: the phone layout is in use`);
+            check(measured.content >= 300, `${label}: the page is ${Math.round(measured.content)}px wide`);
+            await frame.click(".powerwiki-nav-toggle");
+            await frame.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 15000 });
+            await page.screenshot({ path: path.join(ARTIFACTS_DIR, "25-responsive-390-tree.png") });
+            await frame.locator(".powerwiki-nav.drawer .wiki-page-tree-link", { hasText: "Home" }).first().click();
+            await waitForPageTitle(frame, "Home", 60000);
+            const closed = await frame
+              .waitForSelector(".powerwiki-nav.drawer:not(.open)", { timeout: 15000 })
+              .then(() => true)
+              .catch(() => false);
+            check(closed, `${label}: the tree drawer navigated to Home and closed`);
+          }
+        }
+      }
+    } catch (error) {
+      check(false, `responsive layout failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "25-responsive-error.png") });
+    } finally {
+      await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
+      if (created) {
+        frame = await returnHome(page, frame);
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(responsivePage)}&api-version=7.1`);
+          check(removed.ok(), `responsive: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `responsive: could not delete ${responsivePage} (${error.message})`);
+        }
+        frame = await returnHome(page, frame);
+      }
+    }
   }
 
   // Issue #85: a code wiki (a repository folder published as a wiki) rejects

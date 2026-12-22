@@ -232,8 +232,11 @@ the comments panel scrolls to the passage and flashes it.
 - **Replies and Resolve.** Threads take replies, and **Resolve** sets the
   comment's state (Active / Resolved) through the same comments API. Resolved
   threads collapse under **Resolved** and their highlights disappear; **Reopen**
-  brings them back. Should an Azure DevOps server refuse the state change,
-  PowerWiki says so and stops offering Resolve.
+  brings them back. Azure DevOps lets only a comment's creator change its
+  state, so **Resolve** and **Reopen** appear only on threads you started
+  (where the host cannot say who you are, they appear on every thread and the
+  service decides). Should the service still refuse, PowerWiki says so on that
+  thread alone.
 - Comments on a page as a whole work as before. Highlighting uses the browser's
   CSS Custom Highlight API; where it is missing the threads still work from the
   panel without the highlight. Very long selections are stored up to 1,000
@@ -283,8 +286,11 @@ storage of PowerWiki's own: a suggestion is an ordinary page comment.
   change whose diff alone is larger than that is refused with a message: make
   it as an edit instead. Attachments are not used.
 - **Reviewing.** In the comments panel a suggestion shows a **Suggested change**
-  card: the summary and the changed lines side by side. **Apply** and
-  **Dismiss** are on the card; replies work as on any thread.
+  card: the summary and the change as a compact unified diff (removed lines
+  tinted red, added lines green, the changed words highlighted, two dimmed lines
+  of context). **View full diff** opens it in a large side-by-side diff (inline
+  in a narrow window). **Apply** and **Dismiss** are on the card; replies work
+  as on any thread.
 - **Applying** never saves on its own. PowerWiki merges the suggestion with the
   page as it is now (a three-way merge, as when two saves collide; see
   [Saving when someone else saved first](#saving-when-someone-else-saved-first)),
@@ -293,7 +299,7 @@ storage of PowerWiki's own: a suggestion is an ordinary page comment.
   normal conditional save. Where the suggestion overlaps a later change, the
   editor opens with the conflicts marked, suggested text first, and saving is
   blocked until they are resolved. Once the page is saved the thread is
-  answered **Applied** and resolved.
+  answered **Applied**, and resolved if you made the suggestion.
 
   The merge needs the page as it was when the suggestion was made. PowerWiki
   rebuilds it by reversing the diff onto the stored suggested page, which needs
@@ -302,9 +308,15 @@ storage of PowerWiki's own: a suggestion is an ordinary page comment.
   applies the diff to the current page directly, matching its context; if the
   changed lines have since been rewritten, it says the suggestion cannot be
   applied automatically.
-- **Dismissing** asks for an optional reason, answers the thread
-  **Dismissed** (with the reason) and resolves it. Where an Azure DevOps server
-  refuses the resolved state, the reply alone is posted.
+- **Dismissing** asks for an optional reason and answers the thread
+  **Dismissed** (with the reason), resolving it if you made the suggestion.
+- **Who resolves.** Only a comment's creator can resolve it in Azure DevOps, so
+  applying or dismissing someone else's suggestion leaves it active in the
+  service. PowerWiki treats a suggestion answered with exactly **Applied**,
+  **Dismissed** or **Dismissed: *reason*** (by anyone) as settled: it moves
+  under **Resolved** with an Applied or Dismissed label, loses its Apply and
+  Dismiss buttons and its highlight on the page. Its author can still
+  **Resolve** it properly.
 - VS Code has no comments, so there are no suggestions there.
 
 ## Embeds
@@ -515,6 +527,25 @@ anything typed there joins the chip. The Turndown rule then writes the chip out
 as its identity and the typed words are gone. `richTextTurndown.ts` is extracted
 from the component and tested for this reason: every rule in it decides what gets
 written back to the wiki file on save.
+
+## Narrow windows and phones
+
+PowerWiki lays itself out from its own width, not the browser window's, so the
+same rules apply in an Azure DevOps tab beside its navigation, on a phone, and
+in a narrow VS Code panel:
+
+- **Wide (1100 px and up):** the page tree and the comments drawer sit beside
+  the page.
+- **Medium (760–1099 px):** the comments drawer opens over the page instead of
+  squeezing it. The tree stays beside the page and can be collapsed; PowerWiki
+  remembers that choice in the browser, like the tree's width.
+- **Narrow (under 760 px):** one column. The menu button at the start of the
+  title row opens the page tree as a drawer (choosing a page, Escape or a tap
+  outside closes it); search is an icon that opens a field over the header;
+  comments open as a full-width sheet. Wide tables, code blocks, query tables
+  and diagrams scroll inside themselves rather than scrolling the page sideways.
+
+The PowerWiki version is shown at the foot of the page menu (**⋮**).
 
 ## Theming
 

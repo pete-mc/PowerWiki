@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HeaderMenuAction } from "../HeaderMenuAction";
 import type { WikiHost } from "../../host/WikiHost";
 import { FakeWikiRepositoryClient } from "../../sandbox/FakeWikiRepositoryClient";
-import { parseSuggestion } from "../../wiki/suggestedEdit";
+import { composeSuggestionText, parseSuggestion } from "../../wiki/suggestedEdit";
+import type { WikiPageBylineProps } from "./WikiPageByline";
 import { WikiBrowser } from "./WikiBrowser";
 
 // Monaco does not run under jsdom: the editor is a textarea and the diff two
@@ -36,9 +37,12 @@ const WIKI = "sandbox-wiki";
 const PATH = "/Notes";
 const BASE = "# Notes\n\nalpha\n\nbeta\n\ngamma\n";
 
-function harness() {
-  const client = new FakeWikiRepositoryClient([{ path: PATH, content: BASE }], { latencyMs: 0 });
+const ME = "11111111-0000-0000-0000-000000000001";
+
+function harness(options: { readonly userId?: string } = {}) {
+  const client = new FakeWikiRepositoryClient([{ path: PATH, content: BASE }], { latencyMs: 0, userId: options.userId });
   let actions: readonly HeaderMenuAction[] = [];
+  let byline: WikiPageBylineProps | undefined;
   const navigation = {
     getHash: () => Promise.resolve(PATH),
     setHash: () => Promise.resolve(),
@@ -60,7 +64,7 @@ function harness() {
       printToPdf: false,
       vsCodeHandoff: false,
     },
-    context: { userDisplayName: "Tester", projectName: "PowerWiki", projectId: "p" },
+    context: { userDisplayName: "Tester", projectName: "PowerWiki", projectId: "p", userId: options.userId },
     wikiClient: client,
     dialogs: {
       alert: vi.fn(() => Promise.resolve()),
@@ -75,7 +79,14 @@ function harness() {
     buildPageUrl: () => undefined,
     buildAttachmentUrl: () => undefined,
   } as unknown as WikiHost;
-  return { host, client, actions: () => actions, setActions: (next: readonly HeaderMenuAction[]) => (actions = next) };
+  return {
+    host,
+    client,
+    actions: () => actions,
+    setActions: (next: readonly HeaderMenuAction[]) => (actions = next),
+    byline: () => byline,
+    setByline: (next: WikiPageBylineProps | undefined) => (byline = next),
+  };
 }
 
 let container: HTMLDivElement | undefined;
@@ -92,7 +103,7 @@ async function mount(h: ReturnType<typeof harness>): Promise<HTMLDivElement> {
   document.body.append(container);
   root = createRoot(container);
   await act(async () => {
-    root!.render(<WikiBrowser host={h.host} onHeaderMenuActionsChange={h.setActions} />);
+    root!.render(<WikiBrowser host={h.host} onHeaderMenuActionsChange={h.setActions} onPageBylineChange={h.setByline} />);
   });
   await settle();
   return container;
@@ -186,8 +197,10 @@ describe("suggested edits", () => {
     const card = element.querySelector(".powerwiki-suggestion-card")!;
     expect(card).not.toBeNull();
     expect(card.textContent).toContain("Improve beta");
-    expect(card.querySelector(".test-diff-original")!.textContent).toContain("beta");
-    expect(card.querySelector(".test-diff-modified")!.textContent).toContain("beta, improved");
+    // The compact diff in the card: the old line, then the new one.
+    expect(card.querySelector(".powerwiki-compact-diff-line.is-removed")!.textContent).toBe("beta");
+    expect(card.querySelector(".powerwiki-compact-diff-line.is-added")!.textContent).toBe("beta, improved");
+    expect(card.querySelector(".powerwiki-compact-diff-line.is-added mark")!.textContent).toBe(", improved");
     expect(button(card as HTMLElement, "Apply")).toBeTruthy();
     expect(button(card as HTMLElement, "Dismiss")).toBeTruthy();
     expect(element.querySelector(".powerwiki-comment-thread")!.textContent).not.toContain("pw-suggestion");
@@ -257,5 +270,100 @@ describe("suggested edits", () => {
     const root = comments.find((comment) => !comment.parentId)!;
     expect(root.state).toBe("resolved");
     expect(comments.find((comment) => comment.parentId === root.id)?.text).toBe("Dismissed: Out of scope");
+  });
+
+  describe("when the suggestion is someone else's", () => {
+    const suggestionText = composeSuggestionText({
+      base: BASE,
+      proposed: BASE.replace("beta", "beta, improved"),
+      summary: "Their change",
+    });
+
+    async function openComments(h: ReturnType<typeof harness>) {
+      await act(async () => h.byline()!.onToggleComments!());
+      await settle();
+    }
+
+    it("dismissing answers it and shows it settled, without resolving what only its author can", async () => {
+      const h = harness({ userId: ME });
+      (h.host.dialogs.prompt as ReturnType<typeof vi.fn>).mockResolvedValue("");
+      await h.client.commentAsSomeoneElse(PATH, suggestionText);
+      const setState = vi.spyOn(h.client, "setCommentState");
+      const element = await mount(h);
+      await openComments(h);
+
+      const card = () => element.querySelector<HTMLElement>(".powerwiki-suggestion-card")!;
+      expect(() => button(element, "Resolve")).toThrow();
+      await click(button(card(), "Dismiss"));
+
+      expect(setState).not.toHaveBeenCalled();
+      const comments = await h.client.listComments(WIKI, await pageId(h));
+      const root = comments.find((comment) => !comment.parentId)!;
+      expect(root.state).toBe("active");
+      expect(comments.find((comment) => comment.parentId === root.id)?.text).toBe("Dismissed");
+
+      // Settled all the same: under Resolved, labelled, nothing left to apply.
+      const resolvedGroup = element.querySelector(".powerwiki-comment-group-resolved")!;
+      expect(resolvedGroup.contains(card())).toBe(true);
+      expect(card().querySelector(".powerwiki-suggestion-card-outcome")!.textContent).toBe("Dismissed");
+      expect(() => button(card(), "Apply")).toThrow();
+      expect(element.querySelector('[role="alert"]')).toBeNull();
+      expect(h.byline()!.commentCount).toBe(0);
+    });
+
+    it("dismissing by its author still resolves it", async () => {
+      const h = harness({ userId: ME });
+      (h.host.dialogs.prompt as ReturnType<typeof vi.fn>).mockResolvedValue("");
+      const element = await mount(h);
+      await suggest(h, element, BASE.replace("beta", "beta, improved"), "Mine");
+
+      await click(button(element.querySelector(".powerwiki-suggestion-card") as HTMLElement, "Dismiss"));
+      const comments = await h.client.listComments(WIKI, await pageId(h));
+      expect(comments.find((comment) => !comment.parentId)!.state).toBe("resolved");
+    });
+  });
+
+  describe("resolving threads", () => {
+    async function openComments(h: ReturnType<typeof harness>) {
+      await act(async () => h.byline()!.onToggleComments!());
+      await settle();
+    }
+
+    function thread(element: HTMLElement, text: string): HTMLElement {
+      return [...element.querySelectorAll<HTMLElement>(".powerwiki-comment-thread")].find((candidate) =>
+        candidate.textContent?.includes(text)
+      )!;
+    }
+
+    it("offers Resolve only on the user's own threads", async () => {
+      const h = harness({ userId: ME });
+      await h.client.addComment(WIKI, await pageId(h), "My comment");
+      await h.client.commentAsSomeoneElse(PATH, "Their comment");
+      const element = await mount(h);
+      await openComments(h);
+
+      expect(button(thread(element, "My comment"), "Resolve")).toBeTruthy();
+      expect(() => button(thread(element, "Their comment"), "Resolve")).toThrow();
+    });
+
+    it("says on the thread when a resolve is refused, and keeps Resolve elsewhere", async () => {
+      const h = harness({ userId: ME });
+      await h.client.addComment(WIKI, await pageId(h), "First of mine");
+      await h.client.addComment(WIKI, await pageId(h), "Second of mine");
+      vi.spyOn(h.client, "setCommentState").mockRejectedValueOnce(new Error("VS403664: refused"));
+      const element = await mount(h);
+      await openComments(h);
+
+      await click(button(thread(element, "First of mine"), "Resolve"));
+
+      expect(thread(element, "First of mine").querySelector('[role="alert"]')!.textContent).toContain("VS403664: refused");
+      expect(thread(element, "Second of mine").querySelector('[role="alert"]')).toBeNull();
+      expect(element.textContent).not.toContain("cannot be resolved here");
+      expect(button(thread(element, "Second of mine"), "Resolve")).toBeTruthy();
+
+      await click(button(thread(element, "Second of mine"), "Resolve"));
+      const comments = await h.client.listComments(WIKI, await pageId(h));
+      expect(comments.find((comment) => comment.text === "Second of mine")!.state).toBe("resolved");
+    });
   });
 });

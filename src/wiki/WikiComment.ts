@@ -29,6 +29,11 @@ export type WikiCommentState = "active" | "resolved" | "closed";
 /** A single comment on a wiki page. */
 export interface WikiComment {
   readonly authorImageUrl?: string;
+  /**
+   * The creator's identity id, where the host reports one. Azure DevOps lets
+   * only a comment's creator change its state (resolve or reopen it).
+   */
+  readonly authorId?: string;
   readonly authorName?: string;
   readonly createdDate?: string;
   readonly id: number;

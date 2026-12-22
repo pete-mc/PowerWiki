@@ -18,7 +18,50 @@ export interface CommentThread {
   /** Set when the root comment is a suggested edit (AB#1952). */
   readonly suggestion?: ParsedSuggestion;
   readonly replies: readonly { readonly comment: WikiComment; readonly body: string }[];
+  /** The service's own state: the root comment is resolved or closed. */
   readonly resolved: boolean;
+  /**
+   * A suggestion someone has applied or dismissed, from PowerWiki's reply on
+   * the thread. Only a comment's creator can resolve it, so a suggestion
+   * settled by someone else stays active in the service; it is shown as done
+   * all the same.
+   */
+  readonly settled?: SuggestionOutcome;
+}
+
+export type SuggestionOutcome = "applied" | "dismissed";
+
+/** The replies PowerWiki posts when a suggestion is applied or dismissed. */
+export const APPLIED_REPLY = "Applied";
+export const DISMISSED_REPLY = "Dismissed";
+
+/** Whether a reply is one PowerWiki posted to settle a suggestion, and which. */
+export function suggestionOutcome(replyText: string): SuggestionOutcome | undefined {
+  const text = replyText.trim();
+  if (text === APPLIED_REPLY) {
+    return "applied";
+  }
+  if (text === DISMISSED_REPLY || (text.startsWith(`${DISMISSED_REPLY}: `) && text.length > DISMISSED_REPLY.length + 2)) {
+    return "dismissed";
+  }
+  return undefined;
+}
+
+/**
+ * Whether the current user may resolve or reopen a thread: Azure DevOps allows
+ * it only for the root comment's creator. When the host cannot say who the
+ * user is, or who wrote the comment, the service decides.
+ */
+export function canChangeThreadState(thread: CommentThread, currentUserId: string | undefined): boolean {
+  if (!currentUserId || !thread.root.authorId) {
+    return true;
+  }
+  return thread.root.authorId.toLowerCase() === currentUserId.toLowerCase();
+}
+
+/** Resolved in the service, or a suggestion settled by a reply: either way, done. */
+export function isThreadClosed(thread: CommentThread): boolean {
+  return thread.resolved || thread.settled !== undefined;
 }
 
 export interface CommentThreadGroups {
@@ -28,7 +71,7 @@ export interface CommentThreadGroups {
   readonly detached: readonly CommentThread[];
   /** Ordinary comments on the whole page, as before. */
   readonly page: readonly CommentThread[];
-  /** Resolved threads of any kind. */
+  /** Resolved threads of any kind, and suggestions settled by a reply. */
   readonly resolved: readonly CommentThread[];
 }
 
@@ -59,16 +102,22 @@ export function buildCommentThreads(comments: readonly WikiComment[]): CommentTh
   return roots.map((root) => {
     const parsed = parseCommentText(root.text);
     const suggestion = parseSuggestion(root.text);
+    const threadReplies = (replies.get(root.id) ?? []).map((comment) => ({
+      comment,
+      body: parseCommentText(comment.text).body,
+    }));
+    // The latest outcome wins: a suggestion dismissed, then applied after all.
+    const settled = suggestion
+      ? threadReplies.reduce<SuggestionOutcome | undefined>((outcome, reply) => suggestionOutcome(reply.body) ?? outcome, undefined)
+      : undefined;
     return {
       root,
       body: stripSuggestionLine(parsed.body),
       anchor: parsed.anchor,
       ...(suggestion ? { suggestion } : {}),
-      replies: (replies.get(root.id) ?? []).map((comment) => ({
-        comment,
-        body: parseCommentText(comment.text).body,
-      })),
+      replies: threadReplies,
       resolved: root.state === "resolved" || root.state === "closed",
+      ...(settled ? { settled } : {}),
     };
   });
 }
@@ -84,7 +133,7 @@ export function groupCommentThreads(
   const resolved: CommentThread[] = [];
 
   for (const thread of threads) {
-    if (thread.resolved) {
+    if (isThreadClosed(thread)) {
       resolved.push(thread);
     } else if (!thread.anchor) {
       page.push(thread);
