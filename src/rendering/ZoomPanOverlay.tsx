@@ -31,6 +31,41 @@ interface ZoomPanOverlayProps {
 
 const clampScale = (value: number) => Math.min(8, Math.max(0.25, value));
 
+interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** Where a two-finger pinch began: the fingers, and the view at that moment. */
+export interface PinchStart {
+  readonly a: Point;
+  readonly b: Point;
+  readonly scale: number;
+  readonly offset: Point;
+}
+
+/**
+ * The view during a pinch: the scale follows the distance between the two
+ * fingers, and the point of the content under their midpoint stays under it,
+ * so the fingers pan as they zoom. `centre` is the untransformed centre of the
+ * content (the stage centres it), in the same coordinates as the fingers.
+ */
+export function pinchView(start: PinchStart, a: Point, b: Point, centre: Point): { scale: number; offset: Point } {
+  const startDistance = Math.hypot(start.b.x - start.a.x, start.b.y - start.a.y);
+  const distance = Math.hypot(b.x - a.x, b.y - a.y);
+  const scale = startDistance > 0 ? clampScale(start.scale * (distance / startDistance)) : start.scale;
+  const startMid = { x: (start.a.x + start.b.x) / 2, y: (start.a.y + start.b.y) / 2 };
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const ratio = scale / start.scale;
+  return {
+    scale,
+    offset: {
+      x: mid.x - centre.x - ratio * (startMid.x - centre.x - start.offset.x),
+      y: mid.y - centre.y - ratio * (startMid.y - centre.y - start.offset.y),
+    },
+  };
+}
+
 /** Fullscreen pan/zoom viewer for a single piece of content (SVG or image). */
 export function ZoomPanOverlay({
   children,
@@ -42,7 +77,12 @@ export function ZoomPanOverlay({
 }: ZoomPanOverlayProps) {
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const dragStart = useRef<Point | null>(null);
+  // Pointers down on the stage: one drags, two pinch (touch screens).
+  const pointers = useRef(new Map<number, Point>());
+  const pinchStart = useRef<PinchStart | null>(null);
+  const view = useRef({ scale, offset });
+  view.current = { scale, offset };
   const stageRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
@@ -94,6 +134,28 @@ export function ZoomPanOverlay({
     return undefined;
   }, [fitToStage]);
 
+  // Starts a drag with one pointer down, or a pinch with two, from the view
+  // as it is now; called again whenever a finger lands or lifts.
+  function beginGesture() {
+    const [a, b] = Array.from(pointers.current.values());
+    const { scale: currentScale, offset: currentOffset } = view.current;
+    if (a && b) {
+      pinchStart.current = { a, b, scale: currentScale, offset: currentOffset };
+      dragStart.current = null;
+    } else if (a) {
+      pinchStart.current = null;
+      dragStart.current = { x: a.x - currentOffset.x, y: a.y - currentOffset.y };
+    } else {
+      pinchStart.current = null;
+      dragStart.current = null;
+    }
+  }
+
+  function endPointer(pointerId: number) {
+    pointers.current.delete(pointerId);
+    beginGesture();
+  }
+
   return (
     <div
       className={rootClassName ? `powerwiki-zoom ${rootClassName}` : "powerwiki-zoom"}
@@ -123,20 +185,27 @@ export function ZoomPanOverlay({
         className="powerwiki-zoom-stage"
         ref={stageRef}
         onPointerDown={(event) => {
-          dragStart.current = { x: event.clientX - offset.x, y: event.clientY - offset.y };
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerLeave={() => {
-          dragStart.current = null;
+          pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          beginGesture();
         }}
         onPointerMove={(event) => {
-          if (dragStart.current) {
+          if (!pointers.current.has(event.pointerId)) {
+            return;
+          }
+          pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          const [a, b] = Array.from(pointers.current.values());
+          if (pinchStart.current && a && b) {
+            const rect = event.currentTarget.getBoundingClientRect();
+            const next = pinchView(pinchStart.current, a, b, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+            setScale(next.scale);
+            setOffset(next.offset);
+          } else if (dragStart.current) {
             setOffset({ x: event.clientX - dragStart.current.x, y: event.clientY - dragStart.current.y });
           }
         }}
-        onPointerUp={() => {
-          dragStart.current = null;
-        }}
+        onPointerUp={(event) => endPointer(event.pointerId)}
+        onPointerCancel={(event) => endPointer(event.pointerId)}
         onWheel={(event) => {
           setScale((s) => clampScale(s * (event.deltaY < 0 ? 1.1 : 0.9)));
         }}

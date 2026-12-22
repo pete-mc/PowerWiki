@@ -32,4 +32,11 @@ describe("minimum diagram scale", () => {
     // Only rendered Mermaid diagrams.
     expect(container.querySelector<SVGSVGElement>(":scope > svg")!.style.minWidth).toBe("");
   });
+
+  it("lets a diagram fit the width in the narrow layout, where a tap opens it full screen", () => {
+    const container = diagram('width="100%" style="max-width: 3000px;" viewBox="0 0 3000 400"');
+    keepDiagramsReadable(container);
+    keepDiagramsReadable(container, true);
+    expect(container.querySelector<SVGSVGElement>("pre.mermaid-rendered svg")!.style.minWidth).toBe("");
+  });
 });
