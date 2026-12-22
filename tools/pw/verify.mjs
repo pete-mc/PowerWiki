@@ -1229,7 +1229,7 @@ try {
           undefined,
           { timeout: 60000 }
         );
-        const buttons = await frame.$eval(".markdown-preview .powerwiki-section-edit", (nodes) =>
+        const buttons = await frame.$$eval(".markdown-preview .powerwiki-section-edit", (nodes) =>
           nodes.map((node) => node.getAttribute("aria-label"))
         );
         check(
