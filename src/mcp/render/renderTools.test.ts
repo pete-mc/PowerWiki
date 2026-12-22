@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Connection } from "../connections";
 import { createPowerWikiServer, type Toolset } from "../server";
 import { Workspace } from "../workspace";
+import { installedDrawioExporter } from "./drawioPng";
 import { pngWith } from "./pngFixture";
 import { renderToolsExtension, type RenderToolDependencies } from "./renderTools";
 import type { RenderPage, RenderWorker } from "./renderWorker";
@@ -140,6 +141,27 @@ describe("diagram and export tools", () => {
     const updated = await call("update_drawio_diagram", { path: "/Design", xml: newXml, index: 2, version: added.structured?.version });
     expect(updated.isError).toBe(false);
     expect((await call("get_drawio_diagram", { path: "/Other" })).text).toContain(newXml);
+  });
+
+  it("offers draw.io edits before the app is installed, explains how to install it, then works once it is", async () => {
+    let installed = false;
+    const drawio = installedDrawioExporter({}, async () => (installed ? "/opt/drawio/drawio" : undefined), () => fakeDrawio);
+    const { call, names } = await connect({ worker: fakeWorker, drawio });
+    expect(names).toEqual(expect.arrayContaining(["add_drawio_diagram", "update_drawio_diagram"]));
+    const before = await page("Design.md");
+    const version = (await call("read_page", { path: "/Design" })).structured?.version as string;
+
+    const missing = await call("add_drawio_diagram", { path: "/Design", xml: XML, title: "Data flow", version });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toMatch(/draw\.io desktop app, which is not installed/);
+    expect(missing.text).toMatch(/Ask the user/);
+    expect(missing.text).toMatch(/no restart is needed/);
+    expect(await page("Design.md")).toBe(before);
+    expect((await fs.readdir(path.join(root, ".attachments"))).filter((name) => name.startsWith("Data-flow"))).toEqual([]);
+
+    installed = true;
+    const added = await call("add_drawio_diagram", { path: "/Design", xml: XML, title: "Data flow", version });
+    expect(added.isError).toBe(false);
   });
 
   it("exports a page and its subpages to local files, with wiki images", async () => {

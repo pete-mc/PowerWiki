@@ -10,9 +10,12 @@ XML embedded (`<name>-<revision>.drawio.png`). Readers see the image in any
 wiki; PowerWiki users can open it in the draw.io editor.
 
 Needs the PowerWiki MCP server's `diagrams` toolset. Creating or changing a
-diagram also needs the draw.io desktop app on the user's machine; if
-`add_drawio_diagram` is not offered, say so and offer a Mermaid diagram
-instead. Never edit a `.drawio.png` as text or upload a hand-made PNG.
+diagram also needs the draw.io desktop app on the user's machine. If a tool
+answers that the app is not installed, tell the user, show the install command
+it gives, and ask whether to install it. Run that command only with their
+agreement and only if you can run commands; otherwise they run it. Then call the
+tool again (no restart is needed). If they would rather not install it, offer a
+Mermaid diagram instead. Never edit a `.drawio.png` as text or upload a hand-made PNG.
 
 ## Mermaid or draw.io?
 

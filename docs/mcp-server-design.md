@@ -223,9 +223,16 @@ embedded (see `src/drawio/drawioDiagram.ts`).
 **As built:** diagrams.net answers a headless browser with HTTP 403, so the
 embed-mode route above does not work. The server renders draw.io XML with the
 **draw.io desktop app's** command-line export (`draw.io -x -f png -e`), which
-embeds the XML in the PNG just as the editor does, and offers the tools that
-create or change diagrams only when the app is installed. Reading a diagram's
-XML needs nothing: it comes straight out of the PNG.
+embeds the XML in the PNG just as the editor does. Reading a diagram's XML
+needs nothing: it comes straight out of the PNG.
+
+The tools that create or change diagrams are offered even when the app is
+missing, an exception to "a host that cannot do something does not offer it":
+an assistant cannot explain a tool it cannot see. They look for the app on each
+call and, when it is missing, answer with the platform's install command
+(winget, Homebrew, snap) and an instruction to ask the user first. The server
+never installs software itself: that stays the user's decision in their own
+client.
 
 ### Word and PDF export
 

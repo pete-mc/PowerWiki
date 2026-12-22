@@ -55,7 +55,8 @@ Sign-in types:
 Connections are kept in ${connectionsFilePath()} (no secrets).
 Toolsets: read (always); write, diagrams and export (on by default); delete (off by default).
   diagrams  Mermaid previews and draw.io diagrams. Previews need Chrome, Edge or
-            Chromium; creating draw.io diagrams needs the draw.io desktop app.
+            Chromium; creating draw.io diagrams needs the draw.io desktop app
+            (the tools say how to install it when it is missing).
   export    Word and PDF export to a local file (needs Chrome, Edge or Chromium).
 --read-only keeps reads, previews and exports, and drops everything that changes the wiki.
 
