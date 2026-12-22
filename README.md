@@ -61,8 +61,8 @@ cannot do, and `AGENTS.md` for the boundary rules.
 The extension requests these scopes in `vss-extension.json`:
 
 - `vso.wiki_write` — read and write wiki pages, page moves, and comments.
-- `vso.work` — read work items and saved queries for inline badges, embedded query tables, query charts and work item trees.
-- `vso.code` — read the wiki's backing Git repository. This is used only to read each page's last commit so the byline can show who last edited the page and when; adding it requires a one-time re-authorization by an organization administrator.
+- `vso.work` — read work items and saved queries for inline badges, embedded query tables, query charts, work item trees and dashboard tiles.
+- `vso.code` — read the wiki's backing Git repository. This is used to read each page's last commit so the byline can show who last edited the page and when, and to list a repository's pull requests in a dashboard's pull requests widget (read-only); adding it requires a one-time re-authorization by an organization administrator.
 
 ## Getting Started
 
@@ -742,6 +742,41 @@ The built-in wiki hides the comment and renders the query table as usual. PowerW
 - The comment must be alone on the line directly above the `:::query-table` line: with a blank line between them, or anywhere else, it does nothing in either wiki. A comment with an unknown kind or an invalid parameter shows an inline message above the table. Never put the options inside the `:::query-table` line itself: the built-in wiki then cannot read the query id.
 
 The trade-offs: a chart or tree from a comment needs a saved query, and PowerWiki cannot create queries (it has read access to work items only), so a tree needs a tree query made in Boards first. The `::: workitem-tree` shortcut needs no query, but it, like `::: query-chart`, has no fallback in the built-in wiki. The slash command list offers both kinds: "Query chart (shows a table in the built-in wiki)" and "Work item tree from a tree query (shows a tree grid in the built-in wiki)" write the comment form; the entries labelled "PowerWiki only" write the directives.
+
+### Dashboards
+
+A page can be a dashboard: a grid of PowerWiki widgets with Markdown between them, which still shows its data in the built-in wiki. Azure DevOps dashboards themselves cannot be embedded (their pages refuse to load in a frame), and reading their definitions or widget data would need the `vso.dashboards`, `vso.build` or `vso.test` scopes, which PowerWiki does not request. So the widgets are PowerWiki's own, built from saved queries and repositories:
+
+```markdown
+## Sprint 42
+
+<!-- powerwiki: dashboard columns=3 -->
+<!-- powerwiki: tile title="Open bugs" warn=5 alert=10 -->
+:::query-table 23e3e0e7-ce7f-4999-b313-2009a368c463
+:::
+
+<!-- powerwiki: chart type=pie groupBy=System.State span=2 -->
+:::query-table 23e3e0e7-ce7f-4999-b313-2009a368c463
+:::
+
+The sprint ends on Friday. This paragraph is a text tile.
+
+<!-- powerwiki: pullrequests repo="PowerWiki" status=active top=5 -->
+[Pull requests in PowerWiki](https://dev.azure.com/contoso/Project/_git/PowerWiki/pullrequests)
+<!-- powerwiki: end dashboard -->
+
+https://dev.azure.com/contoso/Project/_dashboards/dashboard/6c1b5f3a-2d4e-4f7a-9b8c-0d1e2f3a4b5c
+```
+
+- **The grid.** `<!-- powerwiki: dashboard columns=N -->` (1 to 4 columns; 2 when left out), on its own line at the top level of the page, starts a grid. It runs until `<!-- powerwiki: end dashboard -->`, the next dashboard comment, or the next heading of the same or a higher level than the heading it sits under; a deeper heading stays inside as part of a text tile. With no heading above it, it runs to the end comment or the end of the page. A grid that is narrower than 720 pixels uses at most two columns, and one narrower than 480 pixels (a phone) uses one; it measures its own width, so this also applies in the editor's split preview.
+- **Widgets.** Every query table in a grid is a widget, written as for [the fallback forms](#falling-back-in-the-built-in-wiki): a comment on the line directly above a two-line `:::query-table <id>` / `:::`. `chart` and `tree` draw the query; `table`, or no comment, keeps the table; `tile` shows the number of work items the query returns as one figure, with an optional `title` (the query's name otherwise) and `warn` and `alert` thresholds: at or above `warn` the tile is edged amber, at or above `alert` red. Tapping a tile opens the query in Boards, as the query table's **Open in Azure DevOps** link does. A tile runs the query once and counts the ids it returns (up to 20,000, shown as "20,000+" beyond that); it reads no work items. Any widget's comment can take `span=2` (up to `span=4`, never more than the grid's columns) to cover two columns.
+- **Text tiles.** The Markdown between two widgets — paragraphs, lists, headings, images — becomes one text tile.
+- **Pull requests.** `<!-- powerwiki: pullrequests repo="Name" status=active top=10 -->`, with a Markdown link to the repository's pull requests page on the next line, lists that repository's newest pull requests: title (linking to the pull request), number, author, age and its draft, review or closed state. `status` is `active` (the default), `completed`, `abandoned` or `all`; `top` is 1 to 50 (10 by default). It reads the repository in the current project and its pull requests through the Git REST API under `vso.code`, the scope the extension already holds; it never votes, comments or changes anything. The link stays visible while the list loads and when it cannot load. The widget works outside a grid too, as does a tile.
+- **Dashboard link cards.** A link alone on its line to an Azure DevOps dashboard (`https://dev.azure.com/<organization>/<project>/_dashboards/dashboard/<id>`, the `*.visualstudio.com` form, or `/_dashboards/dashboard/<id>` relative to the current project) shows as a card with **Open dashboard**, titled with the link's own text or the project's name. It makes no API call. Write it absolute: the built-in wiki takes a link starting with `/` for a wiki page.
+
+In the built-in wiki the comments are hidden, so a dashboard reads as its query tables, its text, the pull requests link and the dashboard link, one under another. Word and PDF exports print the tiles in order, one per block: a tile as its figure, a chart or tree as drawn, pull requests as the list. In VS Code and the local sandbox, which have no Azure Boards or Azure Repos connection, the widgets show the same "unavailable" messages as query tables and keep the grid; the sandbox answers from fake data when opened with `?fakeBoards=1`, which also adds a `/Dashboard` page. An unknown parameter or an invalid value shows an inline message in the widget, or above the grid for the dashboard comment.
+
+The slash command list has **Insert dashboard**, **Query tile (shows a table in the built-in wiki)** and **Pull requests (shows a link in the built-in wiki)**. Pipeline and build status, test results, burndown and velocity are not offered: they would need scopes PowerWiki does not request.
 
 ### Identity mentions
 

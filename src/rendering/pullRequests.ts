@@ -187,7 +187,3 @@ export function formatPullRequestAge(createdDate: string, now: Date): string {
   }
   return unit(Math.floor(days / 365.25), "year");
 }
-
-export function pullRequestsStatusText(status: PullRequestStatusFilter): string {
-  return status === "all" ? "" : status;
-}

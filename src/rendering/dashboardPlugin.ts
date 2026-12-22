@@ -232,7 +232,8 @@ function loneLink(inline: Token): { href: string; text: string; bare: boolean } 
   return href ? { href, text, bare } : undefined;
 }
 
-function parseColumns(params: string): { columns: number; error?: string } {
+/** A dashboard marker's `columns=N`; the default and an error when it is not valid. */
+export function parseDashboardColumns(params: string): { columns: number; error?: string } {
   const tokens = tokenizeDirectiveArgs(params.trim());
   if (!tokens.ok) {
     return { columns: DEFAULT_DASHBOARD_COLUMNS, error: tokens.error };
@@ -365,7 +366,7 @@ export function applyDashboardGrids(state: StateCore, escape: Escape): void {
       continue;
     }
 
-    const { columns, error } = parseColumns(marker.params);
+    const { columns, error } = parseDashboardColumns(marker.params);
     const { end, endMarker } = findGridEnd(tokens, index + 1, sectionLevel);
     const replacement: Token[] = [];
     replacement.push(

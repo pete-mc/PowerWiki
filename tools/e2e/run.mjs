@@ -92,6 +92,7 @@ async function main() {
 
     await runSuite(page);
     await runResponsiveSuite(page);
+    await runDashboardSuite(context);
 
     // Reloads the sandbox, slowly. On the Azure DevOps hub the header (and the
     // drawer's button) is ready seconds before the first page; a drawer opened
@@ -1057,6 +1058,103 @@ async function runResponsiveSuite(page) {
 }
 
 /** Opens a page from the tree, through the drawer when the tree is one. */
+/**
+ * A dashboard page over the sandbox's fake Azure Boards and Repos
+ * (`?fakeBoards=1`, src/sandbox/fakeBoards.ts), in its own tab so the main
+ * tab's in-memory wiki is left as it was.
+ */
+async function runDashboardSuite(context) {
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto(`${BASE}/dist/sandbox.html?latency=40&fakeBoards=1#/Dashboard`, { waitUntil: "domcontentloaded" });
+
+    await test("a dashboard lays its widgets out in three columns, with live tiles, chart and pull requests", async () => {
+      await page.waitForSelector('.powerwiki-dashboard[data-powerwiki-dashboard="3"]', { timeout: 30_000 });
+      await page.waitForFunction(
+        () => document.querySelectorAll(".powerwiki-query-tile-count").length === 2,
+        undefined,
+        { timeout: 20_000 }
+      );
+      const state = await page.evaluate(() => {
+        const grid = document.querySelector(".powerwiki-dashboard-grid");
+        const tiles = [...grid.querySelectorAll(":scope > .powerwiki-dashboard-tile")];
+        return {
+          columns: getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+          kinds: tiles.map((tile) => tile.className.replace("powerwiki-dashboard-tile powerwiki-dashboard-", "")),
+          counts: [...document.querySelectorAll(".powerwiki-query-tile")].map((tile) => [
+            tile.querySelector(".powerwiki-query-tile-count")?.textContent,
+            tile.getAttribute("data-powerwiki-tile-level"),
+          ]),
+          spanWidth: tiles.find((tile) => tile.getAttribute("data-powerwiki-dashboard-span") === "2")?.getBoundingClientRect().width,
+          oneWidth: tiles[0].getBoundingClientRect().width,
+          afterOutside: [...document.querySelectorAll(".markdown-preview p")].some(
+            (paragraph) => paragraph.textContent === "After the dashboard." && !paragraph.closest(".powerwiki-dashboard")
+          ),
+          text: document.querySelector(".powerwiki-dashboard")?.textContent ?? "",
+        };
+      });
+      assert(state.columns === 3, `the grid has ${state.columns} columns`);
+      assert(
+        JSON.stringify(state.kinds) === JSON.stringify(["widget", "widget", "text", "widget", "widget", "widget"]),
+        `tiles: ${state.kinds.join(", ")}`
+      );
+      assert(JSON.stringify(state.counts) === JSON.stringify([["7", "warn"], ["3", "normal"]]), `tiles: ${JSON.stringify(state.counts)}`);
+      assert(state.spanWidth > state.oneWidth * 1.8, `the span=2 chart is ${state.spanWidth}px beside ${state.oneWidth}px`);
+      assert(state.afterOutside, "the paragraph after the end comment is inside the grid");
+      assert(!state.text.includes("powerwiki:"), "a marker comment shows as text");
+
+      await page.waitForSelector(".powerwiki-dashboard .powerwiki-query-chart svg", { timeout: 20_000 });
+      await page.waitForFunction(() => document.querySelectorAll(".powerwiki-pull-request").length === 3, undefined, {
+        timeout: 20_000,
+      });
+      const states = await page.locator(".powerwiki-pull-request-state").allInnerTexts();
+      assert(states.join("|") === "Approved|Draft|Waiting for author", `pull request states: ${states.join("|")}`);
+      assert(await page.locator(".powerwiki-pull-requests-link").isHidden(), "the fallback link still shows beside the list");
+      await page.waitForSelector(".powerwiki-dashboard-tile [data-powerwiki-query-id] table", { timeout: 20_000 });
+
+      const card = page.locator(".powerwiki-dashboard-card a.powerwiki-dashboard-card-open");
+      assert((await card.innerText()) === "Open dashboard", "no dashboard link card");
+      assert(
+        (await card.getAttribute("href")) ===
+          "https://dev.azure.com/sandbox/Sandbox/_dashboards/dashboard/22222222-bbbb-4bbb-8bbb-000000000001",
+        "the card links somewhere else"
+      );
+    });
+
+    await test("at 390px a dashboard is one column with nothing scrolling sideways", async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForFunction(
+        () => getComputedStyle(document.querySelector(".powerwiki-dashboard-grid")).gridTemplateColumns.split(" ").length === 1,
+        undefined,
+        { timeout: 10_000 }
+      );
+      const lefts = await page.evaluate(() =>
+        [...document.querySelectorAll(".powerwiki-dashboard-grid > .powerwiki-dashboard-tile")].map((tile) =>
+          Math.round(tile.getBoundingClientRect().left)
+        )
+      );
+      assert(new Set(lefts).size === 1, `tiles start at ${lefts.join(", ")}px`);
+      // The phone layout and the redrawn chart settle a moment after the resize.
+      await page
+        .waitForFunction(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth, undefined, {
+          timeout: 10_000,
+        })
+        .catch(() => undefined);
+      await assertNoSidewaysScroll(page);
+      await page.screenshot({ path: path.join(ARTIFACTS, "dashboard-390.png"), fullPage: false });
+    });
+
+    await test("the dashboard tab threw no errors", async () => {
+      assert(errors.length === 0, errors.slice(0, 3).join(" | "));
+    });
+  } finally {
+    await page.close();
+  }
+}
+
 async function openPageAnyLayout(page, label, expectedPath) {
   const toggle = page.locator(".powerwiki-nav-toggle");
   if (await toggle.count()) {

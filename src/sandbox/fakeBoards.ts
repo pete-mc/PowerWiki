@@ -79,9 +79,13 @@ export class FakeWorkItems implements WorkItemProvider {
 
   public async getQueryTable(queryId: string): Promise<QueryTableResult> {
     const { name, items } = query(queryId);
-    const columns = ["System.Id", "System.WorkItemType", "System.Title", "System.State", "System.AssignedTo"].map(
-      (referenceName) => ({ name: referenceName.split(".")[1], referenceName })
-    );
+    const columns = [
+      { name: "ID", referenceName: "System.Id" },
+      { name: "Work Item Type", referenceName: "System.WorkItemType" },
+      { name: "Title", referenceName: "System.Title" },
+      { name: "State", referenceName: "System.State" },
+      { name: "Assigned To", referenceName: "System.AssignedTo" },
+    ];
     return delay(
       {
         name,

@@ -58,6 +58,58 @@ describe("checkMarkdown", () => {
     expect(messages("```\n<!-- powerwiki: graph -->\n```")).toEqual([]);
   });
 
+  it("accepts a dashboard with its widgets, and checks each comment", () => {
+    const id = "9a0fb95d-55b7-4fd3-af6b-30b8921ada61";
+    const link = "[Pull requests](https://dev.azure.com/org/project/_git/Repo/pullrequests)";
+    expect(
+      messages(
+        [
+          "<!-- powerwiki: dashboard columns=3 -->",
+          '<!-- powerwiki: tile title="Open bugs" warn=5 alert=10 span=2 -->',
+          `:::query-table ${id}`,
+          ":::",
+          "<!-- powerwiki: table -->",
+          `:::query-table ${id}`,
+          ":::",
+          '<!-- powerwiki: pullrequests repo="Repo" status=active top=5 -->',
+          link,
+          "<!-- powerwiki: end dashboard -->",
+          "",
+          "https://dev.azure.com/org/project/_dashboards/dashboard/6c1b5f3a-2d4e-4f7a-9b8c-0d1e2f3a4b5c",
+        ].join("\n")
+      )
+    ).toEqual([]);
+    expect(messages(`<!-- powerwiki: dashboard columns=6 -->\n<!-- powerwiki: end dashboard -->`)).toEqual([
+      "1:error:Dashboard: columns must be a whole number from 1 to 4."
+    ]);
+    expect(messages("<!-- powerwiki: end dashboard -->")).toEqual([expect.stringMatching(/^1:warning:This ends a dashboard, but no/)]);
+    expect(messages("<!-- powerwiki: dashboard -->\n<!-- powerwiki: end grid -->")).toEqual([
+      "2:error:Write the end of a dashboard as `<!-- powerwiki: end dashboard -->`."
+    ]);
+    expect(messages("- item\n  <!-- powerwiki: dashboard -->")).toEqual([expect.stringMatching(/^2:warning:A dashboard comment starts a grid only at the top level/)]);
+    expect(messages(`<!-- powerwiki: tile warn=9 alert=1 -->\n:::query-table ${id}\n:::`)).toEqual([
+      expect.stringMatching(/^1:error:Query tile: alert must be at least warn/)
+    ]);
+    expect(messages(`<!-- powerwiki: chart span=7 -->\n:::query-table ${id}\n:::`)).toEqual([
+      expect.stringMatching(/^1:error:Query chart: span must be a whole number from 1 to 4/)
+    ]);
+  });
+
+  it("checks a pull requests comment and the link below it", () => {
+    expect(messages("<!-- powerwiki: pullrequests status=open -->\n[PRs](https://example.com)")).toEqual([
+      expect.stringMatching(/^1:error:Pull requests: Unknown status "open"/)
+    ]);
+    expect(messages('<!-- powerwiki: pullrequests repo="Repo" -->\n\nText')).toEqual([
+      expect.stringMatching(/^1:warning:Put a link to the repository's pull requests page on the line directly below/)
+    ]);
+  });
+
+  it("warns that a relative dashboard link only works in PowerWiki", () => {
+    expect(messages("[Board](/_dashboards/dashboard/6c1b5f3a-2d4e-4f7a-9b8c-0d1e2f3a4b5c)")).toEqual([
+      expect.stringMatching(/^1:warning:A relative dashboard link works only in PowerWiki/)
+    ]);
+  });
+
   it("accepts closed ::: blocks and single-line query tables", () => {
     expect(messages("::: mermaid\nflowchart LR\n:::\n::: query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 :::")).toEqual([]);
     expect(messages('::: query-chart 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 type=bar title="By state" :::')).toEqual([]);

@@ -2,7 +2,9 @@
 // Pure: the caller supplies the wiki's page paths and attachment names, so it
 // needs no network and is the same for an organization and a clone.
 
-import { isFallbackMarker, parseFallbackMarker } from "../rendering/queryFallbackMarker";
+import { parseDashboardColumns } from "../rendering/dashboardPlugin";
+import { parsePullRequestsArgs } from "../rendering/pullRequests";
+import { isFallbackMarker, parseFallbackMarker, readMarker, takeWidgetSpan } from "../rendering/queryFallbackMarker";
 
 export type FindingSeverity = "error" | "warning";
 
@@ -51,6 +53,7 @@ export function checkMarkdown(markdown: string, context: CheckContext): Markdown
 
   let fence: string | undefined;
   let openContainer: { readonly kind: string; readonly line: number } | undefined;
+  let openDashboard = false;
 
   lines.forEach((text, index) => {
     const line = index + 1;
@@ -77,9 +80,51 @@ export function checkMarkdown(markdown: string, context: CheckContext): Markdown
       return;
     }
 
-    // `<!-- powerwiki: chart|tree … -->` directly above a query table draws it
-    // as a chart or tree in PowerWiki; the built-in wiki shows the table.
+    // `<!-- powerwiki: … -->` comments: a dashboard and its end, a pull
+    // requests widget above its link, or a widget (chart, tree, tile, table)
+    // directly above a query table. The built-in wiki hides them all.
     if (isFallbackMarker(text)) {
+      const marker = readMarker(text);
+      if (marker?.kind === "dashboard") {
+        const { error } = parseDashboardColumns(marker.params);
+        if (error) {
+          findings.push({ severity: "error", line, message: `Dashboard: ${error}` });
+        }
+        if (/^\s/.test(text)) {
+          findings.push({
+            severity: "warning",
+            line,
+            message: "A dashboard comment starts a grid only at the top level of the page, not indented or inside a list or quote."
+          });
+        }
+        openDashboard = true;
+        return;
+      }
+      if (marker?.kind === "end") {
+        if (!/^(dashboard)?$/i.test(marker.params.trim())) {
+          findings.push({ severity: "error", line, message: "Write the end of a dashboard as `<!-- powerwiki: end dashboard -->`." });
+        } else if (!openDashboard) {
+          findings.push({ severity: "warning", line, message: "This ends a dashboard, but no `<!-- powerwiki: dashboard -->` comment comes before it." });
+        }
+        openDashboard = false;
+        return;
+      }
+      if (marker?.kind === "pullrequests") {
+        const taken = takeWidgetSpan(marker.params);
+        const parsed = taken.ok ? parsePullRequestsArgs(taken.rest) : taken;
+        if (!parsed.ok) {
+          findings.push({ severity: "error", line, message: `Pull requests: ${parsed.error}` });
+        }
+        if (!/\[[^\]]*\]\([^)]+\)|https?:\/\//.test(lines[index + 1] ?? "")) {
+          findings.push({
+            severity: "warning",
+            line,
+            message:
+              "Put a link to the repository's pull requests page on the line directly below this comment: the built-in wiki shows that link instead of the list."
+          });
+        }
+        return;
+      }
       const table = /^\s*:::\s*query-table\s+([^\s:]+)/i.exec(lines[index + 1] ?? "");
       if (!table) {
         findings.push({
@@ -88,9 +133,9 @@ export function checkMarkdown(markdown: string, context: CheckContext): Markdown
           message: "This PowerWiki comment does nothing here: put it on the line directly above a `:::query-table <query id>` line."
         });
       } else {
-        const marker = parseFallbackMarker(text, table[1]);
-        if (marker && !marker.ok) {
-          findings.push({ severity: "error", line, message: `${marker.label}: ${marker.error}` });
+        const parsed = parseFallbackMarker(text, table[1]);
+        if (parsed && !parsed.ok) {
+          findings.push({ severity: "error", line, message: `${parsed.label}: ${parsed.error}` });
         }
       }
       return;
@@ -140,6 +185,15 @@ export function checkMarkdown(markdown: string, context: CheckContext): Markdown
         if (!attachments.has(name.toLowerCase())) {
           findings.push({ severity: "error", line, message: `Attachment not found: /.attachments/${name}.` });
         }
+        continue;
+      }
+      if (/^\/_dashboards\/dashboard\//i.test(withoutAnchor)) {
+        findings.push({
+          severity: "warning",
+          line,
+          message:
+            "A relative dashboard link works only in PowerWiki: the built-in wiki takes a link starting with / for a wiki page. Use the dashboard's full https://dev.azure.com/<organization>/<project>/_dashboards/dashboard/<id> address."
+        });
         continue;
       }
       if (!withoutAnchor.startsWith("/")) {
