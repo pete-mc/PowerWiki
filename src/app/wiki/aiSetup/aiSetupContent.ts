@@ -43,7 +43,7 @@ export function organizationUrl(
 
 /** Quotes a shell argument only when it needs it (a project name with spaces). */
 function shellArgument(value: string): string {
-  return /^[\w.:/@<>-]+$/.test(value) ? value : `"${value.replace(/"/g, '\\"')}"`;
+  return /^[\w.:/@<>-]+$/.test(value) ? value : `"${value.replace(/[\\"]/g, (character) => `\\${character}`)}"`;
 }
 
 export function authAddCommand(target: AiSetupTarget): string {
