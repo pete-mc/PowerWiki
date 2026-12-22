@@ -25,6 +25,8 @@ body {
   --pw-font-size: 14px;
   --pw-font-size-s: 12px;
   --pw-font-size-menu: 13px;
+  /* Page text on a phone (the narrow layout): a little larger than ADO's 14px. */
+  --pw-font-size-reading: calc(var(--pw-font-size) + 2px);
 
   --pw-surface: var(--callout-background-color, var(--background-color, #ffffff));
   --pw-text: var(--text-primary-color, #201f1e);
@@ -5363,4 +5365,313 @@ body {
 
 .powerwiki-pages-sheet .wiki-page-tree-link {
   min-height: 44px;
+}
+
+/*
+ * Reading on a phone (AB#1980). The narrow layout only: wide is unchanged, and
+ * so is export, which never sees these rules. Sizes and spacing only - colours
+ * stay on the theme tokens.
+ */
+.powerwiki-shell[data-layout="narrow"] .markdown-preview {
+  font-size: var(--pw-font-size-reading);
+  line-height: 1.65;
+}
+
+/* A comfortable measure where a narrow window is still wide (a tablet held
+   upright, a VS Code panel). */
+.powerwiki-shell[data-layout="narrow"] .markdown-preview :is(p, ul, ol, dl, blockquote) {
+  max-width: 70ch;
+}
+
+/* Lists the author wrote; the lists PowerWiki draws (trees, pull requests)
+   keep their own spacing. */
+.powerwiki-shell[data-layout="narrow"] .markdown-preview :is(ul, ol):not([class*="powerwiki-"], [class*="powerwiki-"] *) {
+  padding-left: 1.4em;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview :is(ul, ol):not([class*="powerwiki-"], [class*="powerwiki-"] *) > li + li {
+  margin-top: 0.3em;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.5em 0 0.6em;
+  scroll-margin-top: 12px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview h1 {
+  font-size: 1.6em;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview h2 {
+  font-size: 1.35em;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview h3 {
+  font-size: 1.15em;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview :is(h1, h2, h3, h4, h5, h6):first-child {
+  margin-top: 0;
+}
+
+/* "On this page": a button above the page, and the headings in a sheet. */
+.powerwiki-outline {
+  display: flex;
+  justify-content: flex-end;
+  margin: -6px 0 8px;
+}
+
+.powerwiki-outline-button {
+  background: transparent;
+  border: 1px solid var(--pw-border);
+  border-radius: 18px;
+  color: var(--pw-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--pw-font-size);
+  min-height: 36px;
+  padding: 0 14px;
+}
+
+.powerwiki-outline-button:hover,
+.powerwiki-outline-button[aria-expanded="true"] {
+  background: var(--pw-hover);
+}
+
+.powerwiki-outline-scrim {
+  background: var(--pw-scrim);
+  inset: 0;
+  position: fixed;
+  z-index: 60;
+}
+
+.powerwiki-outline-sheet {
+  background: var(--pw-surface);
+  border-radius: 12px 12px 0 0;
+  bottom: 0;
+  box-shadow: var(--pw-drawer-shadow);
+  box-sizing: border-box;
+  color: var(--pw-text);
+  left: 0;
+  max-height: 70%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  position: fixed;
+  right: 0;
+  z-index: 61;
+}
+
+.powerwiki-outline-sheet-header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 4px 0 12px;
+}
+
+.powerwiki-outline-sheet-header h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 8px 0;
+}
+
+.powerwiki-outline-close {
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  font-size: 22px;
+  height: 44px;
+  width: 44px;
+}
+
+.powerwiki-outline-sheet ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.powerwiki-outline-item {
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--pw-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--pw-font-size-reading);
+  min-height: 44px;
+  padding: 8px 12px;
+  text-align: left;
+  width: 100%;
+}
+
+.powerwiki-outline-item:hover,
+.powerwiki-outline-item:focus-visible {
+  background: var(--pw-hover);
+}
+
+.powerwiki-outline-item[data-outline-level="1"] {
+  font-weight: 600;
+}
+
+/* Wide tables as cards: one card per row, each value beside its header's
+   label. The table and its cells are as rendered; only their display changes,
+   so "Show as table" puts the table back exactly. */
+.powerwiki-table-view-bar {
+  display: none;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview .powerwiki-table-view-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+}
+
+.powerwiki-table-view-toggle {
+  background: transparent;
+  border: 1px solid var(--pw-border);
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--pw-font-size);
+  min-height: 36px;
+  padding: 0 12px;
+}
+
+.powerwiki-table-view-toggle:hover {
+  background: var(--pw-hover);
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table[data-pw-view="cards"] {
+  display: block;
+  overflow: visible;
+  width: 100%;
+}
+
+/* The header row says nothing a card's labels do not, but stays for screen
+   readers. */
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table[data-pw-view="cards"] thead {
+  border: 0;
+  clip: rect(0 0 0 0);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table[data-pw-view="cards"] tbody {
+  display: block;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table[data-pw-view="cards"] tr {
+  background: transparent;
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  display: block;
+  margin-bottom: 10px;
+  padding: 2px 12px;
+}
+
+/* Each cell is a two-column row: its label (::before) and, in the anonymous
+   cell the browser wraps round the rest, the value with its inline Markdown. */
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table[data-pw-view="cards"] td {
+  border: 0;
+  border-bottom: 1px solid var(--pw-border);
+  border-collapse: separate;
+  box-sizing: border-box;
+  display: table;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 8px 0;
+  table-layout: fixed;
+  text-align: start !important;
+  width: 100%;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table[data-pw-view="cards"] td:last-child {
+  border-bottom: 0;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table[data-pw-view="cards"] td[data-pw-label]::before {
+  color: var(--pw-text-secondary);
+  content: attr(data-pw-label);
+  display: table-cell;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  padding-right: 12px;
+  vertical-align: top;
+  width: 38%;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table[data-pw-view="cards"] td[data-pw-empty] {
+  display: none;
+}
+
+/* Diagrams fit the width; a tap opens them full screen to pinch and pan. The
+   frame never scrolls, so a swipe that starts on one still scrolls the page. */
+.powerwiki-shell[data-layout="narrow"] .markdown-preview pre.mermaid-rendered {
+  cursor: zoom-in;
+  overflow: hidden;
+  padding: 8px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview pre.mermaid-rendered > svg {
+  height: auto;
+  max-width: 100% !important;
+  min-width: 0 !important;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-mermaid-tools {
+  display: none;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview img {
+  height: auto;
+  max-width: 100%;
+}
+
+/* The full-screen viewer fills the frame (the browser's own fullscreen is
+   blocked there), with finger-sized controls. */
+.powerwiki-shell[data-layout="narrow"] .powerwiki-zoom {
+  background: rgba(0, 0, 0, 0.92);
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-zoom-bar {
+  padding: 8px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-zoom-bar button {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.powerwiki-zoom-stage {
+  overscroll-behavior: contain;
+}
+
+/* Code scrolls sideways inside itself, under a Copy button that stays put and
+   is big enough for a thumb. */
+.powerwiki-shell[data-layout="narrow"] .markdown-preview pre.powerwiki-code-block {
+  font-size: 0.875em;
+  overflow: hidden;
+  padding-top: 48px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview pre.powerwiki-code-block > code {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview .powerwiki-copy-code {
+  font-size: var(--pw-font-size);
+  min-height: 36px;
+  min-width: 72px;
+  opacity: 1;
+  right: 6px;
+  top: 6px;
 }

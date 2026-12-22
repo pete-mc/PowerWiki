@@ -77,9 +77,17 @@ export function naturalDiagramWidth(svg: SVGSVGElement): number {
  * {@link MIN_DIAGRAM_SCALE}: a `min-width` beats the `max-width: 100%` that
  * fits a diagram to the page, and the diagram's frame scrolls sideways
  * (`overflow-x: auto`), never the page. Run after each Mermaid pass.
+ *
+ * In the narrow layout a diagram fits the width instead, however small, and a
+ * tap opens it full screen to pinch and pan: a frame that scrolls sideways
+ * under a finger is hard to tell from the page (AB#1980).
  */
-export function keepDiagramsReadable(container: HTMLElement): void {
+export function keepDiagramsReadable(container: HTMLElement, narrow = false): void {
   for (const svg of Array.from(container.querySelectorAll<SVGSVGElement>("pre.mermaid-rendered > svg"))) {
+    if (narrow) {
+      svg.style.removeProperty("min-width");
+      continue;
+    }
     const width = minimumDiagramWidth(naturalDiagramWidth(svg));
     if (width !== undefined) {
       svg.style.minWidth = `${width}px`;

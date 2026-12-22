@@ -92,6 +92,7 @@ async function main() {
 
     await runSuite(page);
     await runResponsiveSuite(page);
+    await runReadingSuite(page);
     await runDashboardSuite(context);
     await runPhoneNavigationSuite(page);
 
@@ -1064,6 +1065,129 @@ async function runResponsiveSuite(page) {
   }
 }
 
+/**
+ * AB#1980: reading on a phone. At 390x844 a wide table is cards with a toggle,
+ * "On this page" jumps to a heading and puts it in the address, a tap on a
+ * diagram opens the full-screen viewer, and Copy works where the Clipboard API
+ * is blocked. At 1400 none of it shows. Puts the viewport back however it ends.
+ */
+async function runReadingSuite(page) {
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForSelector('.powerwiki-shell[data-layout="narrow"]', { timeout: 10_000 });
+
+    await test("at 390px a wide table is cards, and the toggle switches it to a table and back", async () => {
+      await openPageAnyLayout(page, "Markdown-reference", "/Guides/Markdown-reference");
+      const cards = page.locator('.markdown-preview table[data-pw-view="cards"]');
+      await cards.first().waitFor({ timeout: 10_000 });
+      assert((await cards.count()) === 1, `${await cards.count()} tables are cards; only the nine-column one should be`);
+      await assertNoSidewaysScroll(page);
+      // Each value has its header's label beside it.
+      const cell = cards.locator("tbody tr").first().locator("td").nth(1);
+      assert((await cell.getAttribute("data-pw-label")) === "Column two", "the second cell is not labelled Column two");
+      const label = await cell.evaluate((element) => getComputedStyle(element, "::before").content);
+      assert(label.includes("Column two"), `the card shows no label: ${label}`);
+      await cards.first().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(ARTIFACTS, "reading-390-cards.png") });
+
+      const toggle = page.locator(".powerwiki-table-view-toggle");
+      assert((await toggle.innerText()) === "Show as table", `the toggle says ${await toggle.innerText()}`);
+      await toggle.click();
+      await page.waitForSelector('.markdown-preview table[data-pw-view="table"]', { timeout: 5_000 });
+      assert((await toggle.innerText()) === "Show as cards", "the toggle did not change");
+      // As a table it scrolls inside itself, never the page.
+      await assertNoSidewaysScroll(page);
+      await toggle.click();
+      await page.waitForSelector('.markdown-preview table[data-pw-view="cards"]', { timeout: 5_000 });
+    });
+
+    await test("at 390px On this page jumps to a heading and sets the anchor", async () => {
+      const button = page.locator(".powerwiki-outline-button");
+      await button.click();
+      const sheet = page.locator(".powerwiki-outline-sheet");
+      await sheet.waitFor({ timeout: 5_000 });
+      const items = await sheet.locator(".powerwiki-outline-item").allInnerTexts();
+      assert(items.includes("Wide table") && items.includes("Code"), `the sheet lists: ${items.join(" | ")}`);
+      await page.screenshot({ path: path.join(ARTIFACTS, "reading-390-on-this-page.png") });
+      await sheet.locator(".powerwiki-outline-item", { hasText: "Wide table" }).click();
+      await sheet.waitFor({ state: "detached", timeout: 5_000 });
+      await page.waitForFunction(() => window.location.href.includes("anchor=wide-table"), undefined, { timeout: 5_000 });
+      await page.waitForFunction(
+        () => {
+          const top = document.getElementById("wide-table")?.getBoundingClientRect().top;
+          return top !== undefined && top >= -2 && top < 200;
+        },
+        undefined,
+        { timeout: 5_000 }
+      );
+    });
+
+    await test("at 390px Copy copies a code block where the Clipboard API is blocked", async () => {
+      // The hub frame refuses the async Clipboard API; the tap's execCommand
+      // fallback must do the copy.
+      await page.evaluate(() => {
+        window.__pwCopied = undefined;
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: () => Promise.reject(new DOMException("blocked", "NotAllowedError")) },
+        });
+        document.addEventListener(
+          "copy",
+          () => {
+            const active = document.activeElement;
+            window.__pwCopied = active && "value" in active ? active.value : String(document.getSelection());
+          },
+          { once: true }
+        );
+      });
+      const copy = page.locator(".markdown-preview pre", { hasText: "export function greet" }).locator(".powerwiki-copy-code");
+      const box = await copy.boundingBox();
+      assert(box.height >= 36 && (await copy.evaluate((element) => getComputedStyle(element).opacity)) === "1", "Copy is not a visible, thumb-sized button");
+      await copy.click();
+      await copy.filter({ hasText: "Copied" }).waitFor({ timeout: 5_000 });
+      const copied = await page.evaluate(() => window.__pwCopied ?? "");
+      assert(copied.includes("export function greet"), `copied: ${JSON.stringify(copied)}`);
+      // The block scrolls inside itself; the button stays where it is.
+      await assertNoSidewaysScroll(page);
+    });
+
+    await test("at 390px diagrams fit, and a tap opens the full-screen viewer, which closes", async () => {
+      await openPageAnyLayout(page, "Diagrams", "/Guides/Diagrams");
+      const diagram = page.locator(".markdown-preview pre.mermaid-rendered").nth(1);
+      await diagram.locator("svg").waitFor({ timeout: 60_000 });
+      await assertNoSidewaysScroll(page);
+      const fits = await page.evaluate(() =>
+        [...document.querySelectorAll(".markdown-preview pre.mermaid-rendered")].every((pre) => pre.scrollWidth <= pre.clientWidth + 1)
+      );
+      assert(fits, "a diagram scrolls sideways in its frame");
+      await diagram.scrollIntoViewIfNeeded();
+      await diagram.click();
+      const overlay = page.locator(".powerwiki-mermaid-zoom");
+      await overlay.waitFor({ timeout: 5_000 });
+      const box = await overlay.boundingBox();
+      assert(Math.round(box.width) === 390 && Math.round(box.height) === 844, `the viewer is ${box.width}x${box.height}`);
+      await page.screenshot({ path: path.join(ARTIFACTS, "reading-390-diagram.png") });
+      await overlay.locator('[aria-label="Close"]').click();
+      await overlay.waitFor({ state: "detached", timeout: 5_000 });
+    });
+
+    await test("at 1400px reading is unchanged: no cards, no On this page, hover tools", async () => {
+      await page.setViewportSize({ width: 1400, height: 900 });
+      await page.waitForSelector('.powerwiki-shell[data-layout="wide"]', { timeout: 10_000 });
+      await openPageAnyLayout(page, "Markdown-reference", "/Guides/Markdown-reference");
+      assert((await page.locator(".powerwiki-outline-button").count()) === 0, "On this page shows in the wide layout");
+      const table = page.locator(".markdown-preview table").nth(1);
+      const display = await table.evaluate((element) => [getComputedStyle(element).display, getComputedStyle(element.querySelector("thead")).position]);
+      assert(display[0] === "block" && display[1] !== "absolute", `the wide table is drawn as ${display.join(", ")}`);
+      assert((await page.locator(".powerwiki-table-view-toggle:visible").count()) === 0, "a card toggle shows in the wide layout");
+      const opacity = await page.locator(".powerwiki-copy-code").first().evaluate((element) => getComputedStyle(element).opacity);
+      assert(opacity === "0", `Copy shows without hover (opacity ${opacity})`);
+    });
+  } finally {
+    await page.setViewportSize({ width: 1400, height: 900 });
+  }
+}
+
 /** Opens a page from the tree, through the drawer when the tree is one. */
 /**
  * A dashboard page over the sandbox's fake Azure Boards and Repos
@@ -1449,7 +1573,8 @@ async function assertLayoutSound(page, viewport) {
     // A wide table scrolls; it must not squeeze its columns to a letter a line.
     const narrowest = await page.evaluate(() =>
       Math.min(
-        ...[...document.querySelectorAll(".markdown-preview table:not(.powerwiki-query-table table) :is(th, td)")].map(
+        // A table shown as cards (AB#1980) has no columns to squeeze.
+        ...[...document.querySelectorAll('.markdown-preview table:not(.powerwiki-query-table table):not([data-pw-view="cards"]) :is(th, td)')].map(
           (cell) => cell.getBoundingClientRect().width
         )
       )

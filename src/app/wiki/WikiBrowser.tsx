@@ -3645,6 +3645,7 @@ export function WikiBrowser({
               onEditDiagram={handleEditDiagram}
               onToggleTask={handleToggleTask}
               linkEmbeds={capabilities.embeds ? "frames" : undefined}
+              onThisPage
             />
             </AnchoredCommentsLayer>
           </>

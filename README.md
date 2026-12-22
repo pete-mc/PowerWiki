@@ -547,15 +547,35 @@ in a narrow VS Code panel:
   name (and to pass the name to a full-text search), your **Favourites** and
   **Recent** pages, and the whole tree. Add or remove a favourite from the page
   menu (**⋮**). A long breadcrumb shortens to "… / parent / page"; tap **…** for
-  the rest. Comments open as a full-width sheet. Wide tables, code blocks, query
-  tables and diagrams scroll inside themselves rather than scrolling the page
-  sideways.
+  the rest. Comments open as a full-width sheet. Nothing scrolls the page
+  sideways: code blocks and query tables scroll inside themselves.
 
 Favourites and Recent (the last 12 pages) are yours alone, kept per wiki: in
 Azure DevOps in its extension data service, as user-scoped documents (no extra
 permission is needed, and nothing is written to the wiki); in VS Code in the
 workspace's state. A page deleted or renamed outside PowerWiki drops out of
 both lists the next time the wiki's page list loads.
+
+### Reading on a phone
+
+In the narrow layout a page is set up for reading on a small screen. The wide
+layout, Word and PDF export, and the stored Markdown are unchanged.
+
+- **Text** is a little larger, with spacing and line length for a narrow
+  screen, in the Azure DevOps theme's colours.
+- **On this page**, above the page, lists its headings in a sheet (on a page
+  with two or more). Choosing one scrolls to it and puts it in the address
+  (`&anchor=`), so the link can be shared.
+- **Wide tables** (more than three columns, or too wide for the screen) show
+  as one card per row, each value beside its column's header. **Show as table**
+  switches back. Query tables are left as tables and scroll inside themselves.
+- **Diagrams** (Mermaid, query charts, work item tree diagrams, draw.io) fit
+  the width. A tap opens one full screen inside PowerWiki, where you pinch to
+  zoom and drag to pan; a swipe that starts on a diagram still scrolls the
+  page.
+- **Code blocks** scroll sideways inside themselves under a large **Copy**
+  button. Where copying is blocked, the code is selected instead so you can
+  use the phone's own Copy.
 
 The PowerWiki version is shown at the foot of the page menu (**⋮**).
 
@@ -727,7 +747,7 @@ A work item tree draws a work item and its descendants over parent–child links
 | `direction` | `auto` | `down` draws children under their parent; `right` draws them beside it, so siblings stack down the page. `auto` turns the tree on its side when one work item has more than 6 children drawn, or when its widest level would be too wide to read top-down. |
 | `layout` | `diagram` | `list` shows the tree as an indented outline instead: type, id, title and a state chip in the state's colour, each level collapsible. Click an item, or move to it with the arrow keys and press Enter, to open it. |
 
-On a phone (PowerWiki's narrow layout) a tree without a `layout` shows as the list, with **Show diagram** to switch; the diagram then has **Show list**. The choice lasts until the page is shown again. A diagram is never shrunk below about 70% of its size to fit the page, so its labels stay readable: a wider one scrolls sideways inside its own frame (this applies to every Mermaid diagram). Word and PDF exports print the layout the directive names — a list as nested bullets with each work item's type, id, title and state — and otherwise the diagram.
+On a phone (PowerWiki's narrow layout) a tree without a `layout` shows as the list, with **Show diagram** to switch; the diagram then has **Show list**. The choice lasts until the page is shown again. Outside the narrow layout a diagram is never shrunk below about 70% of its size to fit the page, so its labels stay readable: a wider one scrolls sideways inside its own frame (this applies to every Mermaid diagram). On a phone a diagram fits the width instead, and a tap opens it full screen to zoom (see [Reading on a phone](#reading-on-a-phone)). Word and PDF exports print the layout the directive names — a list as nested bullets with each work item's type, id, title and state — and otherwise the diagram.
 
 `types` and `hideDone` keep an item that does not match when it leads to one that does, so a closed Feature with open Stories under it still connects them; the work item named in the directive is always shown. Only parent–child links are followed: related, predecessor/successor and other links are not drawn. At most 25 children are drawn under one work item (the rest are summed into a "+N more" box) and 150 work items in one diagram; the note under the diagram says when the tree is larger. Work items in other projects are labelled with their project. Work items the reader cannot see, or that were deleted, are left out with their children, and the note says how many. An unknown parameter or an invalid value shows an inline message on the page instead of a diagram; the block form (`::: workitem-tree <id> ...` with a closing `:::` on a later line) works as it does for query tables.
 
