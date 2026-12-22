@@ -102,8 +102,12 @@ export function browserRequestContext(page) {
   };
 }
 
-/** Launches the browser (system Chrome, or PW_CHANNEL) against the persistent profile. */
-export async function launch({ headless = false } = {}) {
+/**
+ * Launches the browser (system Chrome, or PW_CHANNEL) against the persistent
+ * profile. `extraArgs` adds command-line switches for one run (the speed
+ * budget keeps the extension frame in-process, see speedBudget.mjs).
+ */
+export async function launch({ headless = false, extraArgs = [] } = {}) {
   const options = {
     headless,
     viewport: { width: 1600, height: 1000 },
@@ -117,6 +121,7 @@ export async function launch({ headless = false } = {}) {
       "--hide-crash-restore-bubble",
       "--disable-features=DownloadBubble,DownloadBubbleV2",
       "--disable-dev-shm-usage",
+      ...extraArgs,
     ],
   };
   // The Playwright-managed build is selected by omitting channel entirely, not

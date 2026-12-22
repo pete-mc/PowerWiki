@@ -21,6 +21,21 @@ export const MERMAID_SOURCE_ATTR = "data-mermaid-source";
 /** The Mermaid theme a node was drawn with, so a host theme change can redraw it. */
 const MERMAID_THEME_ATTR = "data-mermaid-theme";
 
+/**
+ * The room a diagram's placeholder keeps on the page until it is drawn
+ * (`pre.mermaid` in styles.css). Set to the height the diagram was last drawn
+ * at, so the text below it does not move when it is drawn again: on a return
+ * to the page, a theme change, or a keystroke in the editor's preview.
+ */
+export const DIAGRAM_HEIGHT_PROPERTY = "--pw-diagram-height";
+/** Every diagram node, drawn or not, in page order. */
+const DIAGRAM_NODES = "pre.mermaid, pre.mermaid-rendered, pre.mermaid-error";
+const REMEMBERED_HEIGHTS = 200;
+/** Last drawn height by diagram source. */
+const drawnHeights = new Map<string, number>();
+/** Last drawn heights by position, for a diagram whose source has just changed. */
+const drawnHeightsByPosition = new WeakMap<HTMLElement, number[]>();
+
 function loadMermaid(): Promise<MermaidApi> {
   mermaidPromise ??= Promise.all([
     import("mermaid"),
@@ -62,6 +77,7 @@ export async function renderMermaidDiagrams(
   normalizeMermaidCodeBlocks(container);
   const theme = resolveTheme(mode);
   resetDiagramsDrawnInAnotherTheme(container, theme);
+  reserveDiagramSpace(container);
 
   const nodes = Array.from(container.querySelectorAll<HTMLElement>(
     "pre.mermaid:not([data-processed='true'])"
@@ -83,6 +99,7 @@ export async function renderMermaidDiagrams(
       node.setAttribute(MERMAID_THEME_ATTR, theme);
       claimedNodes.delete(node);
     }
+    rememberDrawnHeights(container);
   } catch (error: unknown) {
     for (const node of nodes) {
       renderMermaidError(node, error);
@@ -155,6 +172,45 @@ function ensureMermaidInitialized(mermaid: MermaidApi, theme: string): void {
     theme: theme as Parameters<typeof mermaid.initialize>[0]["theme"],
   });
   currentTheme = theme;
+}
+
+/** Gives each diagram not yet drawn the height it was last drawn at, if known. */
+function reserveDiagramSpace(container: HTMLElement): void {
+  const byPosition = drawnHeightsByPosition.get(container);
+  const diagrams = Array.from(container.querySelectorAll<HTMLElement>(DIAGRAM_NODES));
+  diagrams.forEach((node, index) => {
+    if (!node.classList.contains("mermaid")) {
+      return;
+    }
+    const height = drawnHeights.get(node.textContent?.trim() ?? "") ?? byPosition?.[index];
+    if (height) {
+      node.style.setProperty(DIAGRAM_HEIGHT_PROPERTY, `${Math.round(height)}px`);
+    }
+  });
+}
+
+function rememberDrawnHeights(container: HTMLElement): void {
+  const diagrams = Array.from(container.querySelectorAll<HTMLElement>(DIAGRAM_NODES));
+  const byPosition = drawnHeightsByPosition.get(container) ?? [];
+  diagrams.forEach((node, index) => {
+    const source = node.getAttribute(MERMAID_SOURCE_ATTR);
+    const height = node.getBoundingClientRect().height;
+    // Not laid out (a hidden tab, a test document): nothing worth keeping.
+    if (!node.classList.contains("mermaid-rendered") || !source || height <= 0) {
+      return;
+    }
+    byPosition[index] = height;
+    drawnHeights.delete(source);
+    drawnHeights.set(source, height);
+  });
+  drawnHeightsByPosition.set(container, byPosition);
+  while (drawnHeights.size > REMEMBERED_HEIGHTS) {
+    const oldest = drawnHeights.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    drawnHeights.delete(oldest);
+  }
 }
 
 function normalizeMermaidCodeBlocks(container: HTMLElement): void {

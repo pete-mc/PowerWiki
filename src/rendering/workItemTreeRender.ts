@@ -28,6 +28,7 @@ import {
   type WorkItemTreeSpec,
 } from "./workItemTree";
 import { createExportTreeList, createTreeList, TREE_ITEM_ATTR, TREE_ITEM_SELECTOR } from "./workItemTreeList";
+import { setWidgetBusy } from "./widgetLoading";
 
 export { TREE_ITEM_ATTR, TREE_ITEM_SELECTOR };
 
@@ -303,6 +304,7 @@ export function enrichWorkItemTrees(container: HTMLElement, ctx: WorkItemTreeEnr
       continue;
     }
 
+    setWidgetBusy(element, false);
     const key = workItemTreeKey(spec);
     const cached = ctx.cache.get(key);
     if (cached) {
@@ -323,6 +325,7 @@ export function enrichWorkItemTrees(container: HTMLElement, ctx: WorkItemTreeEnr
     }
 
     renderWorkItemTreeMessage(element, `Loading work item ${spec.rootId}.`, false);
+    setWidgetBusy(element, true);
     if (ctx.inFlight.has(key)) {
       continue;
     }

@@ -21,6 +21,7 @@ import {
   readLoadedVersion,
   sleep,
 } from "./lib.mjs";
+import { runSpeedBudget } from "./speedBudget.mjs";
 
 // A valid 1x1 PNG — if the attachments body encoding is wrong the stored bytes
 // won't decode and the <img> will have naturalWidth 0.
@@ -4001,12 +4002,23 @@ try {
   console.log(relevantFailures.length ? relevantFailures.slice(0, 20).join("\n") : "(none)");
   console.log("\n--- attachments PUT response ---");
   console.log(attachmentResp ? JSON.stringify(attachmentResp) : "(no attachments PUT seen)");
+  await deleteAttachments(authenticatedRequestContext, uploadedAttachments);
+  await context.close();
+
+  // The speed budget for the first readable page (AB#1983). Last, in a browser
+  // of its own: it needs the extension frame in-process to throttle it, and it
+  // must not slow the checks above. PW_SPEED=0 skips it.
+  if (process.env.PW_SPEED === "0") {
+    console.log("\nspeed budget skipped (PW_SPEED=0)");
+  } else {
+    console.log("\n--- speed budget (first readable text, throttled) ---");
+    await runSpeedBudget({ check }).catch((error) => check(false, `speed budget could not run: ${error.message}`));
+  }
+
   fs.writeFileSync(
     path.join(ARTIFACTS_DIR, "summary.json"),
     JSON.stringify({ failures, consoleErrors: errorNoise }, null, 2)
   );
-  await deleteAttachments(authenticatedRequestContext, uploadedAttachments);
   console.log(`\n${failures.length === 0 ? "ALL CHECKS PASSED" : `${failures.length} CHECK(S) FAILED`}`);
-  await context.close();
   process.exitCode = failures.length === 0 ? 0 : 1;
 }

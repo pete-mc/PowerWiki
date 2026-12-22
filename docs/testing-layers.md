@@ -21,10 +21,20 @@ fake work items and pull requests, and adds a `/Dashboard` page that uses them
 (see `src/sandbox/fakeBoards.ts`); without it the sandbox shows how those
 widgets degrade when the host has no Azure Boards or Azure Repos.
 
+To imitate the hub's start-up timing (AB#1983), `?cache=1` keeps the wiki list
+and page tree between reloads, `?hubNav=1500` answers a host navigation service
+that late and reads the route the hub's way (the hash, else `?route=`), and
+`?wikisLatency=2500` slows the wiki list alone, so a return visit is on screen
+from the kept list before the fresh one answers. Together they open a link that
+kept only its `?route=` the way sign-in hands one back.
+
 This is the right loop for rendering, the editors, the page tree, export, and
 theming — most of the codebase. It cannot catch REST-contract drift, permission
 errors, host-service behaviour, or CDN problems, because it fakes the wiki client
-and skips the extension SDK entirely. Follow, work-item enrichment, and
+and skips the extension SDK entirely. Canary 1.20.0.128 is the example: every
+sandbox test passed, and on the hub a page asked for before the wiki list had
+answered went through a branch lookup the fake client does not have, which
+called the SDK with its arguments swapped and failed every load after the first. Follow, work-item enrichment, and
 `@mention` resolution go through host services that are not faked, so they
 degrade; the seed content includes examples so you can see how.
 
@@ -113,6 +123,40 @@ A change to the manifest (a new contribution, a scope) is therefore first seen
 in Azure DevOps on the canary, after it merges. That is acceptable because the
 canary is private: a bad one affects only the `dataversepowertools` organization
 and the next merge replaces it.
+
+#### The speed budget
+
+`pw:verify` ends with a timing check for the first readable page
+(`tools/pw/speedBudget.mjs`, AB#1983), run in a browser of its own so the
+extension frame shares the page's renderer and is throttled with it. It also
+runs on its own: `PW_EXTENSION=powerwiki-canary node tools/pw/speedBudget.mjs`.
+
+| Condition | Value |
+| --- | --- |
+| Network | Fast 4G: 9 Mbps down, 1.5 Mbps up, 150 ms RTT (CDP `Network.emulateNetworkConditions`) |
+| CPU | ×4 slower (CDP `Emulation.setCPUThrottlingRate`) |
+| Device | A Pixel 7's user agent, touch and 412x839 window, as the phone pass uses |
+| Pages | Home, and the deepest page of the default wiki up to five levels down (`PW_SPEED_DEEP_PAGE` overrides) |
+| Measured | Navigation start to the preview first holding the page's text; median of `PW_SPEED_RUNS` (3) |
+| **Budget** | **5 s cold, 3 s warm**, for both pages |
+| Fails | Only over budget by more than 30% (6.5 s cold, 3.9 s warm) |
+
+Cold clears the browser cache and PowerWiki's kept wiki list and tree; warm is
+the visit straight after. Every run and median is printed as an `INFO: speed:`
+line with the time the shell appeared and the first REST call left, so a
+regression shows where it went. `PW_SPEED=0` skips the check.
+
+Why not the item's draft target of 2 s: about 1.1–1.4 s passes between the
+shell appearing and the first REST call leaving, all of it the SDK's own
+round trips to the host (the handshake, the location service, the resource
+area, then an access token), and a cold load spends about 3.3 s getting the
+shell on screen at all. Measured on canary 1.20.0.126 before AB#1983: Home
+7.2 s cold and 4.4 s warm, a page five levels deep 9.4 s cold and 5.1 s warm.
+The budget is what the parallel requests, the kept wiki list and the smaller
+bundle should reach; tighten it once the canary shows the real figures.
+Measured on canary 1.20.0.130 with AB#1983 (medians of 3): Home 5.1 s cold and
+2.4 s warm, the page five levels deep 5.1 s cold and 2.4 s warm. Cold, about
+3.0 s of that passes before the shell is on screen.
 
 ### Retired: the dev extension
 
