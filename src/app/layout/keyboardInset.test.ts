@@ -25,4 +25,10 @@ describe("keyboardInset", () => {
   it("rounds away a fraction of a pixel", () => {
     expect(keyboardInset(844, { height: 843.6, offsetTop: 0 })).toBe(0);
   });
+
+  it("counts only what lies below a scrolled visual viewport, and nothing when it is taller", () => {
+    expect(keyboardInset(844, { height: 500, offsetTop: 0 })).toBe(344);
+    expect(keyboardInset(844, { height: 500, offsetTop: 100 })).toBe(244);
+    expect(keyboardInset(844, { height: 900, offsetTop: 0 })).toBe(0);
+  });
 });

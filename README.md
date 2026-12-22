@@ -579,6 +579,38 @@ layout, Word and PDF export, and the stored Markdown are unchanged.
 
 The PowerWiki version is shown at the foot of the page menu (**⋮**).
 
+### Editing on a phone
+
+Monaco, the full editor, handles touch selection badly, so on a phone each
+heading in the page has a small pencil button. It opens just that section —
+from the heading to the next heading of the same or a higher level — in a
+plain text box, where touch selection, autocorrect and the keyboard's own
+dictation work as usual. A toolbar above the keyboard has bold, italic, a
+bulleted list, a task, a link, a heading (each tap goes one level deeper, then
+back to plain text) and **Add photo**.
+
+- **Saving** puts the section back into the page and saves it like any edit, so
+  if someone else saved in the meantime the two are merged and shown for review
+  (see [Saving when someone else saved first](#saving-when-someone-else-saved-first)).
+  Nothing outside the section changes: the rest of the page is written back
+  byte for byte, line endings included.
+- **Suggest instead of saving** (where the host has comments) posts the change
+  as a [suggested edit](#suggested-edits) rather than saving it.
+- **Add photo** opens the camera where the phone offers it, and the file picker
+  otherwise. The photo is shrunk on the phone to at most 2048 pixels on its long
+  edge and stored as a JPEG; a small image (within that size and under 1 MB)
+  goes up as it is, so a screenshot stays a PNG. It is uploaded to the wiki's
+  attachments like any other image, and its link goes where the cursor was.
+  Uploaded attachments cannot be deleted from the wiki, so take care what you
+  choose.
+- **Edit the whole page instead** continues in the full editor, keeping what
+  you typed; the page menu's **Edit page** opens the full editor too.
+
+The buttons appear in the narrow layout, and in the medium layout on a touch
+screen (a phone on its side, a tablet). A heading inside a list or a quote, or
+in YAML front matter at the top of the page, is part of the section around it
+and has no button of its own.
+
 ### Reviewing and sharing from a phone
 
 - **Needs your review** lists the open suggested edits and the comment threads
