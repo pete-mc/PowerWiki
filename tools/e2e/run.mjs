@@ -441,7 +441,7 @@ async function runSuite(page) {
     // Through Monaco, the way a person edits, rather than by setting state.
     await page.locator(".wiki-editor-shell .monaco-editor").first().click();
     await page.keyboard.press("Control+End");
-    await page.keyboard.type("\n\n## Added by the e2e run\n");
+    await page.keyboard.type("\n\n## Added by the e2e run\n\n::: query-table e2e-query :::\n");
 
     await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Save" }).click();
     await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 30_000 });
@@ -466,6 +466,14 @@ async function runSuite(page) {
         ),
       undefined,
       { timeout: 20_000 }
+    );
+  });
+
+  await test("saving converts a one-line query table to the form the built-in wiki reads", async () => {
+    const saved = await page.evaluate((path) => window.powerWikiSandbox.pageContent(path), "/Guides/Diagrams");
+    assert(
+      /^:::query-table e2e-query\r?\n:::$/m.test(saved) && !saved.includes("::: query-table e2e-query :::"),
+      `the saved page holds ${JSON.stringify(saved.slice(-80))}`
     );
   });
 

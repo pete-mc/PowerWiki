@@ -32,10 +32,14 @@ export const WORK_ITEM_SELECTOR = `[${WORK_ITEM_ATTR}]`;
  * Adds Azure DevOps work item conveniences while keeping the stored Markdown
  * portable:
  *
- *   ::: query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 :::
+ *   :::query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61
+ *   :::
  *   ::: query-chart 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 type=pie groupBy=System.State :::
  *   ::: workitem-tree 1234 depth=2 :::
  *   #1234
+ *
+ * The older one-line query table "::: query-table <id> :::" still renders here,
+ * but the built-in wiki cannot read it; see src/wiki/queryTableSyntax.ts.
  */
 export function adoWorkItemsPlugin(md: MarkdownIt): void {
   md.block.ruler.before("fence", "query_table", (state, startLine, endLine, silent) => {

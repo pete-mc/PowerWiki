@@ -140,7 +140,7 @@ The current implementation provides a working Power Wiki experience:
 - Renders named Markdown footnotes (`[^note]` and `[^note]: ...`) with links to the notes and back. The editor toolbar can insert a new footnote or reference an existing one in Code, Split Code, and Rich Text modes. Rich Text displays and edits existing footnotes. Newly inserted notes can be edited after switching away from and back to Rich Text. The footnote editor accepts Markdown. Switching editing modes resets the Rich Text undo history. Word exports include links between footnote references and notes. In the built-in Wiki on Azure DevOps Server and Services, footnote syntax appears as literal text.
 - Renders Mermaid diagrams through the bundled Mermaid 13 runtime, including standard fenced blocks and Azure DevOps `::: mermaid` blocks. Diagrams follow the Azure DevOps light or dark theme and keep the dagre layout, so existing pages do not re-flow. A diagram can opt in to the ELK layout (`config: { layout: elk }`) or the hand-drawn look (`look: handDrawn`) in its own front matter, and `$$…$$` in a label is typeset as maths; each of these downloads its engine only when a diagram uses it. Mermaid 13 draws every label as SVG text: `<br>`, `<b>`, `<i>` and Markdown strings format the label, while other HTML tags in a label are shown as written. Mermaid 13 has no `neo` look; a diagram that asks for it is drawn in the standard style. Diagrams look different from the built-in wiki's older Mermaid, but the stored Markdown is unchanged.
 - Renders inline work item references such as `#1234` as Azure Boards badges that open the native work item form.
-- Renders embedded saved query tables written as `::: query-table <query-id> :::`, with a native Azure DevOps query link when hosted by Azure DevOps Services.
+- Renders embedded saved query tables written as `:::query-table <query-id>` with the closing `:::` on the next line (the form the built-in wiki reads), with a native Azure DevOps query link when hosted by Azure DevOps Services.
 - Renders saved queries as pie or bar charts written as `::: query-chart <query-id> type=pie groupBy=System.State :::`, counted in the browser and drawn through Mermaid, so they follow the theme, zoom, and export to Word and PDF. See [Query charts](#query-charts).
 - Draws a work item and its children as a live diagram written as `::: workitem-tree 1234 depth=2 :::`, through Mermaid, with each work item opening its form. See [Work item trees](#work-item-trees).
 - Opens a Monaco-powered Markdown editor from the page actions menu and saves page content back through the Azure DevOps Wiki API with ETag-based concurrency.
@@ -665,8 +665,11 @@ requests, and only when the walk reaches the commit that performed it.
 PowerWiki adds read-only Azure Boards rendering on top of normal wiki Markdown:
 
 ```markdown
-::: query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 :::
+:::query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61
+:::
 ```
+
+The closing `:::` must be on its own line: that is the form the built-in Azure DevOps wiki reads and writes. The built-in wiki cannot read the older one-line form `::: query-table <id> :::` that earlier PowerWiki versions wrote: it shows "Error occurred in fetching query results" and leaves out the rest of the page. PowerWiki writes query tables in the form the built-in wiki reads, and converts the older one-line form when you save a page (the MCP server's `create_page` and `update_page` do the same). It still renders both forms, and it never changes a page just because you opened it. Code blocks and the rest of the page are saved exactly as written.
 
 The query table syntax runs the saved query by ID in the current project and renders up to 200 matching work items inside the page. The embedded table is PowerWiki UI because Azure DevOps does not expose the built-in query grid as a reusable extension control. The table includes a link to open the query in the native Azure DevOps query experience when a hosted organization URL can be built.
 
@@ -692,7 +695,7 @@ A query chart runs the saved query, counts its work items by one field, and draw
 
 Slices are ordered by count, then by name. A chart counts up to 1,000 work items and says so when the query returns more. Tree and "work items and direct links" queries count every work item they return, each once, and the note under the chart says which kind was counted. An unknown parameter or an invalid value shows an inline message on the page instead of a chart. The block form (`::: query-chart <query-id> ...` with a closing `:::` on a later line) works as it does for query tables.
 
-Charts need only the `vso.work` read access query tables already use. In VS Code and the local sandbox, where there is no Azure Boards connection, a chart shows the same "unavailable" message as a query table. The built-in Azure DevOps Wiki does not know the directive and shows the line as plain text, as it does for `::: query-table`.
+Charts need only the `vso.work` read access query tables already use. In VS Code and the local sandbox, where there is no Azure Boards connection, a chart shows the same "unavailable" message as a query table. The built-in Azure DevOps Wiki does not know the directive and shows the line as plain text; unlike a query table, a chart has no built-in equivalent.
 
 ### Work item trees
 
@@ -711,7 +714,7 @@ A work item tree draws a work item and its descendants over parent–child links
 
 `types` and `hideDone` keep an item that does not match when it leads to one that does, so a closed Feature with open Stories under it still connects them; the work item named in the directive is always shown. Only parent–child links are followed: related, predecessor/successor and other links are not drawn. At most 25 children are drawn under one work item (the rest are summed into a "+N more" box) and 150 work items in one diagram; the note under the diagram says when the tree is larger. Work items in other projects are labelled with their project. Work items the reader cannot see, or that were deleted, are left out with their children, and the note says how many. An unknown parameter or an invalid value shows an inline message on the page instead of a diagram; the block form (`::: workitem-tree <id> ...` with a closing `:::` on a later line) works as it does for query tables.
 
-Trees need only the `vso.work` read access query tables already use: one work item link query, then the work items in batches of 200. In VS Code and the local sandbox, where there is no Azure Boards connection, a tree shows an "unavailable" message as query tables and charts do. The built-in Azure DevOps Wiki does not know the directive and shows the line as plain text, as it does for `::: query-table`; PowerWiki writes no fallback content into the page.
+Trees need only the `vso.work` read access query tables already use: one work item link query, then the work items in batches of 200. In VS Code and the local sandbox, where there is no Azure Boards connection, a tree shows an "unavailable" message as query tables and charts do. The built-in Azure DevOps Wiki does not know the directive and shows the line as plain text; PowerWiki writes no fallback content into the page.
 
 ### Identity mentions
 

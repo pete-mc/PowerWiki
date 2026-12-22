@@ -36,6 +36,7 @@ import type { CommentThread } from "./anchoredComments/commentThreads";
 import { WikiMergeReviewDialog } from "./WikiMergeReviewDialog";
 import { loadAllWikiPages, type IndexedWikiPage } from "./wikiContentIndex";
 import { rewriteWikiLinks } from "../../wiki/wikiLinkRewrite";
+import { normalizeQueryTables } from "../../wiki/queryTableSyntax";
 import { PROJECT_TEMPLATE_WIKI_PATH } from "../../export/wordTemplate";
 import { joinRepositoryPath } from "../../wiki/repositoryItemPath";
 import { wikiAttachmentPath } from "../../wiki/attachmentPath";
@@ -2393,8 +2394,15 @@ export function WikiBrowser({
 
     try {
       // Conditional on the version the edit started from: if someone saved
-      // since, the client refuses with a PageVersionConflictError.
-      const savedPage = await wikiClient.savePage(wikiId, { ...page, content: ours, version: base.version });
+      // since, the client refuses with a PageVersionConflictError. Saving is
+      // also when older one-line query tables become the form the built-in wiki
+      // reads; opening a page never changes it. A merge after a refusal works
+      // on the text as typed, and its result is converted when it is saved.
+      const savedPage = await wikiClient.savePage(wikiId, {
+        ...page,
+        content: normalizeQueryTables(ours),
+        version: base.version,
+      });
       clearDraft(wikiId, page.path);
       setRecoverableDraft(undefined);
       invalidateContentIndex();

@@ -27,6 +27,13 @@ describe("adoWorkItemsPlugin", () => {
     expect(html).toContain("powerwiki-query-table");
   });
 
+  it("renders the two-line query table the built-in wiki writes", () => {
+    const html = md.render("Intro\n\n:::query-table abc123\n:::\n\nAfter the table.");
+    expect(html).toContain('data-powerwiki-query-id="abc123"');
+    expect(html).toContain("After the table.");
+    expect(html).not.toContain(":::");
+  });
+
   it("renders a block query-table opener without a closing fence", () => {
     const html = md.render("::: query-table abc123");
     expect(html).toContain('data-powerwiki-query-id="abc123"');
