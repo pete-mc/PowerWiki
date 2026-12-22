@@ -85,9 +85,14 @@ import {
 import { useSplitScrollSync } from "./useSplitScrollSync";
 import { WikiPageTree, type WikiPageTreeActions } from "./WikiPageTree";
 import { WikiSearchResults } from "./WikiSearchResults";
+import { applySettledThread, settleThreadWithReply } from "./anchoredComments/threadActions";
+import { ReviewQueuePanel } from "./review/ReviewQueuePanel";
+import { reviewCandidatePaths, type ReviewEntry } from "./review/reviewQueue";
+import { useReviewQueue } from "./review/useReviewQueue";
+import { browserShareEnvironment, chooseShareMethod, shareMenuLabel, sharePageLink } from "./sharePage";
 import { organizationUrl } from "./aiSetup/aiSetupContent";
 import { filterWikiPageTree } from "./wikiTreeFilter";
-import { CloseIcon, CollapsePanelIcon, ExpandPanelIcon, PlusIcon, SearchIcon } from "./WikiPageIcons";
+import { CloseIcon, CollapsePanelIcon, CommentIcon, ExpandPanelIcon, PlusIcon, SearchIcon } from "./WikiPageIcons";
 import { WikiSelector } from "./WikiSelector";
 
 /** Stable empty result, so clearing between pages is not a new object each time. */
@@ -483,6 +488,13 @@ export function WikiBrowser({
   // The "Use with AI assistants" page takes over the content area until the
   // reader goes back or opens another page.
   const [aiSetupOpen, setAiSetupOpen] = useState(false);
+  // "Needs your review" (AB#1981) takes over the content area the same way.
+  const [reviewOpen, setReviewOpen] = useState(false);
+  // A suggestion applied from that list: its page opens, and once its comments
+  // have loaded the page's own Apply runs on it.
+  const [pendingReviewApply, setPendingReviewApply] = useState<{ readonly pageId: number; readonly threadId: number }>();
+  // A short note after Share or Copy link.
+  const [shareNotice, setShareNotice] = useState<string>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   // Follow state for the active page: undefined = unknown/loading, null = not
@@ -960,6 +972,7 @@ export function WikiBrowser({
     setSaveError(undefined);
     setSaveState("idle");
     setAiSetupOpen(false);
+    setReviewOpen(false);
   }, [activePage?.path]);
 
   // Runs after the reset effect above (declaration order matters): if this page
@@ -1253,6 +1266,42 @@ export function WikiBrowser({
   }, [navWidth]);
 
   const bookmarksAvailable = bookmarks.available;
+  // Needs your review reads comments, and the pages to look at come from Recent
+  // and Favourites: both are needed.
+  const reviewAvailable = capabilities.comments && bookmarksAvailable;
+
+  /**
+   * Shares the page on screen (AB#1981): the share sheet where the frame
+   * allows one, otherwise Copy link, always with the `?route=` link that
+   * survives sign-in. Runs straight from the tap, so the browser still counts
+   * it as one when it shares or copies.
+   */
+  const sharePageLinkUrl = useCallback(
+    (path: string) =>
+      capabilities.permalinks ? host.buildPageUrl(buildNavigationHash(activeWiki, path, wikis)) : undefined,
+    [activeWiki, capabilities.permalinks, host, wikis]
+  );
+  const shareActivePage = useCallback(async () => {
+    const url = activePage ? sharePageLinkUrl(activePage.path) : undefined;
+    if (!activePage || !url) {
+      return;
+    }
+    const outcome = await sharePageLink({ title: pageTitleFromPath(activePage.path), url });
+    if (outcome === "copied") {
+      setShareNotice("Link copied");
+    } else if (outcome === "failed") {
+      // Nothing could reach the clipboard: offer the link to copy by hand.
+      await dialogs.prompt("Copy this link to the page:", url);
+    }
+  }, [activePage, dialogs, sharePageLinkUrl]);
+
+  useEffect(() => {
+    if (!shareNotice) {
+      return;
+    }
+    const timer = window.setTimeout(() => setShareNotice(undefined), 3000);
+    return () => window.clearTimeout(timer);
+  }, [shareNotice]);
   const activeIsFavourite = activePage ? bookmarks.isFavourite(activePage.path) : false;
   const toggleFavourite = bookmarks.toggleFavourite;
 
@@ -1262,6 +1311,7 @@ export function WikiBrowser({
       return;
     }
 
+    const shareUrl = sharePageLinkUrl(activePage.path);
     const actions: HeaderMenuAction[] = [
       {
         id: isEditing ? "cancel-edit" : "edit-page",
@@ -1284,6 +1334,15 @@ export function WikiBrowser({
         disabled: isEditing,
         onClick: () => renamePageRef.current(activePage.path),
       },
+      ...(shareUrl
+        ? [
+            {
+              id: "share",
+              label: shareMenuLabel(chooseShareMethod(browserShareEnvironment(), { title: pageTitleFromPath(activePage.path), url: shareUrl })),
+              onClick: () => void shareActivePage(),
+            },
+          ]
+        : []),
       {
         id: "history",
         label: "History",
@@ -1317,6 +1376,17 @@ export function WikiBrowser({
         id: "favourite",
         label: activeIsFavourite ? "Remove from favourites" : "Add to favourites",
         onClick: () => toggleFavourite(activePage.path),
+      });
+    }
+
+    // Open suggestions and unanswered threads on the pages read lately. On a
+    // phone this menu is also the bottom bar's More, and the Pages sheet has it.
+    if (reviewAvailable) {
+      actions.splice(actions.findIndex((action) => action.id === "rename"), 0, {
+        id: "review",
+        label: "Needs your review",
+        disabled: isEditing,
+        onClick: () => setReviewOpen(true),
       });
     }
 
@@ -1358,7 +1428,7 @@ export function WikiBrowser({
     return () => {
       onHeaderMenuActionsChange?.([]);
     };
-  }, [activeIsFavourite, activePage, bookmarksAvailable, cancelEditing, capabilities.comments, capabilities.follow, capabilities.vsCodeHandoff, cloneUrl, followBusy, followSubscriptionId, host, isEditing, onHeaderMenuActionsChange, pageMeta?.id, startEditing, startSuggesting, toggleFavourite, toggleFollow]);
+  }, [activeIsFavourite, activePage, bookmarksAvailable, cancelEditing, capabilities.comments, capabilities.follow, capabilities.vsCodeHandoff, cloneUrl, followBusy, followSubscriptionId, host, isEditing, onHeaderMenuActionsChange, pageMeta?.id, reviewAvailable, shareActivePage, sharePageLinkUrl, startEditing, startSuggesting, toggleFavourite, toggleFollow]);
 
   // Resolve the clone URL once per wiki, not per menu open.
   useEffect(() => {
@@ -1994,6 +2064,106 @@ export function WikiBrowser({
     setError: setCommentsError,
     wikiId: activeWikiId,
   });
+
+  // Needs your review (AB#1981): Recent and Favourites, bounded, read only
+  // while the list is open.
+  const reviewPaths = useMemo(
+    () => reviewCandidatePaths(bookmarks.bookmarks.recent, bookmarks.bookmarks.favourites),
+    [bookmarks.bookmarks.favourites, bookmarks.bookmarks.recent]
+  );
+  const reviewUser = useMemo(
+    () => ({ displayName: host.context.userDisplayName, id: userId }),
+    [host.context.userDisplayName, userId]
+  );
+  const reviewQueue = useReviewQueue({
+    client: wikiClient,
+    open: reviewOpen && reviewAvailable,
+    paths: reviewPaths,
+    user: reviewUser,
+    wikiId: activeWikiId,
+  });
+
+  /**
+   * Apply from the list goes through the page's own Apply, so the merge review
+   * and the conditional (ETag) save are exactly those of the comments panel:
+   * open the page if it is not on screen, then apply once its comments are in.
+   */
+  // A plain function of this render: handlePageSelected is declared further down.
+  const applyFromReview = async (entry: ReviewEntry) => {
+    setReviewOpen(false);
+    setPendingReviewApply({ pageId: entry.pageId, threadId: entry.thread.root.id });
+    if (pageMeta?.id !== entry.pageId) {
+      await handlePageSelected(entry.pagePath);
+    }
+  };
+
+  const pendingApplyThreads = anchoredComments.openThreads;
+  useEffect(() => {
+    if (!pendingReviewApply || commentsLoading || pageMeta?.id !== pendingReviewApply.pageId || isEditing) {
+      return;
+    }
+    const thread = pendingApplyThreads.find((candidate) => candidate.root.id === pendingReviewApply.threadId);
+    setPendingReviewApply(undefined);
+    if (thread?.suggestion) {
+      void handleApplySuggestion(thread);
+    } else {
+      setCommentsError("That suggestion is no longer open: someone has applied or dismissed it.");
+      showComments();
+    }
+    // handleApplySuggestion is a plain function of this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commentsLoading, isEditing, pageMeta?.id, pendingApplyThreads, pendingReviewApply, showComments]);
+
+  /** Dismisses a suggestion from the list, the way the panel does: an optional reason, then a settling reply. */
+  const dismissFromReview = useCallback(
+    async (entry: ReviewEntry): Promise<boolean> => {
+      if (!wikiClient || !activeWikiId) {
+        return false;
+      }
+      const reason = await dialogs.prompt("Dismiss this suggestion? Give a reason (optional).", "");
+      if (reason === undefined) {
+        return false;
+      }
+      const trimmed = reason.trim();
+      try {
+        const settled = await settleThreadWithReply(
+          wikiClient,
+          activeWikiId,
+          entry.pageId,
+          entry.thread,
+          trimmed ? `Dismissed: ${trimmed}` : "Dismissed",
+          userId
+        );
+        if (pageMeta?.id === entry.pageId) {
+          setComments((previous) => applySettledThread(previous, settled));
+        }
+        return true;
+      } catch (failure: unknown) {
+        await dialogs.alert(`The suggestion could not be dismissed: ${formatError(failure)}`);
+        return false;
+      }
+    },
+    [activeWikiId, dialogs, pageMeta?.id, userId, wikiClient]
+  );
+
+  const replyFromReview = useCallback(
+    async (entry: ReviewEntry, text: string): Promise<boolean> => {
+      if (!wikiClient || !activeWikiId) {
+        return false;
+      }
+      try {
+        const created = await wikiClient.addComment(activeWikiId, entry.pageId, text, entry.thread.root.id);
+        if (pageMeta?.id === entry.pageId) {
+          setComments((previous) => [...previous, created]);
+        }
+        return true;
+      } catch (failure: unknown) {
+        await dialogs.alert(`The reply could not be posted: ${formatError(failure)}`);
+        return false;
+      }
+    },
+    [activeWikiId, dialogs, pageMeta?.id, wikiClient]
+  );
 
   useEffect(() => {
     if (!activePage || isEditing) {
@@ -3440,6 +3610,19 @@ export function WikiBrowser({
                   <span>Search all pages for “{sheetQuery}”</span>
                 </button>
               ) : null}
+              {!sheetQuery && reviewAvailable ? (
+                <button
+                  className="powerwiki-sheet-review"
+                  onClick={() => {
+                    closeNavDrawer();
+                    setReviewOpen(true);
+                  }}
+                  type="button"
+                >
+                  <CommentIcon />
+                  <span>Needs your review</span>
+                </button>
+              ) : null}
               {!sheetQuery && bookmarks.available ? (
                 <PageBookmarkLists
                   activePath={activePage?.path}
@@ -3531,6 +3714,21 @@ export function WikiBrowser({
             onSelect={handleSearchResultSelected}
             pages={pageLinks}
             query={searchQuery}
+          />
+        ) : reviewOpen && reviewAvailable && !isEditing ? (
+          <ReviewQueuePanel
+            loading={reviewQueue.loading}
+            onApply={applyFromReview}
+            onClose={() => setReviewOpen(false)}
+            onDismiss={dismissFromReview}
+            onOpenPage={(path) => {
+              setReviewOpen(false);
+              void handlePageSelected(path);
+            }}
+            onRefresh={reviewQueue.refresh}
+            onReply={replyFromReview}
+            pageCount={reviewPaths.length}
+            queue={reviewQueue.queue}
           />
         ) : aiSetupOpen && activePage && !isEditing ? (
           <WikiAiSetupPage
@@ -3827,6 +4025,7 @@ export function WikiBrowser({
           onReply={anchoredComments.reply}
           onSelectThread={anchoredComments.selectThread}
           onSetResolved={anchoredComments.setResolved}
+          onReact={anchoredComments.react}
           canResolve={anchoredComments.canResolve}
           // Applying and dismissing go with editing, which every host with
           // comments offers; the service's own permissions decide the save.
@@ -3882,6 +4081,12 @@ export function WikiBrowser({
       {diagramStatus ? (
         <div className="powerwiki-diagram-toast" role="status">
           {diagramStatus}
+        </div>
+      ) : null}
+
+      {shareNotice ? (
+        <div className="powerwiki-diagram-toast powerwiki-share-toast" role="status">
+          {shareNotice}
         </div>
       ) : null}
 

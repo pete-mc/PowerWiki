@@ -1,8 +1,10 @@
 import {
   CommentExpandOptions,
+  CommentReactionType,
   CommentSortOrder,
   CommentState,
   type Comment as ApiComment,
+  type CommentReaction as ApiCommentReaction,
   type CommentCreateParameters,
   type CommentList,
   type CommentUpdateParameters
@@ -25,7 +27,16 @@ import {
   type WikiV2
 } from "azure-devops-extension-api/Wiki";
 
-import type { WikiComment, WikiCommentState, WikiPageChange, WikiPageMeta, WikiPageRevision } from "./WikiComment";
+import type {
+  WikiComment,
+  WikiCommentReaction,
+  WikiCommentReactions,
+  WikiCommentReactionType,
+  WikiCommentState,
+  WikiPageChange,
+  WikiPageMeta,
+  WikiPageRevision
+} from "./WikiComment";
 import { wikiAttachmentPath } from "./attachmentPath";
 import { isAzureDevOpsVersionConflict, PageVersionConflictError } from "./pageVersionConflict";
 import {
@@ -771,15 +782,23 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
         expand,
         CommentSortOrder.Asc
       );
-    // Replies come back nested under their parent with `Children`. Should a
-    // server refuse the expand, the plain list still has every top-level
-    // comment, which is what this returned before replies were shown.
-    let result: CommentList;
-    try {
-      result = await list(CommentExpandOptions.Children);
-    } catch {
-      result = await list();
+    // Replies come back nested under their parent with `Children`, and like
+    // and heart counts with `Reactions` (AB#1981). Should a server refuse an
+    // expand, step down: replies without reactions, then the plain list, which
+    // still has every top-level comment.
+    let result: CommentList | undefined;
+    for (const expand of [
+      CommentExpandOptions.Children | CommentExpandOptions.Reactions,
+      CommentExpandOptions.Children,
+    ]) {
+      try {
+        result = await list(expand);
+        break;
+      } catch {
+        // Try the next, smaller expand.
+      }
     }
+    result ??= await list();
     return flattenComments(result.comments ?? []);
   }
 
@@ -802,6 +821,22 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
     const request: CommentUpdateParameters = { state: toApiCommentState(state), text: comment.text };
     const updated = await this.wikiClient.updateComment(request, this.projectName, wikiId, pageId, comment.id);
     return toWikiComment(updated);
+  }
+
+  public async setCommentReaction(
+    wikiId: string,
+    pageId: number,
+    commentId: number,
+    type: WikiCommentReactionType,
+    engaged: boolean
+  ): Promise<WikiCommentReaction> {
+    // `.../comments/{id}/reactions/{type}`: PUT adds, DELETE removes, both
+    // under vso.wiki_write. Each answers with the reaction's new count.
+    const apiType = type === "heart" ? CommentReactionType.Heart : CommentReactionType.Like;
+    const reaction = engaged
+      ? await this.wikiClient.addCommentReaction(this.projectName, wikiId, pageId, commentId, apiType)
+      : await this.wikiClient.deleteCommentReaction(this.projectName, wikiId, pageId, commentId, apiType);
+    return { count: Math.max(0, Number(reaction?.count) || 0), mine: reaction?.isCurrentUserEngaged ?? engaged };
   }
 }
 
@@ -831,7 +866,35 @@ function toWikiComment(comment: ApiComment): WikiComment {
     parentId: comment.parentId || undefined,
     state: fromApiCommentState(comment.state),
     text: comment.text,
+    ...(comment.reactions?.length ? { reactions: toWikiReactions(comment.reactions) } : {}),
   };
+}
+
+/** Like and heart from a comment's reactions; the other kinds are not shown. */
+export function toWikiReactions(reactions: readonly ApiCommentReaction[]): WikiCommentReactions {
+  const result: Partial<Record<WikiCommentReactionType, WikiCommentReaction>> = {};
+  for (const reaction of reactions) {
+    const type = fromApiReactionType(reaction?.type);
+    const count = Number(reaction?.count) || 0;
+    if (type && count > 0) {
+      result[type] = { count, mine: Boolean(reaction.isCurrentUserEngaged) };
+    }
+  }
+  return result;
+}
+
+function fromApiReactionType(type: CommentReactionType | string | undefined): WikiCommentReactionType | undefined {
+  // Like the comment state, the REST payload may spell the enum as a string.
+  switch (typeof type === "string" ? type.toLowerCase() : type) {
+    case CommentReactionType.Like:
+    case "like":
+      return "like";
+    case CommentReactionType.Heart:
+    case "heart":
+      return "heart";
+    default:
+      return undefined;
+  }
 }
 
 /** Top-level comments and their nested replies, as one list without duplicates. */

@@ -1,5 +1,7 @@
 import type {
   WikiComment,
+  WikiCommentReaction,
+  WikiCommentReactionType,
   WikiCommentState,
   WikiPageChange,
   WikiPageMeta,
@@ -244,6 +246,28 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
     const updated: WikiComment = { ...stored, state };
     this.comments.set(pageId, existing.map((candidate) => (candidate.id === comment.id ? updated : candidate)));
     return updated;
+  }
+
+  /** Reactions as Azure DevOps keeps them: a count per kind, and whether one is ours. */
+  async setCommentReaction(
+    _wikiId: string,
+    pageId: number,
+    commentId: number,
+    type: WikiCommentReactionType,
+    engaged: boolean
+  ): Promise<WikiCommentReaction> {
+    await this.tick();
+    const existing = this.comments.get(pageId) ?? [];
+    const stored = existing.find((candidate) => candidate.id === commentId);
+    if (!stored) {
+      throw new Error(`Comment ${commentId} not found.`);
+    }
+    const current = stored.reactions?.[type] ?? { count: 0, mine: false };
+    const next: WikiCommentReaction =
+      current.mine === engaged ? current : { count: Math.max(0, current.count + (engaged ? 1 : -1)), mine: engaged };
+    const updated: WikiComment = { ...stored, reactions: { ...stored.reactions, [type]: next } };
+    this.comments.set(pageId, existing.map((candidate) => (candidate.id === commentId ? updated : candidate)));
+    return next;
   }
 
   async listAttachments(): Promise<WikiAttachment[]> {

@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 
 import { composeAnchoredCommentText } from "../../../wiki/commentAnchor";
-import type { WikiComment } from "../../../wiki/WikiComment";
+import type { WikiComment, WikiCommentReactionType } from "../../../wiki/WikiComment";
 import type { WikiRepositoryClient } from "../../../wiki/WikiRepositoryClient";
 import {
   buildCommentThreads,
@@ -17,8 +17,10 @@ import {
   isThreadClosed,
   type CommentThread,
 } from "./commentThreads";
+import { nextReactionState, withReaction } from "./commentReactions";
 import type { SelectionAnchor } from "./previewTextModel";
 import type { AnchorResolution } from "./reanchor";
+import { applySettledThread, settleThreadWithReply, type SettledThread } from "./threadActions";
 
 interface UseAnchoredCommentsOptions {
   readonly client?: WikiRepositoryClient;
@@ -126,36 +128,30 @@ export function useAnchoredComments({
 
   /**
    * Closes a thread with a reply ("Applied", "Dismissed: …"), and resolves it
-   * when the current user wrote it - Azure DevOps lets no one else. The reply
-   * is what settles a suggestion (see `commentThreads.ts`), so where resolving
-   * is not allowed or is refused the reply alone stands, quietly. Resolves
+   * when the current user wrote it (see `settleThreadWithReply`). Resolves
    * false if the reply failed.
    */
   const closeWithReply = useCallback(
     async (thread: CommentThread, text: string): Promise<boolean> => {
-      const replied = await add(text, thread.root.id);
-      if (!replied || !client || !wikiId || !pageId || !canChangeThreadState(thread, currentUserId)) {
-        return replied !== undefined;
+      if (!client || !wikiId || !pageId) {
+        return false;
       }
+      let settled: SettledThread;
       try {
-        const updated = await client.setCommentState(wikiId, pageId, thread.root, "resolved");
-        if (updated.state !== undefined && updated.state !== "resolved") {
-          throw new Error("Azure DevOps kept the comment's previous state.");
-        }
-        setComments((previous) =>
-          previous.map((comment) =>
-            comment.id === thread.root.id ? { ...comment, ...updated, state: "resolved", text: comment.text } : comment
-          )
-        );
-        if (activeThreadId === thread.root.id) {
-          setActiveThreadId(undefined);
-        }
-      } catch {
-        // The reply stands; the thread already reads as settled.
+        settled = await settleThreadWithReply(client, wikiId, pageId, thread, text, currentUserId);
+      } catch (failure: unknown) {
+        setError(formatError(failure));
+        openPanel();
+        return false;
+      }
+      setComments((previous) => applySettledThread(previous, settled));
+      setError(undefined);
+      if (settled.resolvedRoot && activeThreadId === thread.root.id) {
+        setActiveThreadId(undefined);
       }
       return true;
     },
-    [activeThreadId, add, client, currentUserId, pageId, setComments, wikiId]
+    [activeThreadId, client, currentUserId, formatError, openPanel, pageId, setComments, setError, wikiId]
   );
 
   const reply = useCallback(
@@ -193,6 +189,32 @@ export function useAnchoredComments({
     [activeThreadId, client, formatError, pageId, setComments, wikiId]
   );
 
+  /**
+   * Adds or takes away the user's like or heart. The count moves at once and
+   * is corrected by the service's answer; a refusal puts it back and says why.
+   * Undefined where the host has no reactions.
+   */
+  const setReaction = useMemo(() => client?.setCommentReaction?.bind(client), [client]);
+  const react = useCallback(
+    async (comment: WikiComment, type: WikiCommentReactionType) => {
+      if (!setReaction || !wikiId || !pageId) {
+        return;
+      }
+      const engaged = nextReactionState(comment, type);
+      const replace = (next: (current: WikiComment) => WikiComment) =>
+        setComments((previous) => previous.map((entry) => (entry.id === comment.id ? next(entry) : entry)));
+      replace((current) => withReaction(current, type, engaged));
+      try {
+        const answer = await setReaction(wikiId, pageId, comment.id, type, engaged);
+        replace((current) => withReaction(current, type, engaged, answer));
+      } catch (failure: unknown) {
+        replace((current) => withReaction(current, type, !engaged));
+        setError(formatError(failure));
+      }
+    },
+    [formatError, pageId, setComments, setError, setReaction, wikiId]
+  );
+
   const canResolve = useCallback((thread: CommentThread) => canChangeThreadState(thread, currentUserId), [currentUserId]);
 
   return {
@@ -205,6 +227,8 @@ export function useAnchoredComments({
     groups,
     openThreads,
     reply,
+    /** Likes or hearts a comment; undefined where the host has no reactions. */
+    react: setReaction ? react : undefined,
     selectThread,
     setResolutions,
     setResolved,

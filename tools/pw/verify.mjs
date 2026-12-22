@@ -3088,6 +3088,147 @@ try {
     }
   }
 
+  // Needs your review and Copy link (AB#1981), at phone width. A temporary page
+  // gets, through REST, one suggested edit and one ordinary comment, both by the
+  // signed-in identity. Opening the page puts it in Recent; Needs your review
+  // (from the Pages sheet) must list the suggestion, and Apply there must go
+  // through the page's own merge review and conditional save and answer the
+  // thread "Applied". One identity only, so the rule checked is the one that
+  // holds for it: an open suggestion is listed whoever wrote it, while a
+  // thread whose last comment is the user's own counts as answered and must
+  // NOT be listed. Copy link is checked on the same page: the hub frame denies
+  // web-share, so the ⋮ menu must offer Copy link, and the copied URL must
+  // carry the route in `?route=`. Returns to Home before deleting the page.
+  {
+    const api = authenticatedRequestContext.request;
+    const reviewPage = `/PW-Smoke-Review-${Date.now()}`;
+    const token = `review-${Date.now()}`;
+    const original = "# Review smoke\n\nLine A: original\n\nLine B: unchanged\n";
+    let pagesUrl;
+    let pageUrl;
+    let pageId;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      pageUrl = `${pagesUrl}?path=${encodeURIComponent(reviewPage)}&api-version=7.1`;
+      const put = await api.put(pageUrl, { headers: { "Content-Type": "application/json" }, data: { content: original } });
+      created = put.ok();
+      check(created, `review queue: created the temporary page (${put.status()})`);
+
+      if (created) {
+        pageId = (await put.json()).id;
+        const commentsUrl = `${pagesUrl}/${pageId}/comments?api-version=7.1-preview.1`;
+        // The suggestion in the form PowerWiki posts (AB#1952): a diff block and
+        // the hidden metadata line ({"v":1}, base64url).
+        const suggestionText = [
+          `**Suggested edit:** Suggest ${token}`,
+          "",
+          "```diff",
+          "@@ -3,1 +3,1 @@",
+          "-Line A: original",
+          "+Line A: applied from Needs your review",
+          "```",
+          "",
+          '[pw-suggestion]: # "eyJ2IjoxfQ"',
+        ].join("\n");
+        const posted = await Promise.all(
+          [suggestionText, `Own comment ${token}`].map((text) =>
+            api.post(commentsUrl, { headers: { "Content-Type": "application/json" }, data: { text } })
+          )
+        );
+        check(posted.every((response) => response.ok()), `review queue: seeded a suggestion and a comment (${posted.map((r) => r.status()).join(", ")})`);
+        const suggestionId = (await posted[0].json()).id;
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        frame = await openWikiPage(page, `#${reviewPage}`);
+        await waitForPageTitle(frame, reviewPage.slice(1), 60000);
+        await frame.waitForSelector('.powerwiki-anchored-layer[data-anchored-comments="on"]', { timeout: 60000 });
+
+        // Copy link: the frame cannot share, so the menu says Copy link and a
+        // tap copies through execCommand. Catch what reaches the clipboard.
+        await frame.evaluate(() => {
+          window.__pwCopied = undefined;
+          document.addEventListener(
+            "copy",
+            (event) => {
+              window.__pwCopied = event.target?.value ?? document.getSelection()?.toString();
+            },
+            { capture: true, once: true }
+          );
+        });
+        await frame.click(".powerwiki-header-menu-button");
+        const shareLabels = await frame.locator('[role="menu"] [role="menuitem"]').allInnerTexts();
+        check(shareLabels.includes("Copy link"), `copy link: the ⋮ menu offers Copy link in the hub frame (${shareLabels.join(" | ")})`);
+        await frame.getByRole("menuitem", { name: /^(Copy link|Share page…)$/ }).click();
+        const toast = await frame
+          .waitForSelector(".powerwiki-share-toast", { timeout: 15000 })
+          .then((element) => element.textContent())
+          .catch(() => "");
+        check(toast === "Link copied", `copy link: the toast says ${JSON.stringify(toast)}`);
+        const copied = (await frame.evaluate(() => window.__pwCopied)) ?? "";
+        const route = new URL(copied || "https://invalid.example/").searchParams.get("route") ?? "";
+        check(route === reviewPage, `copy link: the copied URL carries ?route=${reviewPage} (${copied})`);
+
+        // Needs your review, from the Pages sheet.
+        await frame.click(".powerwiki-bottom-bar .powerwiki-bar-pages");
+        await frame.waitForSelector(".powerwiki-pages-sheet.open", { timeout: 15000 });
+        await frame.click(".powerwiki-sheet-review");
+        const entry = frame.locator('.powerwiki-review-entry[data-review-kind="suggestion"]', { hasText: token });
+        const listed = await entry.waitFor({ timeout: 60000 }).then(() => true).catch(() => false);
+        check(listed, "review queue: Needs your review lists the open suggestion on a recent page");
+        const ownListed = await frame.locator(".powerwiki-review-entry", { hasText: `Own comment ${token}` }).count();
+        check(ownListed === 0, "review queue: a thread whose last comment is the user's own is not listed");
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "25-review-queue-390.png") });
+
+        if (listed) {
+          await entry.locator(".powerwiki-suggestion-card button", { hasText: "Apply" }).click();
+          const review = await frame
+            .waitForSelector(".wiki-merge-review-dialog", { timeout: 60000 })
+            .then(() => true)
+            .catch(() => false);
+          check(review, "review queue: Apply opens the page's merge review");
+          if (review) {
+            await frame.waitForSelector(".wiki-merge-review-dialog .monaco-diff-editor", { timeout: 30000 }).catch(() => {});
+            await frame.click('.wiki-merge-review-dialog button:has-text("Save page")');
+            await frame.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 60000 });
+          }
+          const saved = (await (await api.get(`${pageUrl}&includeContent=true`)).json()).content ?? "";
+          check(saved.includes("Line A: applied from Needs your review"), `review queue: the page was saved with the suggestion (${JSON.stringify(saved.slice(0, 120))})`);
+          let answered = false;
+          for (let attempt = 0; attempt < 30 && !answered; attempt += 1) {
+            const listedComments = (await (await api.get(`${commentsUrl}&$expand=32`)).json()).comments ?? [];
+            answered = listedComments
+              .flatMap((comment) => [comment, ...(comment.replies?.comments ?? [])])
+              .some((comment) => comment.parentId === suggestionId && comment.text === "Applied");
+            if (!answered) {
+              await page.waitForTimeout(1000);
+            }
+          }
+          check(answered, "review queue: the suggestion's thread is answered \"Applied\"");
+        }
+      }
+    } catch (error) {
+      check(false, `review queue failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "25-review-queue-error.png") });
+    } finally {
+      await leaveEditor(page, frame);
+      await closeDrawers(frame);
+      await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
+      if (created) {
+        frame = await returnHome(page, frame);
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(reviewPage)}&api-version=7.1`);
+          check(removed.ok(), `review queue: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `review queue: could not delete ${reviewPage} (${error.message})`);
+        }
+        frame = await returnHome(page, frame);
+      }
+    }
+  }
+
   // Phone emulation (AB#1978): the hub reloaded as a phone would ask for it,
   // with a mobile user agent and touch, at a Pixel 7's 412x839. A mobile user
   // agent changes what Azure DevOps serves (its compact header, no left nav),
