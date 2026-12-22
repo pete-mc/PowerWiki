@@ -1,5 +1,6 @@
 import type {
   WikiComment,
+  WikiCommentState,
   WikiPageChange,
   WikiPageMeta,
   WikiPageRevision
@@ -69,12 +70,14 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
     }
   }
 
-  async addComment(_wikiId: string, pageId: number, text: string): Promise<WikiComment> {
+  async addComment(_wikiId: string, pageId: number, text: string, parentId?: number): Promise<WikiComment> {
     await this.tick();
     const comment: WikiComment = {
       authorName: "Sandbox User",
       createdDate: FIXED_DATE,
       id: this.nextCommentId++,
+      parentId: parentId || undefined,
+      state: "active",
       text
     };
     const existing = this.comments.get(pageId) ?? [];
@@ -215,6 +218,23 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
   async listComments(_wikiId: string, pageId: number): Promise<WikiComment[]> {
     await this.tick();
     return [...(this.comments.get(pageId) ?? [])];
+  }
+
+  async setCommentState(
+    _wikiId: string,
+    pageId: number,
+    comment: WikiComment,
+    state: WikiCommentState
+  ): Promise<WikiComment> {
+    await this.tick();
+    const existing = this.comments.get(pageId) ?? [];
+    const stored = existing.find((candidate) => candidate.id === comment.id);
+    if (!stored) {
+      throw new Error(`Comment ${comment.id} not found.`);
+    }
+    const updated: WikiComment = { ...stored, state };
+    this.comments.set(pageId, existing.map((candidate) => (candidate.id === comment.id ? updated : candidate)));
+    return updated;
   }
 
   async listAttachments(): Promise<WikiAttachment[]> {

@@ -520,6 +520,47 @@ async function runSuite(page) {
     );
   });
 
+  await test("a comment on selected text is highlighted, threaded, replied to and resolved", async () => {
+    const phrase = "renaming and moving a subtree";
+    await openPage(page, "Guides", "/Guides");
+    await selectInPreview(page, phrase);
+
+    await page.locator(".powerwiki-anchored-offer").click({ timeout: 10_000 });
+    await page.locator(".powerwiki-anchored-compose textarea").fill("Does this cover drag and drop?");
+    await page.locator(".powerwiki-anchored-compose .powerwiki-comments-submit").click();
+
+    const thread = page.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: "drag and drop" });
+    await thread.waitFor({ timeout: 15_000 });
+    const quote = await thread.locator(".powerwiki-comment-quote").innerText();
+    assert(quote === phrase, `the thread quotes "${quote}"`);
+    const body = await thread.locator(".powerwiki-comment-text").first().innerText();
+    assert(!body.includes("pw-anchor") && !body.includes(phrase), `the anchor or quote leaked into the body: ${body}`);
+
+    await page.waitForFunction(() => (CSS.highlights?.get("pw-comment")?.size ?? 0) === 1, undefined, { timeout: 10_000 });
+    const highlighted = await page.evaluate(() => [...CSS.highlights.get("pw-comment")][0].toString());
+    assert(highlighted === phrase, `the highlight covers "${highlighted}"`);
+
+    // Clicking the passage opens its thread.
+    await page.locator(".powerwiki-comments .powerwiki-sidecar-close").click();
+    const box = await page.evaluate(() => {
+      const rect = [...CSS.highlights.get("pw-comment")][0].getClientRects()[0];
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    await page.mouse.click(box.x, box.y);
+    await page.locator(".powerwiki-comment-thread-active", { hasText: "drag and drop" }).waitFor({ timeout: 10_000 });
+
+    await thread.getByRole("button", { name: "Reply" }).click();
+    await thread.locator(".powerwiki-comment-reply-compose textarea").fill("Yes, it does.");
+    await thread.locator(".powerwiki-comment-reply-compose .powerwiki-comments-submit").click();
+    await thread.locator(".powerwiki-comment-reply", { hasText: "Yes, it does." }).waitFor({ timeout: 10_000 });
+
+    await thread.getByRole("button", { name: "Resolve" }).click();
+    await page
+      .locator(".powerwiki-comment-group-resolved .powerwiki-comment-thread", { hasText: "drag and drop" })
+      .waitFor({ state: "attached", timeout: 10_000 });
+    await page.waitForFunction(() => (CSS.highlights?.get("pw-comment")?.size ?? 0) === 0, undefined, { timeout: 10_000 });
+  });
+
   await test("creating a page opens it ready to edit", async () => {
     page.once("dialog", (dialog) => void dialog.accept("E2E Scratch"));
     await page.locator(".powerwiki-new-page").click();
@@ -648,6 +689,33 @@ async function checkMermaidLabelsAtScale(scale) {
   } finally {
     await scaled.close();
   }
+}
+
+/**
+ * Selects the first occurrence of `text` in the page view and releases the
+ * mouse there, which is what offers the "Comment" button.
+ */
+async function selectInPreview(page, text) {
+  // Comments load after the page; until they have, nothing is offered.
+  await page.waitForSelector('.powerwiki-anchored-layer[data-anchored-comments="on"]', { timeout: 15_000 });
+  await page.evaluate((needle) => {
+    const preview = document.querySelector(".powerwiki-anchored-layer .markdown-preview");
+    const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.data.indexOf(needle);
+      if (at >= 0) {
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + needle.length);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        node.parentElement.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        return;
+      }
+    }
+    throw new Error(`"${needle}" is not on the page`);
+  }, text);
 }
 
 /** A page link in the tree, by its visible label. */

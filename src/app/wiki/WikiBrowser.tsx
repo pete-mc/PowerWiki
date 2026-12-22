@@ -41,6 +41,8 @@ import { StatusMessage } from "./StatusMessage";
 import { WikiLinkedPagesPlaceholder } from "./WikiLinkedPagesPlaceholder";
 import { WikiPageNotFound } from "./WikiPageNotFound";
 import { WikiCommentsPanel } from "./WikiCommentsPanel";
+import { AnchoredCommentsLayer } from "./anchoredComments/AnchoredCommentsLayer";
+import { useAnchoredComments } from "./anchoredComments/useAnchoredComments";
 import { WikiLinkedWorkItemsPanel } from "./WikiLinkedWorkItemsPanel";
 import { WikiRichTextEditor } from "./WikiRichTextEditor";
 import { WikiMovePageDialog } from "./WikiMovePageDialog";
@@ -1546,6 +1548,24 @@ export function WikiBrowser({
     setCommentsOpen(false);
   }, []);
 
+  // Opens (never toggles) the comments drawer: a passage was clicked, or a
+  // comment on one was just posted.
+  const showComments = useCallback(() => {
+    setCommentsOpen(true);
+    setLinkedWorkItemsOpen(false);
+  }, []);
+
+  const anchoredComments = useAnchoredComments({
+    client: wikiClient,
+    comments,
+    formatError,
+    openPanel: showComments,
+    pageId: pageMeta?.id,
+    setComments,
+    setError: setCommentsError,
+    wikiId: activeWikiId,
+  });
+
   useEffect(() => {
     if (!activePage || isEditing) {
       onPageBylineChange?.(undefined);
@@ -1555,7 +1575,7 @@ export function WikiBrowser({
     onPageBylineChange?.({
       change: pageChange,
       changeLoading: pageChangeLoading,
-      commentCount: capabilities.comments && !commentsLoading ? comments.length : undefined,
+      commentCount: capabilities.comments && !commentsLoading ? anchoredComments.openThreadCount : undefined,
       commentsOpen: capabilities.comments ? commentsOpen : undefined,
       onToggleComments: capabilities.comments ? openComments : undefined,
       linkedWorkItemCount:
@@ -1571,7 +1591,7 @@ export function WikiBrowser({
     activePage,
     capabilities.comments,
     capabilities.linkedWorkItems,
-    comments.length,
+    anchoredComments.openThreadCount,
     commentsLoading,
     commentsOpen,
     isEditing,
@@ -2960,6 +2980,16 @@ export function WikiBrowser({
                 </button>
               </div>
             ) : null}
+            <AnchoredCommentsLayer
+              activeThreadId={anchoredComments.activeThreadId}
+              commit={activePage.version}
+              enabled={capabilities.comments && Boolean(pageMeta?.id) && !commentsLoading}
+              focusRequest={anchoredComments.focusRequest}
+              onCreate={anchoredComments.createAnchored}
+              onResolutions={anchoredComments.setResolutions}
+              onThreadActivated={anchoredComments.activateThread}
+              threads={anchoredComments.openThreads}
+            >
             <MarkdownPreview
               markdown={activePage.content}
               currentPath={activePage.path}
@@ -2987,6 +3017,7 @@ export function WikiBrowser({
               onToggleTask={handleToggleTask}
               linkEmbeds={capabilities.embeds ? "frames" : undefined}
             />
+            </AnchoredCommentsLayer>
           </>
         ) : missingPagePath && loadState !== "loading" ? (
           <WikiPageNotFound
@@ -3013,10 +3044,14 @@ export function WikiBrowser({
 
       {capabilities.comments && activePage && !isEditing && commentsOpen ? (
         <WikiCommentsPanel
-          comments={comments}
+          activeThreadId={anchoredComments.activeThreadId}
           error={commentsError}
+          groups={anchoredComments.groups}
           loading={commentsLoading}
           onClose={() => setCommentsOpen(false)}
+          onReply={anchoredComments.reply}
+          onSelectThread={anchoredComments.selectThread}
+          onSetResolved={anchoredComments.setResolved}
           onSubmit={handleAddComment}
           submitting={commentSubmitting}
         />

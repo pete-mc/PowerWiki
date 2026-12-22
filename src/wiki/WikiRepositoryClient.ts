@@ -1,5 +1,6 @@
 import type {
   WikiComment,
+  WikiCommentState,
   WikiPageChange,
   WikiPageMeta,
   WikiPageRevision
@@ -7,8 +8,11 @@ import type {
 import type { WikiAttachment, WikiPage, WikiPageSummary, WikiSummary } from "./WikiPage";
 
 export interface WikiRepositoryClient {
-  /** Adds a new top-level comment to a page and returns the created comment. */
-  addComment(wikiId: string, pageId: number, text: string): Promise<WikiComment>;
+  /**
+   * Adds a comment to a page and returns it: top-level, or a reply to
+   * `parentId`.
+   */
+  addComment(wikiId: string, pageId: number, text: string, parentId?: number): Promise<WikiComment>;
   /**
    * Uploads a file to the wiki's `.attachments` folder and returns its name and
    * wiki-relative path. `base64Content` is the file's bytes, base64-encoded.
@@ -67,8 +71,18 @@ export interface WikiRepositoryClient {
     repositoryId: string,
     mappedPath: string | undefined
   ): Promise<WikiAttachment[]>;
-  /** Returns the top-level comments on a page, oldest first. */
+  /** Returns a page's comments and their replies, flattened, oldest first. */
   listComments(wikiId: string, pageId: number): Promise<WikiComment[]>;
+  /**
+   * Sets a comment's state (resolving or reopening a thread) and returns the
+   * updated comment. The comment's text is sent back unchanged.
+   */
+  setCommentState(
+    wikiId: string,
+    pageId: number,
+    comment: WikiComment,
+    state: WikiCommentState
+  ): Promise<WikiComment>;
   /**
    * Moves the page at path to newPath and/or repositions it within its parent.
    * Used by both the "Move page" action and drag-and-drop reordering.

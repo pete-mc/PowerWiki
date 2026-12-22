@@ -20,12 +20,21 @@ export interface WikiPageRevision {
   readonly gitItemPath: string;
 }
 
+/**
+ * A comment's state. Azure DevOps comments carry one (Active, Resolved,
+ * Closed); PowerWiki resolves anchored threads with it.
+ */
+export type WikiCommentState = "active" | "resolved" | "closed";
+
 /** A single comment on a wiki page. */
 export interface WikiComment {
   readonly authorImageUrl?: string;
   readonly authorName?: string;
   readonly createdDate?: string;
   readonly id: number;
+  /** Set on a reply: the id of the comment it answers. Absent (or 0) on a top-level comment. */
   readonly parentId?: number;
+  /** Absent when the host does not report one; treat as active. */
+  readonly state?: WikiCommentState;
   readonly text: string;
 }

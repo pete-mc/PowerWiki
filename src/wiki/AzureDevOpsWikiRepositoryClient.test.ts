@@ -199,3 +199,56 @@ describe("saving over someone else's change", () => {
     ).rejects.toBe(denied);
   });
 });
+
+describe("page comments", () => {
+  beforeEach(() => {
+    requests.length = 0;
+    nextFailure.length = 0;
+    wikis.splice(0, wikis.length, projectWiki);
+  });
+
+  it("asks for replies, and falls back to the plain list if the expand is refused", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    nextFailure.push(Object.assign(new Error("Bad expand"), { status: 400 }));
+
+    await expect(client.listComments(projectWiki.id, 7)).resolves.toEqual([]);
+    const [withChildren, plain] = requests.splice(0);
+    expect(withChildren.queryParams).toMatchObject({ $expand: 32 });
+    expect(plain.queryParams?.$expand).toBeUndefined();
+  });
+
+  it("posts a reply with its parent, and a top-level comment without parentId", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    await client.addComment(projectWiki.id, 7, "Top level");
+    await client.addComment(projectWiki.id, 7, "Reply", 41);
+    const [top, reply] = requests.splice(0) as Array<RecordedRequest & { body?: unknown }>;
+    expect(top.body).toEqual({ text: "Top level" });
+    expect(reply.body).toEqual({ parentId: 41, text: "Reply" });
+  });
+
+  it("resolves a comment by sending its state with its text unchanged", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    await client.setCommentState(projectWiki.id, 7, { id: 41, text: "Keep me" }, "resolved").catch(() => undefined);
+    const [update] = requests.splice(0) as Array<RecordedRequest & { body?: unknown; routeValues?: unknown }>;
+    expect(update.method).toBe("PATCH");
+    expect(update.body).toEqual({ state: 1, text: "Keep me" });
+  });
+});
+
+describe("flattenComments", () => {
+  it("lifts nested replies into one list, drops deleted ones and reads the state", async () => {
+    const { flattenComments } = await import("./AzureDevOpsWikiRepositoryClient");
+    const comment = (id: number, extra: Record<string, unknown> = {}) =>
+      ({ id, text: `c${id}`, isDeleted: false, parentId: 0, ...extra }) as never;
+    const flat = flattenComments([
+      comment(1, { state: "resolved", replies: { comments: [comment(2, { parentId: 1 }), comment(3, { parentId: 1, isDeleted: true })] } }),
+      comment(2, { parentId: 1 }),
+      comment(4, { state: 0 }),
+    ]);
+    expect(flat.map((entry) => [entry.id, entry.parentId, entry.state])).toEqual([
+      [1, undefined, "resolved"],
+      [2, 1, undefined],
+      [4, undefined, "active"],
+    ]);
+  });
+});

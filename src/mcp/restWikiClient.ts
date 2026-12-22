@@ -296,6 +296,10 @@ export class RestWikiClient implements WikiRepositoryClient {
   public listComments(): Promise<WikiComment[]> {
     return Promise.reject(new Error("Comments are not available through the PowerWiki MCP server."));
   }
+
+  public setCommentState(): Promise<WikiComment> {
+    return Promise.reject(new Error("Comments are not available through the PowerWiki MCP server."));
+  }
 }
 
 /** `path=…` plus the commit comment Azure DevOps records for the change. */

@@ -426,6 +426,10 @@ export class GitWikiRepositoryClient implements WikiRepositoryClient {
     return Promise.reject(new Error("Comments are stored in Azure DevOps and are not available offline."));
   }
 
+  public setCommentState(): Promise<WikiComment> {
+    return Promise.reject(new Error("Comments are stored in Azure DevOps and are not available offline."));
+  }
+
   // --- internals ----------------------------------------------------------
 
   private wikiFor(wikiId: string): DiscoveredWiki {
