@@ -20,6 +20,8 @@ import { renderMath } from "../rendering/mathRender";
 import { renderMermaidDiagrams } from "../rendering/renderMermaidDiagrams";
 import { loadQueryChartsForExport, type QueryChartLoader } from "../rendering/queryChartRender";
 import { loadWorkItemTreesForExport, type WorkItemTreeLoader } from "../rendering/workItemTreeRender";
+import { prepareQueryFallbacksForExport } from "../rendering/queryFallbackRender";
+import { loadQueryTreesForExport, type QueryTreeLoader } from "../rendering/queryTreeRender";
 import { sanitizeRenderedHtml } from "../rendering/sanitizeRenderedHtml";
 import type { ThemeMode } from "../app/themeMode";
 
@@ -30,6 +32,7 @@ export interface RenderPageOptions {
   readonly loadQueryTable?: (queryId: string) => Promise<QueryTableResult>;
   readonly loadQueryChart?: QueryChartLoader;
   readonly loadWorkItemTree?: WorkItemTreeLoader;
+  readonly loadQueryTree?: QueryTreeLoader;
   readonly loadWorkItemBadge?: (id: number) => Promise<WorkItemBadgeDetails>;
   readonly loadMention?: (id: string) => Promise<MentionIdentity>;
 }
@@ -64,10 +67,14 @@ export async function renderPageToElement(markdown: string, options: RenderPageO
   container.style.width = "780px";
   document.body.appendChild(container);
 
-  await enrichQueryTables(container, options.loadQueryTable);
   // Before Mermaid: a chart is painted as Mermaid source, which the pass below draws.
   await loadQueryChartsForExport(container, options.loadQueryChart);
   await loadWorkItemTreesForExport(container, options.loadWorkItemTree);
+  await loadQueryTreesForExport(container, options.loadQueryTree);
+  // A query table drawn as a chart or tree prints as that, without its table
+  // (unless a tree marker sat on a query that is not a tree query).
+  prepareQueryFallbacksForExport(container);
+  await enrichQueryTables(container, options.loadQueryTable);
   await enrichWorkItemBadges(container, options.loadWorkItemBadge);
   await enrichMentions(container, options.loadMention);
   await renderMermaidDiagrams(container, options.themeMode);

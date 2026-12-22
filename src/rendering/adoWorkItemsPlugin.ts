@@ -1,6 +1,7 @@
 import type { MarkdownIt, StateBlock, StateCore, Token } from "markdown-it";
 
 import { parseQueryChartArgs } from "./queryChart";
+import { applyQueryFallbackMarkers, type QueryTableTokenMeta } from "./queryFallbackMarker";
 import { parseWorkItemTreeArgs } from "./workItemTree";
 
 /**
@@ -27,6 +28,17 @@ export const WORK_ITEM_TREE_TYPES_ATTR = "data-powerwiki-tree-types";
 export const WORK_ITEM_TREE_HIDE_DONE_ATTR = "data-powerwiki-tree-hide-done";
 export const WORK_ITEM_TREE_DIRECTION_ATTR = "data-powerwiki-tree-direction";
 export const WORK_ITEM_TREE_LAYOUT_ATTR = "data-powerwiki-tree-layout";
+/**
+ * Carries the query id of a work item tree drawn from a saved tree query (a
+ * query table with a `<!-- powerwiki: tree -->` marker). Its options use the
+ * WORK_ITEM_TREE_* attributes above, except depth, which the query decides.
+ */
+export const QUERY_TREE_ATTR = "data-powerwiki-query-tree";
+/** On the wrapper of a query table drawn as a chart or tree: "chart" or "tree". */
+export const QUERY_FALLBACK_ATTR = "data-powerwiki-fallback";
+export const QUERY_FALLBACK_SELECTOR = `[${QUERY_FALLBACK_ATTR}]`;
+/** On the wrapper's table slot: the query id the table loads once the reader asks for it. */
+export const QUERY_FALLBACK_TABLE_ATTR = "data-powerwiki-fallback-table";
 export const WORK_ITEM_ATTR = "data-powerwiki-work-item-id";
 export const WORK_ITEM_SELECTOR = `[${WORK_ITEM_ATTR}]`;
 
@@ -41,7 +53,10 @@ export const WORK_ITEM_SELECTOR = `[${WORK_ITEM_ATTR}]`;
  *   #1234
  *
  * The older one-line query table "::: query-table <id> :::" still renders here,
- * but the built-in wiki cannot read it; see src/wiki/queryTableSyntax.ts.
+ * but the built-in wiki cannot read it; see src/wiki/queryTableSyntax.ts. A
+ * `<!-- powerwiki: chart … -->` or `<!-- powerwiki: tree … -->` comment
+ * directly above a query table draws it as a chart or tree here and leaves the
+ * table for the built-in wiki; see queryFallbackMarker.ts.
  */
 export function adoWorkItemsPlugin(md: MarkdownIt): void {
   md.block.ruler.before("fence", "query_table", (state, startLine, endLine, silent) => {
@@ -82,6 +97,8 @@ export function adoWorkItemsPlugin(md: MarkdownIt): void {
       `<div class="powerwiki-query-table" ${QUERY_TABLE_ATTR}="${md.utils.escapeHtml(queryId)}">` +
       "Loading query." +
       "</div>\n";
+    // For a `<!-- powerwiki: … -->` marker directly above (queryFallbackMarker.ts).
+    token.meta = { queryTableId: queryId, tableHtml: token.content } satisfies QueryTableTokenMeta;
     token.map = [startLine, nextLine];
 
     state.line = nextLine;
@@ -176,6 +193,10 @@ export function adoWorkItemsPlugin(md: MarkdownIt): void {
 
     state.line = nextLine;
     return true;
+  });
+
+  md.core.ruler.after("block", "query_fallback_markers", (state) => {
+    applyQueryFallbackMarkers(state, md.utils.escapeHtml);
   });
 
   md.core.ruler.after("inline", "work_item_badges", (state) => {

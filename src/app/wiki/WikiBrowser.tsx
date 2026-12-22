@@ -2961,6 +2961,16 @@ export function WikiBrowser({
     },
     [workItemClient]
   );
+  const loadQueryTreeImpl = useCallback(
+    async (queryId: string) => {
+      if (!workItemClient) {
+        throw new Error("Azure Boards work item trees are unavailable in this host.");
+      }
+
+      return workItemClient.getQueryTree(queryId);
+    },
+    [workItemClient]
+  );
   const loadWorkItemBadgeImpl = useCallback(
     async (id: number) => {
       if (!workItemClient) {
@@ -2977,6 +2987,7 @@ export function WikiBrowser({
   const loadQueryTable = workItemClient ? loadQueryTableImpl : undefined;
   const loadQueryChart = workItemClient ? loadQueryChartImpl : undefined;
   const loadWorkItemTree = workItemClient ? loadWorkItemTreeImpl : undefined;
+  const loadQueryTree = workItemClient ? loadQueryTreeImpl : undefined;
   const loadWorkItemBadge = workItemClient ? loadWorkItemBadgeImpl : undefined;
   const loadMention = useMemo(
     () => (identityClient ? (id: string) => identityClient.getMentionIdentity(id) : undefined),
@@ -3358,6 +3369,7 @@ export function WikiBrowser({
                     onLoadQueryTable={loadQueryTable}
                     onLoadQueryChart={loadQueryChart}
                     onLoadWorkItemTree={loadWorkItemTree}
+                    onLoadQueryTree={loadQueryTree}
                     onLoadWorkItemBadge={loadWorkItemBadge}
                     onLoadMention={loadMention}
                     onNavigate={(path) => {
@@ -3424,6 +3436,7 @@ export function WikiBrowser({
               onLoadQueryTable={loadQueryTable}
               onLoadQueryChart={loadQueryChart}
               onLoadWorkItemTree={loadWorkItemTree}
+              onLoadQueryTree={loadQueryTree}
               onLoadWorkItemBadge={loadWorkItemBadge}
               onLoadMention={loadMention}
               onNavigate={(path) => {
@@ -3591,6 +3604,7 @@ export function WikiBrowser({
             loadQueryTable,
             loadQueryChart,
             loadWorkItemTree,
+            loadQueryTree,
             loadWorkItemBadge,
             loadMention,
           }}

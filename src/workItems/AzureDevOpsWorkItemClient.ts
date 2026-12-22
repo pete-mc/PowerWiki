@@ -16,7 +16,8 @@ import { trimTreeToDepth, type WorkItemTreeData, type WorkItemTreeItem } from ".
 import type { LinkedWorkItem, LinkedWorkItemsResult } from "./LinkedWorkItem";
 import { workItemIdsForArtifactUri } from "./artifactUriQueryResult";
 import { orderLinkedWorkItems } from "./linkedWorkItemOrder";
-import { treeLinksFromRelations, workItemTreeWiql } from "./workItemTreeQuery";
+import type { QueryTreeData } from "../rendering/queryTree";
+import { queryTreeFromRelations, treeLinksFromRelations, workItemTreeWiql } from "./workItemTreeQuery";
 
 export interface QueryTableColumn {
   readonly name: string;
@@ -312,6 +313,18 @@ export class AzureDevOpsWorkItemClient {
     // Breadth-first ids, so the kept ones are a connected top of the tree.
     const links = trimmed.links.filter((link) => read.has(link.child));
 
+    const items = await this.readTreeItems(ids);
+    return { rootId, links, items, project: this.projectName, truncated: trimmed.ids.length > TREE_ITEMS_TOP };
+  }
+
+  /**
+   * A tree's work items with what the diagram and list show: type, title,
+   * state and its category and colour, the type's colour, and the project.
+   * Read in batches of 200 with the batch call, which is not scoped to a
+   * project, so items in other projects are read too; anything the reader
+   * cannot see is omitted rather than failing the tree.
+   */
+  private async readTreeItems(ids: readonly number[]): Promise<WorkItemTreeItem[]> {
     const workItems: WorkItem[] = [];
     for (let start = 0; start < ids.length; start += WORK_ITEMS_BATCH) {
       const batch = await this.client.getWorkItemsBatch({
@@ -334,7 +347,7 @@ export class AzureDevOpsWorkItemClient {
       this.getTypeIconDefinitions()
     ]);
 
-    const items: WorkItemTreeItem[] = workItems.map((workItem) => {
+    return workItems.map((workItem) => {
       const project = fieldValue(workItem, "System.TeamProject");
       const type = fieldValue(workItem, "System.WorkItemType");
       const state = fieldValue(workItem, "System.State");
@@ -350,8 +363,45 @@ export class AzureDevOpsWorkItemClient {
         project
       };
     });
+  }
 
-    return { rootId, links, items, project: this.projectName, truncated: trimmed.ids.length > TREE_ITEMS_TOP };
+  /**
+   * A saved tree query's work items for a query table drawn as a tree: one
+   * query run (the same call a query table makes) gives the top-level items
+   * and the parent–child links, then the items are read as for a work item
+   * tree. A query that is not a tree query returns only its kind.
+   */
+  public async getQueryTree(queryId: string): Promise<QueryTreeData> {
+    const [queryDefinition, queryResult] = await Promise.all([
+      this.client.getQuery(this.projectName, queryId, QueryExpand.None).catch(() => undefined),
+      this.client.queryById(queryId, this.projectName, undefined, true, TREE_ITEMS_TOP)
+    ]);
+    const name = queryDefinition?.name;
+    if (queryResult.queryType !== QueryType.Tree) {
+      return {
+        name,
+        queryKind: queryResult.queryType === QueryType.OneHop ? "oneHop" : "flat",
+        roots: [],
+        links: [],
+        items: []
+      };
+    }
+
+    const tree = queryTreeFromRelations(queryResult.workItemRelations ?? []);
+    if (tree.otherLinkType) {
+      return { name, queryKind: "otherTree", roots: [], links: [], items: [] };
+    }
+    const ids = tree.ids.slice(0, TREE_ITEMS_TOP);
+    const items = await this.readTreeItems(ids);
+    return {
+      name,
+      queryKind: "tree",
+      roots: tree.roots,
+      links: tree.links,
+      items,
+      project: this.projectName,
+      truncated: tree.ids.length >= TREE_ITEMS_TOP
+    };
   }
 
   /**

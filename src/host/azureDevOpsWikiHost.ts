@@ -17,6 +17,7 @@ import { buildHubPageUrl, HUB_ROUTE_PARAM } from "../app/wiki/wikiHeadingLink";
 import { AzureDevOpsIdentityClient } from "../identity/AzureDevOpsIdentityClient";
 import type { QueryTableResult } from "../rendering/MarkdownPreview";
 import type { QueryChartData } from "../rendering/queryChart";
+import type { QueryTreeData } from "../rendering/queryTree";
 import type { WorkItemTreeData } from "../rendering/workItemTree";
 import { AzureDevOpsWorkItemClient } from "../workItems/AzureDevOpsWorkItemClient";
 import { fetchAttachmentDataUrl, fetchAttachmentObjectUrl } from "../wiki/attachmentImage";
@@ -504,6 +505,11 @@ class AzureDevOpsHostWorkItems implements WorkItemProvider {
 
   public getWorkItemTree(rootId: number, depth: number): Promise<WorkItemTreeData> {
     return this.client.getWorkItemTree(rootId, depth);
+  }
+
+  public async getQueryTree(queryId: string): Promise<QueryTreeData> {
+    const result = await this.client.getQueryTree(queryId);
+    return { ...result, nativeUrl: this.hubUrl(`_queries/query/${encodeURIComponent(queryId)}/`) };
   }
 
   public getLinkedWorkItems(page: { readonly wikiId: string; readonly path: string }) {

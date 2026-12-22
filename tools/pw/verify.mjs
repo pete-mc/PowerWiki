@@ -1858,6 +1858,154 @@ try {
     }
   }
 
+  // AB#1986: a chart or tree comment above a query table draws a chart or a
+  // tree in PowerWiki, and the BUILT-IN wiki still shows both query tables (the
+  // tree query as its tree grid). Uses the shared queries "PW fallback flat"
+  // and "PW fallback tree" (a tree of epic #5), looked up by path, falling
+  // back to their ids. The page is deleted whether or not this passes.
+  {
+    const api = authenticatedRequestContext.request;
+    const fallbackPage = `/PW-Smoke-fallback-${Date.now()}`;
+    const marker = `Paragraph after the fallback tables ${Date.now()}`;
+    let pagesUrl;
+    let created = false;
+    const queryId = async (queryPath, fallback) => {
+      const response = await api
+        .get(`${COLLECTION_URL}/${PROJECT}/_apis/wit/queries/${queryPath.split("/").map(encodeURIComponent).join("/")}?api-version=7.1`)
+        .catch(() => undefined);
+      const id = response?.ok() ? (await response.json()).id : undefined;
+      return typeof id === "string" ? id : fallback;
+    };
+    try {
+      const flatId = await queryId("Shared Queries/PW fallback flat", "23e3e0e7-ce7f-4999-b313-2009a368c463");
+      const treeId = await queryId("Shared Queries/PW fallback tree", "be2a3b00-0fde-4d56-a66e-cc39ecd9d68f");
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      // The slash commands' forms (src/app/wiki/slashCommands.ts).
+      const content = [
+        "# Charts and trees that fall back",
+        "",
+        "<!-- powerwiki: chart type=pie groupBy=System.State -->",
+        `:::query-table ${flatId}`,
+        ":::",
+        "",
+        "<!-- powerwiki: tree -->",
+        `:::query-table ${treeId}`,
+        ":::",
+        "",
+        marker,
+        "",
+      ].join("\n");
+      const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(fallbackPage)}&api-version=7.1`, {
+        headers: { "Content-Type": "application/json" },
+        data: { content },
+      });
+      created = put.ok();
+      check(created, `fallback chart and tree: created the temporary page (${put.status()})`);
+
+      if (created) {
+        // In PowerWiki: the chart and the tree, not the tables.
+        frame = await openWikiPage(page, `#${fallbackPage}`);
+        const chartSvg = '[data-powerwiki-fallback="chart"] .powerwiki-query-chart pre.mermaid-rendered svg';
+        const treeDrawn =
+          '[data-powerwiki-fallback="tree"] [data-powerwiki-query-tree] [data-powerwiki-tree-item]:not([data-powerwiki-tree-item="0"])';
+        await frame.waitForSelector(chartSvg, { timeout: 60000 }).catch(() => {});
+        await frame.waitForSelector(treeDrawn, { timeout: 60000 }).catch(() => {});
+        check((await frame.$$(chartSvg)).length === 1, "fallback chart: PowerWiki draws the chart");
+        check((await frame.$$(treeDrawn)).length > 0, "fallback tree: PowerWiki draws the tree query as a tree");
+        check(
+          (await frame.$$('[data-powerwiki-fallback] [data-powerwiki-query-id]')).length === 0,
+          "fallback chart and tree: the tables are not loaded until asked for"
+        );
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07g-fallback-powerwiki.png") });
+
+        // Show table, then back to the chart.
+        await frame.click('[data-powerwiki-fallback="chart"] .powerwiki-query-chart [data-powerwiki-fallback-toggle]');
+        const chartTable = '[data-powerwiki-fallback="chart"] [data-powerwiki-fallback-table] table';
+        await frame.waitForSelector(chartTable, { timeout: 60000 }).catch(() => {});
+        check(await frame.isVisible(chartTable).catch(() => false), "fallback chart: Show table shows the query's table");
+        check(
+          await frame.$eval('[data-powerwiki-fallback="chart"] .powerwiki-query-chart', (el) => el.hidden).catch(() => false),
+          "fallback chart: the chart is hidden while the table shows"
+        );
+        await frame.click('[data-powerwiki-fallback="chart"] [data-powerwiki-fallback-table] [data-powerwiki-fallback-toggle]');
+        await frame
+          .waitForFunction(() => !document.querySelector('[data-powerwiki-fallback="chart"] .powerwiki-query-chart')?.hidden, undefined, {
+            timeout: 10000,
+          })
+          .catch(() => {});
+        check(
+          await frame.isVisible(chartSvg).catch(() => false),
+          "fallback chart: Show chart brings the chart back"
+        );
+
+        // A tree node opens the work item form (or, without the form service, a new tab).
+        const popup = page.context().waitForEvent("page", { timeout: 20000 }).catch(() => undefined);
+        await frame.locator(treeDrawn).first().click();
+        const dialog = page.locator('[role="dialog"]').first();
+        const opened = await Promise.race([
+          dialog.waitFor({ state: "visible", timeout: 20000 }).then(() => "dialog").catch(() => undefined),
+          popup.then((tab) => (tab ? "tab" : undefined)),
+        ]);
+        check(Boolean(opened), `fallback tree: a node opens a work item (${opened ?? "nothing opened"})`);
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07g-fallback-workitem.png") });
+        if (opened === "dialog") {
+          await page.keyboard.press("Escape");
+          await dialog.waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
+        } else if (opened === "tab") {
+          await (await popup)?.close().catch(() => {});
+        }
+
+        // In the BUILT-IN wiki: both tables, no error, no marker text, and the
+        // paragraph after them.
+        await page.goto(
+          `${COLLECTION_URL}/${PROJECT}/_wiki/wikis/${encodeURIComponent(wiki.name)}?pagePath=${encodeURIComponent(fallbackPage)}`,
+          { waitUntil: "domcontentloaded" }
+        );
+        const shown = page.getByText(/Showing \d+ results?/i);
+        const failed = page.getByText("Error occurred in fetching query results").first();
+        await Promise.race([
+          shown.nth(1).waitFor({ timeout: 60000 }),
+          failed.waitFor({ timeout: 60000 }),
+        ]).catch(() => {});
+        const tables = await shown.count().catch(() => 0);
+        check(tables === 2, `fallback chart and tree: the built-in wiki shows both query tables (${tables})`);
+        check(
+          !(await failed.isVisible().catch(() => false)),
+          "fallback chart and tree: no \"Error occurred in fetching query results\" in the built-in wiki"
+        );
+        check(
+          !(await page.getByText("powerwiki:").first().isVisible().catch(() => false)),
+          "fallback chart and tree: the built-in wiki hides the comments"
+        );
+        check(
+          await page.getByText(marker).first().isVisible().catch(() => false),
+          "fallback chart and tree: the paragraph after the tables is still on the page in the built-in wiki"
+        );
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07g-fallback-builtin.png") });
+      }
+    } catch (error) {
+      check(false, `fallback chart and tree failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07g-fallback-error.png") });
+    } finally {
+      try {
+        frame = await openWikiPage(page, "#/Home");
+        await waitForPageTitle(frame, "Home", 30000);
+      } catch {
+        // The next check reports a hub that did not come back.
+      }
+      if (created) {
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(fallbackPage)}&api-version=7.1`);
+          check(removed.ok(), `fallback chart and tree: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `fallback chart and tree: could not delete ${fallbackPage} (${error.message})`);
+        }
+      }
+    }
+  }
+
   // A deep link to a page that does not exist says so, keeping the tree and the
   // address, instead of opening the home page as if the link had worked.
   try {

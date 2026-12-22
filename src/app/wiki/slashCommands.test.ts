@@ -34,6 +34,18 @@ describe("SLASH_COMMANDS", () => {
     }
   });
 
+  it("offers charts and trees that fall back to a query table, and labels the directive forms PowerWiki only", () => {
+    const chart = SLASH_COMMANDS.find((c) => c.label === "Query chart (shows a table in the built-in wiki)");
+    expect(chart?.insertText).toBe(
+      "<!-- powerwiki: chart type=${2:pie} groupBy=${3:System.State} -->\n:::query-table ${1:query-id}\n:::"
+    );
+    const tree = SLASH_COMMANDS.find((c) => c.label === "Work item tree from a tree query (shows a tree grid in the built-in wiki)");
+    expect(tree?.insertText).toBe("<!-- powerwiki: tree -->\n:::query-table ${1:tree-query-id}\n:::");
+    expect(tree?.detail).toContain("Tree of work items");
+    expect(SLASH_COMMANDS.find((c) => c.label === "Query chart (PowerWiki only)")?.insertText).toContain("::: query-chart");
+    expect(SLASH_COMMANDS.find((c) => c.label === "Work item tree (PowerWiki only)")?.insertText).toContain("::: workitem-tree");
+  });
+
   it("inserts a query table in the two-line form the built-in wiki reads", () => {
     const query = SLASH_COMMANDS.find((c) => c.label === "Query table");
     expect(query?.insertText).toBe(":::query-table ${1:query-id}\n:::");

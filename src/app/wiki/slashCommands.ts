@@ -84,15 +84,33 @@ const BASE_COMMANDS: readonly SlashCommand[] = [
     asSnippet: true,
   },
   {
-    label: "Query chart",
-    detail: "Chart an Azure Boards query, counted by a field",
+    label: "Query chart (shows a table in the built-in wiki)",
+    detail: "Chart an Azure Boards query here; the built-in wiki shows the query's table instead",
+    keywords: "board query work items pie bar chart graph fallback",
+    // The options live in a comment directly above the table: the built-in
+    // wiki hides the comment and renders the table (queryFallbackMarker.ts).
+    insertText:
+      "<!-- powerwiki: chart type=${2:pie} groupBy=${3:System.State} -->\n:::query-table ${1:query-id}\n:::",
+    asSnippet: true,
+  },
+  {
+    label: "Work item tree from a tree query (shows a tree grid in the built-in wiki)",
+    detail:
+      "Draw a saved tree query as a tree; the built-in wiki shows it as a tree grid. Create the query in Boards (Queries, New query, Tree of work items) and paste its id",
+    keywords: "board work items hierarchy parent child epic feature backlog diagram tree query fallback",
+    insertText: "<!-- powerwiki: tree -->\n:::query-table ${1:tree-query-id}\n:::",
+    asSnippet: true,
+  },
+  {
+    label: "Query chart (PowerWiki only)",
+    detail: "Chart an Azure Boards query; the built-in wiki shows the directive as text",
     keywords: "board query work items pie bar chart graph",
     insertText: "::: query-chart ${1:query-id} type=${2:pie} groupBy=${3:System.State} :::",
     asSnippet: true,
   },
   {
-    label: "Work item tree",
-    detail: "Draw a work item and its children as a live diagram",
+    label: "Work item tree (PowerWiki only)",
+    detail: "Draw a work item and its children as a live diagram; the built-in wiki shows the directive as text",
     keywords: "board work items hierarchy parent child epic feature backlog diagram",
     insertText: "::: workitem-tree ${1:work-item-id} depth=${2:2} :::",
     asSnippet: true,

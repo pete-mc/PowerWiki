@@ -19,6 +19,7 @@ import type {
   WorkItemBadgeDetails
 } from "../rendering/MarkdownPreview";
 import type { QueryChartData } from "../rendering/queryChart";
+import type { QueryTreeData } from "../rendering/queryTree";
 import type { WorkItemTreeData } from "../rendering/workItemTree";
 import type { WikiSummary } from "../wiki/WikiPage";
 import type { WikiRepositoryClient } from "../wiki/WikiRepositoryClient";
@@ -178,6 +179,12 @@ export interface WorkItemProvider {
    * beyond the work item read access they use.
    */
   getWorkItemTree(rootId: number, depth: number): Promise<WorkItemTreeData>;
+  /**
+   * A saved tree query's top-level work items and parent–child links, for a
+   * query table drawn as a tree. Runs the query as a query table does, so it
+   * needs nothing beyond the same work item read access.
+   */
+  getQueryTree(queryId: string): Promise<QueryTreeData>;
   /**
    * The work items linking to a wiki page.
    *

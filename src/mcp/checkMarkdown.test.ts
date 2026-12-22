@@ -45,6 +45,19 @@ describe("checkMarkdown", () => {
     expect(messages("```\ncode")).toEqual(["2:error:A code fence is never closed."]);
   });
 
+  it("accepts charts and trees that fall back to a query table, and checks their comment", () => {
+    const id = "9a0fb95d-55b7-4fd3-af6b-30b8921ada61";
+    expect(messages(`<!-- powerwiki: chart type=bar groupBy=System.State -->\n:::query-table ${id}\n:::`)).toEqual([]);
+    expect(messages(`<!-- powerwiki: tree layout=list hideDone -->\n:::query-table ${id}\n:::`)).toEqual([]);
+    expect(messages(`<!-- powerwiki: chart type=donut -->\n:::query-table ${id}\n:::`)).toEqual([
+      expect.stringMatching(/^1:error:Query chart: Unknown chart type "donut"/)
+    ]);
+    expect(messages(`<!-- powerwiki: graph -->\n:::query-table ${id}\n:::`)).toEqual([expect.stringMatching(/^1:error:.*Unknown kind "graph"/)]);
+    expect(messages(`<!-- powerwiki: chart -->\n\n:::query-table ${id}\n:::`)).toEqual([expect.stringMatching(/^1:warning:.*directly above/)]);
+    expect(messages("<!-- an ordinary comment -->\nText")).toEqual([]);
+    expect(messages("```\n<!-- powerwiki: graph -->\n```")).toEqual([]);
+  });
+
   it("accepts closed ::: blocks and single-line query tables", () => {
     expect(messages("::: mermaid\nflowchart LR\n:::\n::: query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 :::")).toEqual([]);
     expect(messages('::: query-chart 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 type=bar title="By state" :::')).toEqual([]);
