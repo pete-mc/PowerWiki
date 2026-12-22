@@ -242,6 +242,34 @@ describe("suggested edits", () => {
     expect(comments.find((comment) => comment.parentId === root.id)?.text).toBe("Applied");
   });
 
+  it("still reply Applied when Save is pressed before the page's details have reloaded", async () => {
+    // Apply refreshes the open page, which reloads its id and comments. On
+    // Azure DevOps that reload can take longer than the review takes to
+    // appear; a Save in that window must still answer the thread (AB#1981).
+    const h = harness();
+    const element = await mount(h);
+    await suggest(h, element, BASE.replace("beta", "beta, improved"), "Improve beta");
+
+    const id = await pageId(h);
+    let release: (() => void) | undefined;
+    const getPageMeta = h.client.getPageMeta.bind(h.client);
+    vi.spyOn(h.client, "getPageMeta").mockImplementation(async (wikiId, path) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return getPageMeta(wikiId, path);
+    });
+
+    await click(button(element.querySelector(".powerwiki-suggestion-card") as HTMLElement, "Apply"));
+    expect(element.querySelector(".wiki-merge-review-dialog")).not.toBeNull();
+    expect(release).toBeDefined();
+    await click(button(element, "Save page"));
+
+    const comments = await h.client.listComments(WIKI, id);
+    const root = comments.find((comment) => !comment.parentId)!;
+    expect(comments.find((comment) => comment.parentId === root.id)?.text).toBe("Applied");
+    expect(root.state).toBe("resolved");
+    await act(async () => release?.());
+  });
+
   it("apply with marked conflicts when the same lines changed since", async () => {
     const h = harness();
     const element = await mount(h);

@@ -549,8 +549,12 @@ export function WikiBrowser({
   const [suggesting, setSuggesting] = useState<{ readonly anchor?: CommentAnchor } | undefined>(undefined);
   const [suggestionSummary, setSuggestionSummary] = useState("");
   // The suggestion being applied: once the page saves, its thread is answered
-  // "Applied" and resolved.
-  const [applyingSuggestion, setApplyingSuggestion] = useState<CommentThread | undefined>(undefined);
+  // "Applied" and resolved. The page's id is kept with it, because Apply
+  // refreshes the page, which reloads the page's details (id and comments):
+  // a Save before that reload finishes must still reach the thread.
+  const [applyingSuggestion, setApplyingSuggestion] = useState<
+    { readonly thread: CommentThread; readonly pageId: number } | undefined
+  >(undefined);
   // Editing one section in a plain textarea (AB#1982). The draft is still the
   // whole page - the section spliced into the text the edit started from - so
   // saving, suggesting, drafts and merging all work as for any edit. Offsets
@@ -2891,7 +2895,7 @@ export function WikiBrowser({
       setSaveState("idle");
       if (appliedSuggestion) {
         // Only now, with the change saved, is the suggestion done.
-        void anchoredComments.closeWithReply(appliedSuggestion, "Applied");
+        void anchoredComments.closeWithReply(appliedSuggestion.thread, "Applied", appliedSuggestion.pageId);
       }
     } catch (saveFailure: unknown) {
       if (isPageVersionConflict(saveFailure)) {
@@ -2973,6 +2977,10 @@ export function WikiBrowser({
     }
     const wikiId = activeWikiId;
     const path = activePage.path;
+    const threadPageId = pageMeta?.id;
+    if (threadPageId === undefined) {
+      return;
+    }
     const repositoryId = activeWiki?.repositoryId;
     const gitItemPath = pageMeta?.gitItemPath;
     // The page version is a commit id on hosts that report one as such; only
@@ -3002,7 +3010,7 @@ export function WikiBrowser({
       setSaveError(undefined);
       setSaveState("idle");
       setIsEditing(true);
-      setApplyingSuggestion(thread);
+      setApplyingSuggestion({ pageId: threadPageId, thread });
       setMergeReview(plan.kind === "clean" ? { latest: latest.content, merged: plan.merged } : undefined);
     } catch (applyFailure: unknown) {
       setCommentsError(formatError(applyFailure));

@@ -130,15 +130,22 @@ export function useAnchoredComments({
    * Closes a thread with a reply ("Applied", "Dismissed: …"), and resolves it
    * when the current user wrote it (see `settleThreadWithReply`). Resolves
    * false if the reply failed.
+   *
+   * `threadPageId` is the id of the page the thread is on, where the caller
+   * knew it before now: the open page's id is undefined while its details
+   * reload (after a save, or the refresh an Apply does), and a reply then
+   * must not be dropped.
    */
   const closeWithReply = useCallback(
-    async (thread: CommentThread, text: string): Promise<boolean> => {
-      if (!client || !wikiId || !pageId) {
+    async (thread: CommentThread, text: string, threadPageId: number | undefined = pageId): Promise<boolean> => {
+      if (!client || !wikiId || !threadPageId) {
+        setError("The reply could not be posted: the page's comments are not loaded. Try again.");
+        openPanel();
         return false;
       }
       let settled: SettledThread;
       try {
-        settled = await settleThreadWithReply(client, wikiId, pageId, thread, text, currentUserId);
+        settled = await settleThreadWithReply(client, wikiId, threadPageId, thread, text, currentUserId);
       } catch (failure: unknown) {
         setError(formatError(failure));
         openPanel();
