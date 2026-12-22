@@ -702,6 +702,7 @@ Charts need only the `vso.work` read access query tables already use. In VS Code
 ```markdown
 ::: workitem-tree 1234 :::
 ::: workitem-tree 1234 depth=3 types="Feature,User Story" hideDone :::
+::: workitem-tree 1234 layout=list :::
 ```
 
 A work item tree draws a work item and its descendants over parent–child links as a Mermaid flowchart. Each box shows the work item type, id and title, coloured by its state category (Proposed, In Progress, Resolved, Completed, Removed) from the work item type's own state colours. Click a box, or tab to it and press Enter, to open the work item form. Being an ordinary Mermaid diagram, the tree follows the light or dark theme, opens in the zoom overlay, downloads as SVG, and exports to Word and PDF (as a picture, so the boxes there are not links).
@@ -711,6 +712,10 @@ A work item tree draws a work item and its descendants over parent–child links
 | `depth` | `2` | Levels of children below the work item, from 1 to 5. |
 | `types` | all types | Comma-separated work item type names to show; quote the list when a name has a space. |
 | `hideDone` | off | Leaves out work items in the Completed or Removed state category. |
+| `direction` | `auto` | `down` draws children under their parent; `right` draws them beside it, so siblings stack down the page. `auto` turns the tree on its side when one work item has more than 6 children drawn, or when its widest level would be too wide to read top-down. |
+| `layout` | `diagram` | `list` shows the tree as an indented outline instead: type, id, title and a state chip in the state's colour, each level collapsible. Click an item, or move to it with the arrow keys and press Enter, to open it. |
+
+On a phone (PowerWiki's narrow layout) a tree without a `layout` shows as the list, with **Show diagram** to switch; the diagram then has **Show list**. The choice lasts until the page is shown again. A diagram is never shrunk below about 70% of its size to fit the page, so its labels stay readable: a wider one scrolls sideways inside its own frame (this applies to every Mermaid diagram). Word and PDF exports print the layout the directive names — a list as nested bullets with each work item's type, id, title and state — and otherwise the diagram.
 
 `types` and `hideDone` keep an item that does not match when it leads to one that does, so a closed Feature with open Stories under it still connects them; the work item named in the directive is always shown. Only parent–child links are followed: related, predecessor/successor and other links are not drawn. At most 25 children are drawn under one work item (the rest are summed into a "+N more" box) and 150 work items in one diagram; the note under the diagram says when the tree is larger. Work items in other projects are labelled with their project. Work items the reader cannot see, or that were deleted, are left out with their children, and the note says how many. An unknown parameter or an invalid value shows an inline message on the page instead of a diagram; the block form (`::: workitem-tree <id> ...` with a closing `:::` on a later line) works as it does for query tables.
 

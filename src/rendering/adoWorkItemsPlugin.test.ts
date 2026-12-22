@@ -90,6 +90,27 @@ describe("workitem-tree directive", () => {
     expect(html).toContain('data-powerwiki-tree-depth="2"');
     expect(html).not.toContain("data-powerwiki-tree-types");
     expect(html).not.toContain("data-powerwiki-tree-hide-done");
+    expect(html).not.toContain("data-powerwiki-tree-direction");
+    expect(html).not.toContain("data-powerwiki-tree-layout");
+    // The placeholder for a directive without the new parameters is unchanged.
+    expect(html).toBe(
+      '<div class="powerwiki-workitem-tree" data-powerwiki-workitem-tree="5" data-powerwiki-tree-depth="2">Loading work item tree.</div>\n'
+    );
+  });
+
+  it("carries direction and layout when given", () => {
+    const html = md.render("::: workitem-tree 5 direction=Right layout=LIST :::");
+    expect(html).toContain('data-powerwiki-tree-direction="right"');
+    expect(html).toContain('data-powerwiki-tree-layout="list"');
+  });
+
+  it.each([
+    ["direction=sideways", "direction must be auto, down or right."],
+    ["layout=table", "layout must be diagram or list."],
+  ])("shows an inline error for %s", (parameter, message) => {
+    const html = md.render(`::: workitem-tree 5 ${parameter} :::`);
+    expect(html).toContain(`Work item tree: ${message}`);
+    expect(html).not.toContain("data-powerwiki-workitem-tree");
   });
 
   it("consumes a block form up to its closing :::", () => {

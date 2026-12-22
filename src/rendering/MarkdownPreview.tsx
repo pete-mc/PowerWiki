@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useLayoutMode } from "../app/layout/layoutMode";
 import { useThemeMode } from "../app/themeMode";
 import { isDrawioPath } from "../drawio/drawioDiagram";
 import { MENTION_ATTR, MENTION_SELECTOR } from "./adoMentionsPlugin";
@@ -13,17 +14,20 @@ import { addCopyButtons, highlightCodeBlocks } from "./enhancePreview";
 import type { LinkEmbedMode } from "./linkEmbedsPlugin";
 import { renderMath } from "./mathRender";
 import { ZoomPanOverlay } from "./ZoomPanOverlay";
-import { addMermaidToolbars, downloadMermaidSvg } from "./mermaidTools";
+import { addMermaidToolbars, downloadMermaidSvg, keepDiagramsReadable } from "./mermaidTools";
 import { renderMermaidDiagrams } from "./renderMermaidDiagrams";
 import type { QueryChartData } from "./queryChart";
 import { enrichQueryCharts, type QueryChartLoader } from "./queryChartRender";
 import type { WorkItemTreeData } from "./workItemTree";
 import {
   enrichWorkItemTrees,
+  switchWorkItemTreeView,
+  TREE_VIEW_TOGGLE_ATTR,
   treeItemIdFromEvent,
   wireWorkItemTreeNodes,
   type WorkItemTreeLoader,
 } from "./workItemTreeRender";
+import { handleTreeListClick, handleTreeListKey } from "./workItemTreeList";
 import { toSafeImageUrl } from "./safeImageUrl";
 import { sanitizeRenderedHtml } from "./sanitizeRenderedHtml";
 import { TASK_CHECKBOX_CLASS, TASK_LINE_ATTR } from "./taskListPlugin";
@@ -302,6 +306,7 @@ export function MarkdownPreview({
   linkEmbeds
 }: MarkdownPreviewProps) {
   const previewRef = useRef<HTMLDivElement>(null);
+  const narrow = useLayoutMode() === "narrow";
   // A tick is saving. Every checkbox is held read-only until it settles, so a
   // second tick cannot race the first to the same page version.
   const taskSaveInFlightRef = useRef(false);
@@ -408,6 +413,7 @@ export function MarkdownPreview({
       inFlight: treeInFlightRef.current,
       onLoadWorkItemTree,
       onSettled: bumpEnrichment,
+      narrow,
     });
     enrichWorkItemBadges(container, {
       cache: workItemCacheRef.current,
@@ -441,7 +447,7 @@ export function MarkdownPreview({
     }
     void highlightCodeBlocks(container);
     void renderMath(container);
-  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryChart, onLoadQueryTable, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, subPages]);
+  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryChart, onLoadQueryTable, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, subPages, narrow]);
 
   // Release the attachment object URLs this preview created when it unmounts.
   useEffect(() => {
@@ -481,6 +487,7 @@ export function MarkdownPreview({
     }
 
     void renderMermaidDiagrams(container, themeMode).then(() => {
+      keepDiagramsReadable(container);
       addMermaidToolbars(container);
       wireWorkItemTreeNodes(container);
     });
@@ -529,6 +536,22 @@ export function MarkdownPreview({
 
     // Ignore modified clicks so users can still open links in a new tab.
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+
+    // A work item tree's "Show list" / "Show diagram": repaint it in the other
+    // view, and keep keyboard focus on the toggle that replaces this one.
+    const switchedTree = switchWorkItemTreeView(event.target);
+    if (switchedTree) {
+      event.preventDefault();
+      bumpEnrichment();
+      window.setTimeout(() => switchedTree.querySelector<HTMLElement>(`[${TREE_VIEW_TOGGLE_ATTR}]`)?.focus(), 0);
+      return;
+    }
+
+    // A list tree's expand/collapse arrow, before the item it sits in opens.
+    if (handleTreeListClick(event.target)) {
+      event.preventDefault();
       return;
     }
 
@@ -665,8 +688,13 @@ export function MarkdownPreview({
   }
 
   // Work item tree nodes are SVG groups with a tab stop; Enter or Space opens
-  // the work item, as a click does.
+  // the work item, as a click does. In a list tree the arrow keys move and
+  // expand or collapse, per the WAI-ARIA tree pattern.
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (!event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey && handleTreeListKey(event.key, event.target)) {
+      event.preventDefault();
+      return;
+    }
     if ((event.key !== "Enter" && event.key !== " ") || event.defaultPrevented || !onOpenWorkItem) {
       return;
     }
