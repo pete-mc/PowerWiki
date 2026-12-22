@@ -12,7 +12,7 @@ import { MarkdownPreview, type WikiSubPage } from "../../rendering/MarkdownPrevi
 import { setTaskListItemChecked } from "../../rendering/taskListPlugin";
 import type { PullRequestsSpec } from "../../rendering/pullRequests";
 import { buildAttachmentName, fileToBase64, isImageFile, type AttachmentUploadResult } from "../../wiki/attachmentUpload";
-import type { DrawioEditorTarget } from "../../drawio/DrawioEditorDialog";
+import { DrawioEditorDialog, type DrawioEditorTarget } from "../../drawio/DrawioEditorDialog";
 import {
   countDiagramReferences,
   dataUrlToBase64,
@@ -38,30 +38,24 @@ import {
 } from "../../wiki/suggestedEdit";
 import { planSuggestionApply, type LoadPageAtVersion } from "../../wiki/suggestionApply";
 import type { CommentThread } from "./anchoredComments/commentThreads";
+import { WikiMergeReviewDialog } from "./WikiMergeReviewDialog";
 import { loadAllWikiPages, type IndexedWikiPage } from "./wikiContentIndex";
 import { rewriteWikiLinks } from "../../wiki/wikiLinkRewrite";
 import { normalizeQueryTables } from "../../wiki/queryTableSyntax";
-import { PROJECT_TEMPLATE_WIKI_PATH } from "../../export/wordTemplatePath";
+import { PROJECT_TEMPLATE_WIKI_PATH } from "../../export/wordTemplate";
 import { joinRepositoryPath } from "../../wiki/repositoryItemPath";
 import { wikiAttachmentPath } from "../../wiki/attachmentPath";
 import { normalizePagePath as normalizeStoredPagePath, relativePathToPagePath } from "../../wiki/wikiPathEncoding";
 import { WikiAttachmentsDialog } from "./WikiAttachmentsDialog";
+import { WikiExportDialog } from "./WikiExportDialog";
 import { WikiLinkedPagesRail } from "./WikiLinkedPagesRail";
+import { WikiHistoryDialog } from "./WikiHistoryDialog";
 import { WikiLinkUpdateDialog, type InboundLinkUpdate } from "./WikiLinkUpdateDialog";
 import { toExportImage } from "../../export/imageMeta";
 import type { ExportImage } from "../../export/types";
 import { splitHashAnchor, withHashAnchor } from "./wikiHeadingLink";
 import { decodeRoutePath, encodeRoutePath } from "./routePath";
 import { resolveWithinTimeout } from "./hostServiceTimeout";
-import { ancestorPaths, loadInitialPage, mergePageLists } from "./initialPageLoad";
-import {
-  cachedRootPages,
-  readCachedPageTree,
-  readCachedWikis,
-  sameWikis,
-  writeCachedPageTree,
-  writeCachedWikis
-} from "./navigationCache";
 import { StatusMessage } from "./StatusMessage";
 import { WikiLinkedPagesPlaceholder } from "./WikiLinkedPagesPlaceholder";
 import { WikiPageNotFound } from "./WikiPageNotFound";
@@ -69,19 +63,10 @@ import { WikiCommentsPanel } from "./WikiCommentsPanel";
 import { AnchoredCommentsLayer } from "./anchoredComments/AnchoredCommentsLayer";
 import { useAnchoredComments } from "./anchoredComments/useAnchoredComments";
 import { WikiLinkedWorkItemsPanel } from "./WikiLinkedWorkItemsPanel";
+import { WikiRichTextEditor } from "./WikiRichTextEditor";
 import { WikiMovePageDialog } from "./WikiMovePageDialog";
 import type { WikiPageBylineProps } from "./WikiPageByline";
-import type { WikiPageLink } from "./WikiPageEditor";
-import {
-  DrawioEditorDialog,
-  preloadEditors,
-  WikiAiSetupPage,
-  WikiExportDialog,
-  WikiHistoryDialog,
-  WikiMergeReviewDialog,
-  WikiPageEditor,
-  WikiRichTextEditor
-} from "./onDemandPanels";
+import { WikiPageEditor, type WikiPageLink } from "./WikiPageEditor";
 import { useSplitScrollSync } from "./useSplitScrollSync";
 import { WikiPageTree, type WikiPageTreeActions } from "./WikiPageTree";
 import { WikiSearchResults } from "./WikiSearchResults";
@@ -90,6 +75,7 @@ import { ReviewQueuePanel } from "./review/ReviewQueuePanel";
 import { reviewCandidatePaths, type ReviewEntry } from "./review/reviewQueue";
 import { useReviewQueue } from "./review/useReviewQueue";
 import { browserShareEnvironment, chooseShareMethod, shareMenuLabel, sharePageLink } from "./sharePage";
+import { WikiAiSetupPage } from "./aiSetup/WikiAiSetupPage";
 import { organizationUrl } from "./aiSetup/aiSetupContent";
 import { filterWikiPageTree } from "./wikiTreeFilter";
 import { CloseIcon, CollapsePanelIcon, CommentIcon, ExpandPanelIcon, PlusIcon, SearchIcon } from "./WikiPageIcons";
@@ -101,7 +87,6 @@ const NO_LINKED_WORK_ITEMS: LinkedWorkItemsResult = { items: [] };
 /* Long enough to stay clear of the initial load, short enough that the
    upgrade lands before most people reach for the filter. */
 const PREFETCH_DELAY_MS = 1500;
-const EDITOR_PRELOAD_DELAY_MS = 4000;
 
 // The companion extension, which runs this same UI against a cloned wiki.
 // An https URL rather than `vscode:extension/…` on purpose: the hub renders in a
@@ -585,17 +570,6 @@ export function WikiBrowser({
   // than taken from the wiki's web URL (see getRepositoryCloneUrl). Undefined
   // until it resolves, or when this host cannot determine one.
   const [cloneUrl, setCloneUrl] = useState<string>();
-  // The wiki list's own progress, separate from the page's: it is asked for as
-  // soon as there is a client, while the route is still being read.
-  // "stale" is a list kept from the last visit, shown while the fresh one loads.
-  const [wikiListState, setWikiListState] = useState<"loading" | "stale" | "ready">("loading");
-  const [wikiListError, setWikiListError] = useState<string>();
-  // The active wiki's repository URL when the wiki list left it out (see
-  // `repositoryRemoteUrlDeferred`); attachment image URLs are built from it.
-  const [deferredRemoteUrl, setDeferredRemoteUrl] = useState<{ readonly wikiId: string; readonly url?: string }>();
-  // Child lists the first page load is already fetching for the tree, so the
-  // tree expanding to the page does not ask for them a second time.
-  const pendingTreeLoadsRef = useRef<ReadonlySet<string> | undefined>(undefined);
 
   const hasUnsavedChangesRef = useRef(false);
   const savedNavigation = useRef<NavigationTarget | null>(null);
@@ -643,7 +617,6 @@ export function WikiBrowser({
   // Attachment images are fetched through the host: the hub needs an access
   // token for them, VS Code needs a webview URI for a file on disk.
   const loadImageObjectUrl = useCallback((url: string) => host.loadImageObjectUrl(url), [host]);
-  const navigationCacheKey = host.navigationCacheKey;
   const activeWiki = useMemo(
     () => wikis.find((wiki) => wiki.id === activeWikiId),
     [activeWikiId, wikis]
@@ -1748,54 +1721,6 @@ export function WikiBrowser({
     }
   }, [activePage?.path]);
 
-  // The wiki list does not depend on the route, so it is asked for at once,
-  // while the host is still handing over its navigation service. A list kept
-  // from the last visit is used meanwhile (stale-while-revalidate); the fresh
-  // one replaces it only if it says something different.
-  useEffect(() => {
-    if (!wikiClient) {
-      return;
-    }
-
-    let cancelled = false;
-    const cached = navigationCacheKey ? readCachedWikis(navigationCacheKey) : undefined;
-    setWikiListError(undefined);
-    if (cached) {
-      setWikis(cached);
-      setWikiListState("stale");
-    } else {
-      setWikiListState("loading");
-    }
-
-    wikiClient.getWikis().then(
-      (fresh) => {
-        if (cancelled) {
-          return;
-        }
-        if (navigationCacheKey) {
-          writeCachedWikis(navigationCacheKey, fresh);
-        }
-        setWikis((current) => (sameWikis(current, fresh) ? current : fresh));
-        setWikiListState("ready");
-      },
-      (loadError: unknown) => {
-        if (cancelled) {
-          return;
-        }
-        // With a kept list on screen, carry on with it: if the service is
-        // really unreachable the page requests say so.
-        if (!cached) {
-          setWikiListError(formatError(loadError));
-        }
-        setWikiListState("ready");
-      }
-    );
-
-    return () => { cancelled = true; };
-  }, [navigationCacheKey, wikiClient]);
-
-  // Chooses the wiki once the route is known: the one the route names, else the
-  // first. A wiki already open stays open while it is still in the list.
   useEffect(() => {
     if (!navigationReady) {
       return;
@@ -1807,173 +1732,144 @@ export function WikiBrowser({
       return;
     }
 
-    if (wikiListError) {
-      setLoadState("failed");
-      setError(wikiListError);
-      return;
+    let cancelled = false;
+    const client = wikiClient;
+
+    async function loadWikis() {
+      setLoadState("loading");
+      setError(undefined);
+
+      try {
+        const availableWikis = await client.getWikis();
+
+        if (cancelled) {
+          return;
+        }
+
+        setWikis(availableWikis);
+
+        if (availableWikis.length === 0) {
+          setLoadState("ready");
+          return;
+        }
+
+        const savedWikiId = findNavigationWikiId(savedNavigation.current, availableWikis);
+        const targetWikiId =
+          savedWikiId
+            ? savedWikiId
+            : availableWikis[0]?.id;
+        setActiveWikiId(targetWikiId);
+      } catch (loadError: unknown) {
+        if (!cancelled) {
+          setLoadState("failed");
+          setError(formatError(loadError));
+        }
+      }
     }
 
-    if (wikiListState === "loading") {
-      return;
-    }
-
-    if (wikis.length === 0) {
-      setLoadState("ready");
-      return;
-    }
-
-    if (activeWikiId && wikis.some((wiki) => wiki.id === activeWikiId)) {
-      return;
-    }
-
-    const saved = savedNavigation.current;
-    const savedWikiId = findNavigationWikiId(saved, wikis);
-    // A route naming a wiki the kept list does not have (one created since)
-    // waits for the fresh list rather than opening the page in the wrong wiki.
-    if (saved && (saved.wikiId || saved.wikiName) && !savedWikiId && wikiListState === "stale") {
-      return;
-    }
-    setActiveWikiId(savedWikiId ?? wikis[0]?.id);
-  }, [activeWikiId, navigationReady, wikiClient, wikiListError, wikiListState, wikis]);
-
-  // Read through refs by the page load below, so a fresh wiki list that only
-  // differs in detail does not reload the page on screen.
-  const wikisRef = useRef(wikis);
-  wikisRef.current = wikis;
-  const activeWikiRef = useRef(activeWiki);
-  activeWikiRef.current = activeWiki;
-  const activeWikiKnown = Boolean(activeWiki);
+    void loadWikis();
+    return () => { cancelled = true; };
+  }, [navigationReady, wikiClient]);
 
   useEffect(() => {
-    if (!wikiClient || !activeWikiId || !activeWikiKnown) {
+    if (!wikiClient || !activeWikiId || !activeWiki) {
       return;
     }
 
     let cancelled = false;
     const client = wikiClient;
     const wikiId = activeWikiId;
-    const cacheKey = navigationCacheKey;
 
     async function loadPages() {
       setLoadState("loading");
       setError(undefined);
       setActivePage(undefined);
       setMissingPagePath(undefined);
-      // The tree kept from the last visit stands in while the fresh one loads.
-      const cachedTree = cacheKey ? readCachedPageTree(cacheKey, wikiId) : undefined;
-      setPageList(cachedTree ? [...cachedTree.pages] : []);
-      setLoadedPaths(new Set(cachedTree?.loadedPaths ?? []));
+      setPageList([]);
+      setLoadedPaths(new Set());
 
       try {
-        const wikisNow = wikisRef.current;
-        const wikiNow = activeWikiRef.current;
+        const rootPages = await client.getChildPages(wikiId, "/");
+
+        if (cancelled) return;
+
         const saved = savedNavigation.current;
-        const savedInThisWiki = navigationTargetsWiki(saved, wikiId, wikisNow);
+        const savedInThisWiki = navigationTargetsWiki(saved, wikiId, wikis);
         const savedPath = savedInThisWiki ? saved?.pagePath : undefined;
         const savedAnchor = savedInThisWiki ? saved?.anchor : undefined;
         savedNavigation.current = null;
-        const requestedCandidates = savedPath ? pagePathCandidates(savedPath) : [];
-
-        // Everything below is asked for at once; each request is a round trip,
-        // and none of these needs another's answer to be asked.
-        //
-        // The tree's lists for the ancestors of the page the route names, on
-        // its most likely reading. Checked against the page that loads.
-        const treeRequests = new Map<string, Promise<WikiPageSummary[]>>();
-        const requestTreeLists = (paths: readonly string[]) => {
-          for (const path of paths) {
-            if (!treeRequests.has(path)) {
-              treeRequests.set(path, client.getChildPages(wikiId, path).catch(() => []));
-            }
-          }
-          pendingTreeLoadsRef.current = new Set(treeRequests.keys());
-        };
-        if (requestedCandidates[0]) {
-          requestTreeLists(ancestorPaths(normalizePagePath(requestedCandidates[0])));
-        }
-        // Attachment images need the repository's URL, which the wiki list may
-        // have left out; ask now so the page does not wait for it afterwards.
-        const remoteUrlRequest =
-          wikiNow?.repositoryRemoteUrlDeferred && wikiNow.repositoryId
-            ? client.getRepositoryCloneUrl(wikiNow.repositoryId).catch(() => undefined)
-            : undefined;
 
         // On the work item form the landing page is the work item's first linked
         // page, not the wiki's home page: the tab exists to show this item's
         // documentation. It has to be resolved here rather than corrected
         // afterwards — this effect sets the active page, so anything that
         // navigated in parallel would simply be overwritten by it.
-        const linkedTarget =
-          capabilities.linkedPages && host.linkedPages
-            ? host.linkedPages.list().then((links) => links[0]?.path, () => undefined)
-            : undefined;
+        let linkedTarget: string | undefined;
+        if (capabilities.linkedPages && host.linkedPages) {
+          const links = await host.linkedPages.list().catch(() => []);
+          linkedTarget = links[0]?.path;
+        }
 
-        // Resolve the initial/deep-linked page, trying hyphen/space variants.
-        // A deep link to a page that is not there shows "Page not found" and
-        // keeps the address; landing on the home page instead made a broken or
-        // outdated link look as if it had worked.
+        // Resolve the initial/deep-linked page, trying hyphen/space variants,
+        // then falling back to the wiki home page if the saved path is gone.
         //
-        // The home page fallback is deliberately *not* taken on the work item
-        // form. A work item with nothing linked has no wiki page to show, and
-        // landing on the wiki home page there says the opposite of the truth: it
-        // looks like documentation for this item when it is just the front of
-        // the wiki, with nothing on screen to say so. The content area shows how
-        // to link a page instead (see the linkedPages branch in the render).
-        const result = await loadInitialPage(client, {
-          wikiId,
-          requestedCandidates,
-          preferredPath: linkedTarget,
-          chooseHome: capabilities.linkedPages ? undefined : chooseInitialPage,
-          cachedRootPages: cachedTree ? cachedRootPages(cachedTree) : undefined,
-        });
-        const remoteUrl = await remoteUrlRequest;
+        // That last fallback is deliberately *not* taken on the work item form.
+        // A work item with nothing linked has no wiki page to show, and landing
+        // on the wiki home page there says the opposite of the truth: it looks
+        // like documentation for this item when it is just the front of the
+        // wiki, with nothing on screen to say so. The content area shows how to
+        // link a page instead (see the linkedPages branch in the render).
+        const homePage = capabilities.linkedPages ? undefined : chooseInitialPage(rootPages);
+        const targetPath = linkedTarget ?? savedPath ?? homePage;
+        let initialPage: WikiPage | undefined;
+        let missingPath: string | undefined;
+
+        if (targetPath) {
+          for (const candidate of pagePathCandidates(targetPath)) {
+            try {
+              initialPage = await client.getPage(wikiId, candidate);
+              break;
+            } catch {
+              // Try the next candidate.
+            }
+          }
+
+          // A deep link to a page that is not there shows "Page not found" and
+          // keeps the address; landing on the home page instead made a broken or
+          // outdated link look as if it had worked.
+          if (!initialPage && savedPath && targetPath === savedPath) {
+            missingPath = normalizePagePath(savedPath);
+          }
+        }
+
+        const treeState = initialPage
+          ? await loadAncestorPageLists(client, wikiId, initialPage.path, rootPages)
+          : { loadedPaths: new Set<string>(["/"]), pages: rootPages };
 
         if (cancelled) return;
 
-        const initialPage = result.page;
-        const missingPath = result.requestedPageMissing && savedPath ? normalizePagePath(savedPath) : undefined;
-        const ancestors = initialPage ? ancestorPaths(normalizePagePath(initialPage.path)) : [];
-        requestTreeLists(ancestors);
-
-        if (remoteUrlRequest) {
-          setDeferredRemoteUrl({ wikiId, url: remoteUrl });
-        }
-        // The page goes on screen now; the tree's lists follow.
-        if (!cachedTree) {
-          setPageList(result.rootPages);
-          setLoadedPaths(new Set(["/"]));
-        }
+        setPageList(treeState.pages);
+        setLoadedPaths(treeState.loadedPaths);
         setActivePage(initialPage);
         setActiveAnchor(initialPage ? savedAnchor : undefined);
         setMissingPagePath(missingPath);
-        setHomePagePath(result.homePath);
+        setHomePagePath(homePage);
         setLoadState("ready");
 
-        const wikiForHash = activeWikiRef.current;
         if (initialPage) {
           lastNavigatedPathRef.current = initialPage.path;
           // Keep a deep link's heading in the address, so the URL copied from
           // it still opens at that heading.
-          const pageHash = buildNavigationHash(wikiForHash, initialPage.path, wikisRef.current);
+          const pageHash = buildNavigationHash(activeWiki, initialPage.path, wikis);
           setNavigationHash(navigationServiceRef.current, savedAnchor ? withHashAnchor(pageHash, savedAnchor) : pageHash);
         } else if (missingPath) {
           // Written back so the address carries the route in its sign-in-safe
           // form too; the hash itself is unchanged.
           lastNavigatedPathRef.current = missingPath;
-          setNavigationHash(navigationServiceRef.current, buildNavigationHash(wikiForHash, missingPath, wikisRef.current));
+          setNavigationHash(navigationServiceRef.current, buildNavigationHash(activeWiki, missingPath, wikis));
         }
-
-        // Every list asked for, including a guess that turned out to be another
-        // reading of the path: a list for a path that does not exist is empty.
-        const treePaths = Array.from(treeRequests.keys());
-        const treeLists = await Promise.all(treePaths.map((path) => treeRequests.get(path)!));
-        if (cancelled) return;
-        pendingTreeLoadsRef.current = undefined;
-        setPageList(mergePageLists(result.rootPages, ...treeLists));
-        setLoadedPaths(new Set(["/", ...treePaths]));
       } catch (loadError: unknown) {
         if (!cancelled) {
-          pendingTreeLoadsRef.current = undefined;
           setLoadState("failed");
           setError(formatError(loadError));
         }
@@ -1981,39 +1877,8 @@ export function WikiBrowser({
     }
 
     void loadPages();
-    return () => {
-      cancelled = true;
-      pendingTreeLoadsRef.current = undefined;
-    };
-    // The wiki list and the active wiki's details are read through refs: only
-    // a different wiki, or a client, loads the page again.
-  }, [activeWikiId, activeWikiKnown, capabilities.linkedPages, host.linkedPages, navigationCacheKey, wikiClient]);
-
-  // The editors are a chunk of their own (onDemandPanels.tsx). Fetch it once
-  // a page has been on screen a while, so the first Edit does not wait for it
-  // and nothing before the first page competes with it.
-  const pageShown = loadState === "ready" && Boolean(activePage);
-  useEffect(() => {
-    if (!pageShown) {
-      return;
-    }
-    const handle = window.setTimeout(preloadEditors, EDITOR_PRELOAD_DELAY_MS);
-    return () => window.clearTimeout(handle);
-  }, [pageShown]);
-
-  // Keeps the tree as it stands for the next visit, once the first load has
-  // settled. Debounced, because expanding a branch changes it several times.
-  useEffect(() => {
-    if (!navigationCacheKey || !activeWikiId || loadState !== "ready" || pendingTreeLoadsRef.current || pageList.length === 0) {
-      return;
-    }
-    const cacheKey = navigationCacheKey;
-    const wikiId = activeWikiId;
-    const handle = window.setTimeout(() => {
-        writeCachedPageTree(cacheKey, wikiId, { pages: pageList, loadedPaths });
-    }, 500);
-    return () => window.clearTimeout(handle);
-  }, [activeWikiId, loadState, loadedPaths, navigationCacheKey, pageList]);
+    return () => { cancelled = true; };
+  }, [activeWiki, activeWikiId, wikiClient, wikis]);
 
   useEffect(() => {
     if (loadState === "loading" && !activePage) {
@@ -2377,9 +2242,7 @@ export function WikiBrowser({
 
   const handleNodeExpand = useCallback(
     async (path: string): Promise<void> => {
-      // The first page load may already be fetching this list for the tree;
-      // it marks the path loaded when the list arrives.
-      if (!wikiClient || !activeWikiId || loadedPaths.has(path) || pendingTreeLoadsRef.current?.has(path)) {
+      if (!wikiClient || !activeWikiId || loadedPaths.has(path)) {
         return;
       }
 
@@ -3101,38 +2964,29 @@ export function WikiBrowser({
     },
     [activeWikiId, wikiClient]
   );
-  // The active wiki with its repository URL filled in when the wiki list left
-  // it out (`repositoryRemoteUrlDeferred`): attachment URLs are built from it.
-  const imageWiki = useMemo(
-    () =>
-      activeWiki && !activeWiki.repositoryRemoteUrl && deferredRemoteUrl?.wikiId === activeWiki.id && deferredRemoteUrl.url
-        ? { ...activeWiki, repositoryRemoteUrl: deferredRemoteUrl.url }
-        : activeWiki,
-    [activeWiki, deferredRemoteUrl]
-  );
   const resolveImageSrc = useCallback(
     (src: string, currentPath: string): string | undefined => {
-      if (!imageWiki) {
+      if (!activeWiki) {
         return undefined;
       }
 
       const path = resolveWikiImagePath(src, currentPath);
       if (path) {
-        return host.buildAttachmentUrl(imageWiki, path);
+        return host.buildAttachmentUrl(activeWiki, path);
       }
 
       // Pages migrated from the built-in wiki carry absolute Azure DevOps
       // attachment URLs. They still name a file in this repository, so map them
       // back to a repository path and let the host serve it — that is what makes
       // those images render off a local clone with no service to call.
-      const azureDevOpsPath = resolveAzureDevOpsImagePath(src, imageWiki.repositoryRemoteUrl);
+      const azureDevOpsPath = resolveAzureDevOpsImagePath(src, activeWiki.repositoryRemoteUrl);
       if (azureDevOpsPath) {
-        return host.buildAttachmentUrl(imageWiki, azureDevOpsPath);
+        return host.buildAttachmentUrl(activeWiki, azureDevOpsPath);
       }
 
       return undefined;
     },
-    [host, imageWiki]
+    [activeWiki, host]
   );
   /**
    * Repoints every reference to a diagram at its new revision.
@@ -4005,6 +3859,7 @@ export function WikiBrowser({
               onEditDiagram={handleEditDiagram}
               onToggleTask={handleToggleTask}
               linkEmbeds={capabilities.embeds ? "frames" : undefined}
+              onThisPage
             />
             </AnchoredCommentsLayer>
           </>
@@ -4207,3 +4062,41 @@ function chooseInitialPage(pages: readonly WikiPageSummary[]): string | undefine
   );
 }
 
+interface WikiPageListLoader {
+  getChildPages(wikiId: string, path: string): Promise<WikiPageSummary[]>;
+}
+
+async function loadAncestorPageLists(
+  client: WikiPageListLoader,
+  wikiId: string,
+  targetPath: string,
+  rootPages: readonly WikiPageSummary[]
+): Promise<{ loadedPaths: Set<string>; pages: WikiPageSummary[] }> {
+  const loadedPaths = new Set<string>(["/"]);
+  const pagesByPath = new Map(rootPages.map((page) => [page.path, page]));
+
+  for (const ancestorPath of ancestorPaths(targetPath)) {
+    try {
+      const children = await client.getChildPages(wikiId, ancestorPath);
+      loadedPaths.add(ancestorPath);
+      for (const child of children) {
+        pagesByPath.set(child.path, child);
+      }
+    } catch {
+      loadedPaths.add(ancestorPath);
+    }
+  }
+
+  return { loadedPaths, pages: Array.from(pagesByPath.values()) };
+}
+
+function ancestorPaths(path: string): string[] {
+  const segments = normalizePagePath(path).split("/").filter(Boolean);
+  const ancestors: string[] = [];
+
+  for (let index = 1; index < segments.length; index += 1) {
+    ancestors.push("/" + segments.slice(0, index).join("/"));
+  }
+
+  return ancestors;
+}

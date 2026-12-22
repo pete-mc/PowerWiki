@@ -24,12 +24,6 @@ export interface SandboxHostOptions {
   /** `?fakeBoards=1`: answer query tables, tiles and pull requests from fixed fake data (fakeBoards.ts). */
   readonly fakeBoards?: boolean;
   readonly latencyMs?: number;
-  /**
-   * `?cache=1`: keep the wiki list and page tree between visits, as the hub
-   * does (navigationCache.ts). Off by default, because the sandbox's wiki lives
-   * in memory and starts again on every reload.
-   */
-  readonly navigationCache?: boolean;
 }
 
 export class SandboxWikiHost implements WikiHost {
@@ -63,7 +57,6 @@ export class SandboxWikiHost implements WikiHost {
   };
 
   public readonly searchContent?: (searchText: string) => Promise<WikiSearchOutcome>;
-  public readonly navigationCacheKey?: string;
 
   public constructor(
     public readonly context: WikiHostContext,
@@ -78,9 +71,6 @@ export class SandboxWikiHost implements WikiHost {
       this.pullRequests = new FakePullRequests(options.latencyMs ?? 120);
     }
     const { organizationName = "sandbox", projectName = "Sandbox" } = context;
-    if (options.navigationCache) {
-      this.navigationCacheKey = `${organizationName}/${projectName}`;
-    }
     this.searchContent = (searchText: string) =>
       searchWiki({ organizationName, projectName, searchText }, searchTransport);
   }

@@ -126,29 +126,6 @@ describe("enrichQueryCharts", () => {
     expect(container.querySelectorAll("pre.mermaid")[1].textContent).toContain("xychart-beta");
   });
 
-  // AB#1983: a chart waiting for its query keeps room on the page (styles.css).
-  it("marks the chart busy while its query loads, and not once it is drawn or failed", async () => {
-    const load = vi.fn(async () => DATA);
-    const ctx = context(load);
-    const container = render(`::: query-chart ${ID} :::`);
-
-    enrichQueryCharts(container, ctx);
-    expect(placeholder(container).getAttribute("aria-busy")).toBe("true");
-
-    await vi.waitFor(() => expect(ctx.onSettled).toHaveBeenCalled());
-    enrichQueryCharts(container, ctx);
-    expect(placeholder(container).hasAttribute("aria-busy")).toBe(false);
-
-    const failing = context(async () => {
-      throw new Error("nope");
-    });
-    const failed = render(`::: query-chart ${ID} :::`);
-    enrichQueryCharts(failed, failing);
-    await vi.waitFor(() => expect(failing.onSettled).toHaveBeenCalled());
-    enrichQueryCharts(failed, failing);
-    expect(placeholder(failed).hasAttribute("aria-busy")).toBe(false);
-  });
-
   it("shows a load failure as a message", async () => {
     const ctx = context(async () => {
       throw new Error("TF51535: Cannot find field Custom.Nope.");

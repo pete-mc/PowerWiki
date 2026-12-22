@@ -5,7 +5,15 @@
 // extension — so the async API rejects and copy silently fails. We fall back to
 // a hidden <textarea> + document.execCommand("copy"), which works from within a
 // user gesture even when the async Clipboard API is unavailable.
+//
+// Where the frame says up front that it may not write to the clipboard (the
+// permissions policy, in Chromium), the fallback runs at once, before any
+// await: a phone's browser only honours execCommand("copy") inside the tap
+// that asked for it, and an await on a rejected promise can outlast it.
 export async function copyToClipboard(text: string): Promise<boolean> {
+  if (clipboardWriteBlocked()) {
+    return execCommandCopy(text);
+  }
   if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
     try {
       await navigator.clipboard.writeText(text);
@@ -15,6 +23,39 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     }
   }
   return execCommandCopy(text);
+}
+
+interface PermissionsPolicyLike {
+  allowsFeature(feature: string): boolean;
+}
+
+/** True when the frame's permissions policy rules out the async Clipboard API. */
+export function clipboardWriteBlocked(): boolean {
+  const doc = document as Document & { permissionsPolicy?: PermissionsPolicyLike; featurePolicy?: PermissionsPolicyLike };
+  const policy = doc.permissionsPolicy ?? doc.featurePolicy;
+  if (!policy || typeof policy.allowsFeature !== "function") {
+    return false;
+  }
+  try {
+    return !policy.allowsFeature("clipboard-write");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Selects an element's text, so a reader whose copy failed can use the
+ * browser's own Copy (on a phone, the selection menu).
+ */
+export function selectElementText(element: Element): void {
+  const selection = document.getSelection();
+  if (!selection) {
+    return;
+  }
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 
 function execCommandCopy(text: string): boolean {
