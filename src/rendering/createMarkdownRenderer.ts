@@ -10,6 +10,7 @@ import { adoMentionsPlugin } from "./adoMentionsPlugin";
 import { adoPlaceholdersPlugin } from "./adoPlaceholdersPlugin";
 import { adoWorkItemsPlugin } from "./adoWorkItemsPlugin";
 import { calloutsPlugin } from "./calloutsPlugin";
+import { dashboardPlugin } from "./dashboardPlugin";
 import { emojiPlugin } from "./emojiPlugin";
 import { linkEmbedsPlugin } from "./linkEmbedsPlugin";
 import { looseHeadingsPlugin } from "./looseHeadingsPlugin";
@@ -107,6 +108,9 @@ export function createMarkdownRenderer(): MarkdownIt {
     .use(adoImageSizePlugin)
     .use(adoPlaceholdersPlugin)
     .use(taskListPlugin)
+    // Dashboards, pull requests widgets and dashboard link cards; after the
+    // query table markers it builds on (adoWorkItemsPlugin).
+    .use(dashboardPlugin)
     // Before sourceLinePlugin, so the embed it substitutes is stamped too.
     .use(linkEmbedsPlugin)
     .use(sourceLinePlugin);

@@ -34,6 +34,7 @@ function harness(content = CONTENT): { host: WikiHost; client: FakeWikiRepositor
       permalinks: false,
       printToPdf: false,
       embeds: false,
+      pullRequests: false,
       vsCodeHandoff: false,
     },
     context: { userDisplayName: "Tester", projectName: "PowerWiki", projectId: "p" },

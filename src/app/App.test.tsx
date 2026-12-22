@@ -29,6 +29,7 @@ function host(overrides: { search: boolean; linkedPages?: boolean }): WikiHost {
       permalinks: false,
       printToPdf: false,
       embeds: false,
+      pullRequests: false,
       vsCodeHandoff: false,
     },
     context: { userDisplayName: "Tester", projectName: "PowerWiki" },

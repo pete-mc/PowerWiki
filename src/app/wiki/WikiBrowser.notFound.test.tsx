@@ -52,6 +52,7 @@ function harness(initialHash: string): Harness {
       permalinks: false,
       printToPdf: false,
       embeds: false,
+      pullRequests: false,
       vsCodeHandoff: false,
     },
     context: { userDisplayName: "Tester", projectName: "PowerWiki", projectId: "p" },

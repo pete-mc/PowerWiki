@@ -6,6 +6,7 @@ import { FakeWikiRepositoryClient } from "./FakeWikiRepositoryClient";
 import { SandboxWikiHost } from "./sandboxWikiHost";
 import { createFakeWikiSearchTransport } from "./fakeWikiSearch";
 import { SANDBOX_PAGES } from "./fixtures";
+import { FAKE_DASHBOARD_PAGE } from "./fakeBoards";
 
 import "../app/styles.css";
 
@@ -37,8 +38,14 @@ const parameters = new URLSearchParams(window.location.search);
 // empty states never render, and those are exactly the states that regress.
 const latencyMs = Number(parameters.get("latency") ?? 120);
 
+// `?fakeBoards=1` answers query tables, tiles and pull requests from fixed fake
+// data and adds a /Dashboard page that uses them (see fakeBoards.ts). Off by
+// default, so the sandbox keeps showing how the renderer degrades without them.
+const fakeBoards = parameters.get("fakeBoards") === "1";
+const effectiveLatency = Number.isFinite(latencyMs) ? latencyMs : 120;
+
 const SANDBOX_USER_ID = "11111111-1111-1111-1111-111111111111";
-const wikiClient = new FakeWikiRepositoryClient(SANDBOX_PAGES, {
+const wikiClient = new FakeWikiRepositoryClient(fakeBoards ? [...SANDBOX_PAGES, FAKE_DASHBOARD_PAGE] : SANDBOX_PAGES, {
   latencyMs: Number.isFinite(latencyMs) ? latencyMs : 120,
   userId: SANDBOX_USER_ID
 });
@@ -78,6 +85,9 @@ const hostContext = {
 
 createRoot(rootElement).render(
   <ErrorBoundary label="PowerWiki sandbox">
-    <App host={new SandboxWikiHost(hostContext, wikiClient, searchTransport)} status="ready" />
+    <App
+      host={new SandboxWikiHost(hostContext, wikiClient, searchTransport, { fakeBoards, latencyMs: effectiveLatency })}
+      status="ready"
+    />
   </ErrorBoundary>
 );
