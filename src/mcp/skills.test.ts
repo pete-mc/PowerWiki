@@ -127,6 +127,22 @@ describe("install-skills", () => {
     expect((await run(["install-skills", "--dest", path.join(home, "agents")], home)).code).toBe(0);
     await expect(fs.access(path.join(home, "agents", "powerwiki-conventions", "SKILL.md"))).resolves.toBeUndefined();
   });
+
+  it("installs for Codex in ~/.agents/skills, or a repository's .agents/skills, or for both", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "pw-skills-"));
+    const codex = await run(["install-skills", "--for", "codex"], home);
+    expect(codex.code).toBe(0);
+    await expect(fs.readFile(path.join(home, ".agents", "skills", "powerwiki-drawio", "SKILL.md"), "utf8")).resolves.toMatch(/name: powerwiki-drawio/);
+    await expect(fs.access(path.join(home, ".claude"))).rejects.toThrow();
+
+    expect((await run(["install-skills", "--for", "all", "--project", path.join(home, "repo")], home)).code).toBe(0);
+    await expect(fs.access(path.join(home, "repo", ".agents", "skills", "powerwiki-export", "SKILL.md"))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(home, "repo", ".claude", "skills", "powerwiki-export", "SKILL.md"))).resolves.toBeUndefined();
+
+    const wrong = await run(["install-skills", "--for", "chatgpt-web"], home);
+    expect(wrong.code).toBe(2);
+    expect(wrong.out).toMatch(/--for must be claude, codex, all/);
+  });
 });
 
 describe("Claude Code plugin", () => {

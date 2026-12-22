@@ -42,7 +42,7 @@ Usage:
   powerwiki-mcp auth list
   powerwiki-mcp auth test <alias>
   powerwiki-mcp auth remove <alias>
-  powerwiki-mcp install-skills [--project <folder> | --dest <folder>]
+  powerwiki-mcp install-skills [--for claude|codex|all] [--project <folder> | --dest <folder>]
 
 Sign-in types:
   pat    (default) an organization-scoped PAT, asked for without echo and stored in
@@ -61,8 +61,13 @@ Toolsets: read (always); write, diagrams and export (on by default); delete (off
 --read-only keeps reads, previews and exports, and drops everything that changes the wiki.
 
 Skills: install-skills copies PowerWiki's agent skills (wiki conventions, writing
-pages, Mermaid, draw.io, reorganising, export) to ~/.claude/skills, to
-<folder>/.claude/skills with --project, or to any skills folder with --dest.
+pages, Mermaid, draw.io, reorganising, export) where your assistant reads them:
+  --for claude  (default) Claude Code: ~/.claude/skills
+  --for codex   OpenAI Codex (CLI, IDE extension and the ChatGPT desktop app):
+                ~/.agents/skills
+  --for all     both
+--project <folder> installs into that repository instead (<folder>/.claude/skills,
+<folder>/.agents/skills); --dest <folder> copies to any skills folder.
 Clients without skills get the same guidance as MCP prompts.
 
 Environment:
@@ -156,16 +161,32 @@ async function installSkillsCommand(args: ParsedArgs, deps: CliDependencies): Pr
     deps.io.stderr("powerwiki-mcp: no skills found in this package.");
     return 1;
   }
+  const target = flag(args, "for") ?? "claude";
+  const folders = SKILL_FOLDERS[target];
+  if (!folders) {
+    deps.io.stderr(`powerwiki-mcp: --for must be ${Object.keys(SKILL_FOLDERS).join(", ")}.`);
+    return 2;
+  }
+  const dest = flag(args, "dest");
   const project = flag(args, "project");
-  const destination =
-    flag(args, "dest") ?? (project ? path.join(path.resolve(project), ".claude", "skills") : path.join(deps.homeDir ?? os.homedir(), ".claude", "skills"));
-  const installed = await installSkills(skills, path.resolve(destination));
-  deps.io.stdout(`Installed ${installed.length} skills in ${path.resolve(destination)}:`);
-  for (const skill of skills) {
-    deps.io.stdout(`  ${skill.name}`);
+  const base = project ? path.resolve(project) : (deps.homeDir ?? os.homedir());
+  const destinations = dest ? [path.resolve(dest)] : folders.map((folder) => path.join(base, folder, "skills"));
+  for (const destination of destinations) {
+    const installed = await installSkills(skills, destination);
+    deps.io.stdout(`Installed ${installed.length} skills in ${destination}:`);
+    for (const skill of skills) {
+      deps.io.stdout(`  ${skill.name}`);
+    }
   }
   return 0;
 }
+
+/** Where each assistant reads skills, under the home folder or a repository. */
+const SKILL_FOLDERS: Readonly<Record<string, readonly string[]>> = {
+  claude: [".claude"],
+  codex: [".agents"],
+  all: [".claude", ".agents"]
+};
 
 async function serve(args: ParsedArgs, deps: CliDependencies): Promise<void> {
   const requested = flag(args, "toolsets")
