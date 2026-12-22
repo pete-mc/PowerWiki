@@ -6,6 +6,7 @@
 // threads and where their anchors resolved. Pinned by `commentThreads.test.ts`.
 
 import { parseCommentText, type CommentAnchor } from "../../../wiki/commentAnchor";
+import { parseSuggestion, stripSuggestionLine, type ParsedSuggestion } from "../../../wiki/suggestedEdit";
 import type { WikiComment } from "../../../wiki/WikiComment";
 import type { AnchorResolution } from "./reanchor";
 
@@ -14,6 +15,8 @@ export interface CommentThread {
   /** The root's text without its quote or anchor line. */
   readonly body: string;
   readonly anchor?: CommentAnchor;
+  /** Set when the root comment is a suggested edit (AB#1952). */
+  readonly suggestion?: ParsedSuggestion;
   readonly replies: readonly { readonly comment: WikiComment; readonly body: string }[];
   readonly resolved: boolean;
 }
@@ -55,10 +58,12 @@ export function buildCommentThreads(comments: readonly WikiComment[]): CommentTh
 
   return roots.map((root) => {
     const parsed = parseCommentText(root.text);
+    const suggestion = parseSuggestion(root.text);
     return {
       root,
-      body: parsed.body,
+      body: stripSuggestionLine(parsed.body),
       anchor: parsed.anchor,
+      ...(suggestion ? { suggestion } : {}),
       replies: (replies.get(root.id) ?? []).map((comment) => ({
         comment,
         body: parseCommentText(comment.text).body,

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { WikiComment } from "../../wiki/WikiComment";
 import { threadQuote, type CommentThread, type CommentThreadGroups } from "./anchoredComments/commentThreads";
+import { SuggestedChangeCard } from "./suggestedEdits/SuggestedChangeCard";
 import { CloseIcon } from "./WikiPageIcons";
 
 interface WikiCommentsPanelProps {
@@ -20,6 +21,10 @@ interface WikiCommentsPanelProps {
   readonly onReply: (threadId: number, text: string) => Promise<boolean>;
   /** Resolves or reopens a thread. Omitted where the host refuses comment states. */
   readonly onSetResolved?: (thread: CommentThread, resolved: boolean) => Promise<void>;
+  /** Applies a suggested edit. Omitted where editing is not offered. */
+  readonly onApplySuggestion?: (thread: CommentThread) => Promise<void>;
+  /** Dismisses a suggested edit. Omitted where editing is not offered. */
+  readonly onDismissSuggestion?: (thread: CommentThread) => Promise<void>;
 }
 
 /**
@@ -33,7 +38,9 @@ export function WikiCommentsPanel({
   error,
   groups,
   loading,
+  onApplySuggestion,
   onClose,
+  onDismissSuggestion,
   onReply,
   onSelectThread,
   onSetResolved,
@@ -57,6 +64,8 @@ export function WikiCommentsPanel({
     <CommentThreadView
       active={thread.root.id === activeThreadId}
       key={thread.root.id}
+      onApplySuggestion={onApplySuggestion}
+      onDismissSuggestion={onDismissSuggestion}
       onReply={onReply}
       onSelect={onSelectThread}
       onSetResolved={onSetResolved}
@@ -145,9 +154,19 @@ interface CommentThreadViewProps {
   readonly onReply: (threadId: number, text: string) => Promise<boolean>;
   readonly onSelect: (threadId: number) => void;
   readonly onSetResolved?: (thread: CommentThread, resolved: boolean) => Promise<void>;
+  readonly onApplySuggestion?: (thread: CommentThread) => Promise<void>;
+  readonly onDismissSuggestion?: (thread: CommentThread) => Promise<void>;
 }
 
-function CommentThreadView({ active, onReply, onSelect, onSetResolved, thread }: CommentThreadViewProps) {
+function CommentThreadView({
+  active,
+  onApplySuggestion,
+  onDismissSuggestion,
+  onReply,
+  onSelect,
+  onSetResolved,
+  thread,
+}: CommentThreadViewProps) {
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
@@ -206,7 +225,19 @@ function CommentThreadView({ active, onReply, onSelect, onSetResolved, thread }:
           {quote}
         </button>
       ) : null}
-      <CommentEntry body={thread.body} comment={thread.root} />
+      {thread.suggestion ? (
+        <>
+          <CommentEntry comment={thread.root} />
+          <SuggestedChangeCard
+            onApply={onApplySuggestion ? () => onApplySuggestion(thread) : undefined}
+            onDismiss={onDismissSuggestion ? () => onDismissSuggestion(thread) : undefined}
+            resolved={thread.resolved}
+            suggestion={thread.suggestion}
+          />
+        </>
+      ) : (
+        <CommentEntry body={thread.body} comment={thread.root} />
+      )}
       {thread.replies.map((entry) => (
         <div className="powerwiki-comment-reply" key={entry.comment.id}>
           <CommentEntry body={entry.body} comment={entry.comment} />
@@ -268,7 +299,7 @@ function CommentThreadView({ active, onReply, onSelect, onSetResolved, thread }:
   );
 }
 
-function CommentEntry({ body, comment }: { readonly body: string; readonly comment: WikiComment }) {
+function CommentEntry({ body, comment }: { readonly body?: string; readonly comment: WikiComment }) {
   return (
     <>
       <div className="powerwiki-comment-head">
@@ -277,7 +308,7 @@ function CommentEntry({ body, comment }: { readonly body: string; readonly comme
           <span className="powerwiki-comment-date">{formatTimestamp(comment.createdDate)}</span>
         ) : null}
       </div>
-      <p className="powerwiki-comment-text">{body}</p>
+      {body !== undefined ? <p className="powerwiki-comment-text">{body}</p> : null}
     </>
   );
 }

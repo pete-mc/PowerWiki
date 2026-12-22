@@ -4,7 +4,8 @@
 // comments, and the editor's own preview (which has no wrapper) never offers
 // them. The layer
 //
-//   - offers a floating "Comment" button on a text selection, then a comment box;
+//   - offers a floating "Comment" button on a text selection, then a comment box,
+//     and "Suggest edit", which opens the editor in suggestion mode;
 //   - finds each open thread's passage in the current page (`reanchor.ts`) and
 //     paints it with the CSS Custom Highlight API (`commentHighlights.ts`);
 //   - opens a thread when its passage is clicked, and scrolls to and flashes a
@@ -46,6 +47,8 @@ interface AnchoredCommentsLayerProps {
   /** Changes each time the panel asks to bring the active thread's passage into view. */
   readonly focusRequest?: number;
   readonly onCreate: (selection: SelectionAnchor, body: string) => Promise<boolean>;
+  /** Suggests an edit starting from the selection (AB#1952). Omitted where suggestions are not offered. */
+  readonly onSuggest?: (selection: SelectionAnchor) => void;
   readonly onResolutions: (resolutions: ReadonlyMap<number, AnchorResolution>) => void;
   readonly onThreadActivated: (threadId: number) => void;
 }
@@ -65,6 +68,7 @@ export function AnchoredCommentsLayer({
   focusRequest,
   onCreate,
   onResolutions,
+  onSuggest,
   onThreadActivated,
   threads,
 }: AnchoredCommentsLayerProps) {
@@ -249,7 +253,7 @@ export function AnchoredCommentsLayer({
       return;
     }
     const target = event.target as Element;
-    if (target.closest("a, button, input, .powerwiki-anchored-compose, .powerwiki-anchored-offer")) {
+    if (target.closest("a, button, input, .powerwiki-anchored-compose, .powerwiki-anchored-offer, .powerwiki-anchored-suggest")) {
       return;
     }
     const selection = window.getSelection();
@@ -297,7 +301,7 @@ export function AnchoredCommentsLayer({
         if (event.shiftKey || event.key === "Shift") offerForSelection();
       }}
       onMouseUp={(event) => {
-        if (!(event.target as Element).closest(".powerwiki-anchored-offer, .powerwiki-anchored-compose")) {
+        if (!(event.target as Element).closest(".powerwiki-anchored-offer, .powerwiki-anchored-suggest, .powerwiki-anchored-compose")) {
           window.setTimeout(offerForSelection, 0);
         }
       }}
@@ -314,6 +318,23 @@ export function AnchoredCommentsLayer({
           type="button"
         >
           Comment
+        </button>
+      ) : null}
+      {enabled && pending && !composing && onSuggest ? (
+        <button
+          className="powerwiki-anchored-suggest"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            const selection = pending.selection;
+            setPending(undefined);
+            window.getSelection()?.removeAllRanges();
+            onSuggest(selection);
+          }}
+          // Below the Comment button, right-aligned with it.
+          style={{ left: pending.at.left, top: pending.at.top + 32 }}
+          type="button"
+        >
+          Suggest edit
         </button>
       ) : null}
       {enabled && pending && composing ? (
