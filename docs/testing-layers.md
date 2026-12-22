@@ -154,6 +154,9 @@ shell on screen at all. Measured on canary 1.20.0.126 before AB#1983: Home
 7.2 s cold and 4.4 s warm, a page five levels deep 9.4 s cold and 5.1 s warm.
 The budget is what the parallel requests, the kept wiki list and the smaller
 bundle should reach; tighten it once the canary shows the real figures.
+Measured on canary 1.20.0.130 with AB#1983 (medians of 3): Home 5.1 s cold and
+2.4 s warm, the page five levels deep 5.1 s cold and 2.4 s warm. Cold, about
+3.0 s of that passes before the shell is on screen.
 
 ### Retired: the dev extension
 
