@@ -17,6 +17,7 @@ import type {
   WikiHostDialogs,
   WikiHostNavigation
 } from "../../host/WikiHost";
+import { encodeRoutePath } from "../../app/wiki/routePath";
 import { joinRepositoryPath } from "../../wiki/repositoryItemPath";
 import type { WikiSummary } from "../../wiki/WikiPage";
 import type { WikiRepositoryClient } from "../../wiki/WikiRepositoryClient";
@@ -160,8 +161,10 @@ class VsCodeNavigation implements WikiHostNavigation {
   public setDocumentTitle(): void {}
 }
 
+// Written the way the app writes its own routes, so a page name with `+`, `&`
+// or `#` in it reads back as itself.
 function toHash(pagePath: string): string {
-  return encodeURI(pagePath.startsWith("/") ? pagePath : `/${pagePath}`);
+  return encodeRoutePath(pagePath);
 }
 
 function fromHash(hash: string): string {

@@ -9,6 +9,7 @@ import MarkdownIt from "markdown-it";
 
 import { MENTION_ATTR } from "../../rendering/adoMentionsPlugin";
 import { EMOJI_ATTR } from "../../rendering/emojiPlugin";
+import { createMarkdownRenderer } from "../../rendering/createMarkdownRenderer";
 import { createRichTextTurndown, richTextMarkdown } from "./richTextTurndown";
 import { editableFootnotes, FOOTNOTE_PENDING_DEFINITION_ATTR, FOOTNOTE_SOURCE_ATTR, updateEditableFootnoteNumbers } from "./editableFootnotes";
 
@@ -242,5 +243,28 @@ describe("emoji", () => {
 
   it("leaves a pasted emoji character alone", () => {
     expect(turndown.turndown("<p>\u{1F7E2} ready</p>")).toBe("\u{1F7E2} ready");
+  });
+});
+
+describe("strike-through", () => {
+  const renderer = createMarkdownRenderer();
+
+  it.each(["del", "s", "strike"])("writes <%s> with double tildes", (tag) => {
+    expect(turndown.turndown(`<p>keep <${tag}>gone</${tag}> this</p>`)).toBe("keep ~~gone~~ this");
+  });
+
+  it("round-trips rich text to Markdown that renders as strike-through", () => {
+    const markdown = turndown.turndown("<p>keep <s>gone</s> this</p>");
+    const html = renderer.render(markdown);
+    expect(html).toContain("<s>gone</s>");
+    expect(html).not.toContain("~");
+  });
+
+  it("leaves an empty strike-through element out", () => {
+    expect(turndown.turndown("<p>a<del></del>b</p>")).toBe("ab");
+  });
+
+  it("does not change how a stored single-tilde span renders", () => {
+    expect(renderer.render("keep ~gone~ this")).toContain("~gone~");
   });
 });
