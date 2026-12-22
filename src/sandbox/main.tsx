@@ -43,6 +43,8 @@ const latencyMs = Number(parameters.get("latency") ?? 120);
 // default, so the sandbox keeps showing how the renderer degrades without them.
 const fakeBoards = parameters.get("fakeBoards") === "1";
 const effectiveLatency = Number.isFinite(latencyMs) ? latencyMs : 120;
+// `?cache=1` keeps the wiki list and page tree between reloads, as the hub does.
+const navigationCache = parameters.get("cache") === "1";
 
 const SANDBOX_USER_ID = "11111111-1111-1111-1111-111111111111";
 const wikiClient = new FakeWikiRepositoryClient(fakeBoards ? [...SANDBOX_PAGES, FAKE_DASHBOARD_PAGE] : SANDBOX_PAGES, {
@@ -86,7 +88,7 @@ const hostContext = {
 createRoot(rootElement).render(
   <ErrorBoundary label="PowerWiki sandbox">
     <App
-      host={new SandboxWikiHost(hostContext, wikiClient, searchTransport, { fakeBoards, latencyMs: effectiveLatency })}
+      host={new SandboxWikiHost(hostContext, wikiClient, searchTransport, { fakeBoards, latencyMs: effectiveLatency, navigationCache })}
       status="ready"
     />
   </ErrorBoundary>

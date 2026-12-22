@@ -87,7 +87,7 @@ export async function createAzureDevOpsWikiHost(surface: AzureDevOpsSurface = "h
 
   SDK.notifyLoadSucceeded();
 
-  return new AzureDevOpsWikiHost(
+  const wikiHost = new AzureDevOpsWikiHost(
     {
       organizationIsHosted: host.isHosted,
       organizationName: host.name,
@@ -100,6 +100,8 @@ export async function createAzureDevOpsWikiHost(surface: AzureDevOpsSurface = "h
     },
     surface
   );
+  wikiHost.startLoading();
+  return wikiHost;
 }
 
 /**
@@ -169,7 +171,9 @@ export class AzureDevOpsWikiHost implements WikiHost {
   public readonly fullScreen?: FullScreenProvider;
   public readonly searchContent?: (searchText: string) => Promise<WikiSearchOutcome>;
   public readonly contentSearchUnavailableReason?: string;
+  public readonly navigationCacheKey?: string;
   private readonly onWorkItem: boolean;
+  private readonly repositoryClient: AzureDevOpsWikiRepositoryClient;
   // URLs become eligible for an authenticated fetch only when this host builds
   // them from the active wiki's repository metadata. This is deliberately a
   // capability set rather than a scheme/origin allowlist: author Markdown must
@@ -234,7 +238,13 @@ export class AzureDevOpsWikiHost implements WikiHost {
       throw new Error("PowerWiki needs an Azure DevOps project context.");
     }
 
-    this.wikiClient = new AzureDevOpsWikiRepositoryClient(context.projectName);
+    this.repositoryClient = new AzureDevOpsWikiRepositoryClient(context.projectName);
+    this.wikiClient = this.repositoryClient;
+    // Organisation and project: a project id is unique, but the same id under
+    // another organisation is not the same wiki. Storage in the frame is
+    // partitioned by the top-level site too, so Services and a Server never
+    // share an entry.
+    this.navigationCacheKey = `${context.organizationName ?? ""}/${context.projectId ?? context.projectName}`;
     this.follow = new WikiFollowClient();
     this.identity = new AzureDevOpsIdentityClient();
     this.workItems = new AzureDevOpsHostWorkItems(context);
@@ -266,6 +276,18 @@ export class AzureDevOpsWikiHost implements WikiHost {
       this.searchContent = (searchText: string) =>
         searchWiki({ organizationName, projectName, searchText }, azureDevOpsWikiSearchTransport);
     }
+  }
+
+  /**
+   * Starts the two things the first page waits on - the navigation service,
+   * which holds the route, and the wiki list - as soon as the SDK is ready,
+   * rather than after the app has rendered and asked for them one after the
+   * other. Both are kept and handed over when the app asks (getNavigation
+   * keeps its request; prefetchWikis hands its list to the next getWikis).
+   */
+  public startLoading(): void {
+    void this.getNavigation().catch(() => undefined);
+    this.repositoryClient.prefetchWikis();
   }
 
   /**
