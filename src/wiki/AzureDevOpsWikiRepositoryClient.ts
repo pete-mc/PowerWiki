@@ -320,57 +320,21 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
   /** Each wiki's page branch, keyed by wiki id and name (either identifies it). */
   private readonly wikiBranches = new Map<string, Promise<WikiBranch | undefined>>();
 
-  /** Each repository's clone URL, asked for at most once per session. */
-  private readonly cloneUrls = new Map<string, Promise<string | undefined>>();
-  /** A wiki list requested before the app asked for it (see prefetchWikis). */
-  private prefetchedWikis?: Promise<WikiSummary[]>;
-
   public constructor(private readonly projectName: string) {}
 
-  public getRepositoryCloneUrl(repositoryId: string): Promise<string | undefined> {
-    let url = this.cloneUrls.get(repositoryId);
-    if (!url) {
-      url = this.gitClient.getRepository(repositoryId, this.projectName).then(
-        (repository) => repository.remoteUrl ?? undefined,
-        // Reading the repository needs `vso.code`, which an organization may
-        // not have consented to. Returning undefined hides the clone action
-        // rather than offering one that cannot work.
-        () => undefined
-      );
-      this.cloneUrls.set(repositoryId, url);
+  public async getRepositoryCloneUrl(repositoryId: string): Promise<string | undefined> {
+    try {
+      const repository = await this.gitClient.getRepository(repositoryId, this.projectName);
+      return repository.remoteUrl ?? undefined;
+    } catch {
+      // Reading the repository needs `vso.code`, which an organization may not
+      // have consented to. Returning undefined hides the clone action rather
+      // than offering one that cannot work.
+      return undefined;
     }
-    return url;
   }
 
-  /**
-   * Starts loading the wiki list before the app asks for it, so the request
-   * overlaps the host's own start-up (the navigation service, the first
-   * render). The next getWikis call takes this request over; later calls ask
-   * again.
-   */
-  public prefetchWikis(): void {
-    const wikis = this.loadWikis();
-    // Whoever takes the request over sees a failure; nobody else has to.
-    wikis.catch(() => undefined);
-    this.prefetchedWikis = wikis;
-  }
-
-  /**
-   * The project's wikis. `repositoryRemoteUrl` is left out, because it is a
-   * request of its own per repository and nothing needs it before the first
-   * page is on screen; `repositoryRemoteUrlDeferred` says so, and
-   * getRepositoryCloneUrl answers it when it is needed.
-   */
-  public getWikis(): Promise<WikiSummary[]> {
-    const prefetched = this.prefetchedWikis;
-    if (prefetched) {
-      this.prefetchedWikis = undefined;
-      return prefetched;
-    }
-    return this.loadWikis();
-  }
-
-  private async loadWikis(): Promise<WikiSummary[]> {
+  public async getWikis(): Promise<WikiSummary[]> {
     const wikis = await this.wikiClient.getAllWikis(this.projectName);
     for (const wiki of wikis) {
       const branch = Promise.resolve(wikiBranch(wiki));
@@ -378,14 +342,17 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
       this.wikiBranches.set(wiki.name, branch);
     }
 
-    return wikis.map((wiki) => ({
-      id: wiki.id,
-      mappedPath: normalizeMappedPath(wiki.mappedPath),
-      name: wiki.name,
-      repositoryId: wiki.repositoryId ?? (wiki as WikiWithRepositoryFallback).repository?.id ?? wiki.id,
-      repositoryRemoteUrlDeferred: true,
-      remoteUrl: wiki.remoteUrl,
-      version: wiki.versions?.[0]?.version,
+    return Promise.all(wikis.map(async (wiki) => {
+      const repositoryId = wiki.repositoryId ?? (wiki as WikiWithRepositoryFallback).repository?.id ?? wiki.id;
+      return {
+        id: wiki.id,
+        mappedPath: normalizeMappedPath(wiki.mappedPath),
+        name: wiki.name,
+        repositoryId,
+        repositoryRemoteUrl: await this.getRepositoryCloneUrl(repositoryId),
+        remoteUrl: wiki.remoteUrl,
+        version: wiki.versions?.[0]?.version,
+      };
     }));
   }
 

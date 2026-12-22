@@ -328,15 +328,6 @@ export interface WikiHost {
   /** Per-person documents (Recent, Favourites). Absent: the lists are simply not offered. */
   readonly userData?: UserDataStore;
 
-  /**
-   * Names this organisation and project for the app's local cache of the wiki
-   * list and the last page tree (`src/app/wiki/navigationCache.ts`), so a
-   * return visit can start from what it showed last time while it checks for
-   * changes. Absent where nothing should be kept between visits, or where the
-   * wiki is on disk and reading it again costs nothing (VS Code).
-   */
-  readonly navigationCacheKey?: string;
-
   /** Resolves once the host's route service is ready, or undefined if it has none. */
   getNavigation(): Promise<WikiHostNavigation | undefined>;
 

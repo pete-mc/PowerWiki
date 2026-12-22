@@ -6,13 +6,16 @@ import { isDrawioPath } from "../drawio/drawioDiagram";
 import { MENTION_ATTR, MENTION_SELECTOR } from "./adoMentionsPlugin";
 import { TOSP_PLACEHOLDER_ATTR, TOSP_PLACEHOLDER_VALUE } from "./adoPlaceholdersPlugin";
 import { QUERY_TABLE_ATTR, QUERY_TABLE_SELECTOR, WORK_ITEM_ATTR, WORK_ITEM_SELECTOR } from "./adoWorkItemsPlugin";
-import { copyToClipboard } from "./clipboard";
+import { copyToClipboard, selectElementText } from "./clipboard";
 import { createMarkdownRenderer } from "./createMarkdownRenderer";
 import { addDiagramTools, DIAGRAM_EDIT_SELECTOR, DIAGRAM_SOURCE_ATTR } from "./diagramTools";
 import { appendInlineSvg } from "./inlineSvg";
 import { addCopyButtons, highlightCodeBlocks } from "./enhancePreview";
 import type { LinkEmbedMode } from "./linkEmbedsPlugin";
 import { renderMath } from "./mathRender";
+import { OnThisPage } from "./OnThisPage";
+import { collectPageOutline, sameOutline, type OutlineEntry } from "./pageOutline";
+import { prepareTableCards, switchTableView } from "./tableCards";
 import { ZoomPanOverlay } from "./ZoomPanOverlay";
 import { addMermaidToolbars, downloadMermaidSvg, keepDiagramsReadable } from "./mermaidTools";
 import { renderMermaidDiagrams } from "./renderMermaidDiagrams";
@@ -181,6 +184,13 @@ interface MarkdownPreviewProps {
     readonly lines: ReadonlySet<number>;
     readonly onEdit: (line: number) => void;
   };
+  /**
+   * Offers "On this page" above the page in the narrow layout: the page's
+   * headings in a sheet, each jumping to its section and, through
+   * `onHeadingLinkActivated`, into the address. The reading view sets it; the
+   * editor's preview does not.
+   */
+  readonly onThisPage?: boolean;
 }
 
 const TOSP_PLACEHOLDER_SELECTOR = `[${TOSP_PLACEHOLDER_ATTR}="${TOSP_PLACEHOLDER_VALUE}"]`;
@@ -200,9 +210,6 @@ const ATTACHMENT_IMAGE_ATTR = "data-powerwiki-image";
 // Diagram editing needs the path as the author wrote it, because that is the
 // string it has to find and rewrite when a new revision is saved.
 const ATTACHMENT_SOURCE_ATTR = "data-powerwiki-image-src";
-
-// An attachment image that could not be fetched (see enrichImages).
-const IMAGE_FAILED_ATTR = "data-powerwiki-image-failed";
 
 // A page link's href as authored, kept when the href itself is replaced by an
 // absolute Azure DevOps URL (see rewritePageLinks). Clicks resolve from this.
@@ -258,12 +265,7 @@ function enrichImages(container: HTMLElement, ctx: ImageEnrichmentContext): void
       continue;
     }
 
-    if (ctx.failed.has(target)) {
-      // Stops the stylesheet keeping room for an image that is not coming.
-      image.setAttribute(IMAGE_FAILED_ATTR, "");
-      continue;
-    }
-    if (ctx.inFlight.has(target)) {
+    if (ctx.failed.has(target) || ctx.inFlight.has(target)) {
       continue;
     }
     ctx.inFlight.add(target);
@@ -349,7 +351,8 @@ export function MarkdownPreview({
   onEditDiagram,
   onToggleTask,
   linkEmbeds,
-  sectionEditing
+  sectionEditing,
+  onThisPage
 }: MarkdownPreviewProps) {
   const previewRef = useRef<HTMLDivElement>(null);
   const narrow = useLayoutMode() === "narrow";
@@ -403,6 +406,9 @@ export function MarkdownPreview({
   const [lightboxDiagram, setLightboxDiagram] = useState<string | undefined>(undefined);
   // Serialized SVG of the Mermaid diagram open in the pan/zoom overlay, if any.
   const [mermaidZoom, setMermaidZoom] = useState<string | undefined>(undefined);
+  // The page's headings, for "On this page" in the narrow layout.
+  const [outline, setOutline] = useState<readonly OutlineEntry[]>([]);
+  const showOutline = Boolean(onThisPage) && narrow;
   const themeMode = useThemeMode();
 
   useEffect(() => {
@@ -522,6 +528,7 @@ export function MarkdownPreview({
       onSettled: bumpEnrichment,
     });
     addCopyButtons(container);
+    prepareTableCards(container, narrow);
     if (onEditDiagram) {
       addDiagramTools(container, ATTACHMENT_SOURCE_ATTR);
     }
@@ -533,7 +540,11 @@ export function MarkdownPreview({
     }
     void highlightCodeBlocks(container);
     void renderMath(container);
-  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadPullRequests, onLoadQueryChart, onLoadQueryCount, onLoadQueryTable, onLoadQueryTree, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, sectionLines, subPages, narrow]);
+    if (showOutline) {
+      const next = collectPageOutline(container);
+      setOutline((current) => (sameOutline(current, next) ? current : next));
+    }
+  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadPullRequests, onLoadQueryChart, onLoadQueryCount, onLoadQueryTable, onLoadQueryTree, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, sectionLines, subPages, narrow, showOutline]);
 
   // Release the attachment object URLs this preview created when it unmounts.
   useEffect(() => {
@@ -573,11 +584,21 @@ export function MarkdownPreview({
     }
 
     void renderMermaidDiagrams(container, themeMode).then(() => {
-      keepDiagramsReadable(container);
+      keepDiagramsReadable(container, narrow);
       addMermaidToolbars(container);
       wireWorkItemTreeNodes(container);
     });
-  }, [enrichmentVersion, html, themeMode]);
+  }, [enrichmentVersion, html, narrow, themeMode]);
+
+  // "On this page": scroll to the heading and put it in the address, as a
+  // heading permalink does.
+  const jumpToHeading = useCallback(
+    (slug: string) => {
+      findHeading(previewRef.current, slug)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      onHeadingLinkActivated?.(slug);
+    },
+    [onHeadingLinkActivated]
+  );
 
   function handleTaskCheckbox(checkbox: HTMLInputElement, event: React.MouseEvent<HTMLDivElement>) {
     const toggle = onToggleTaskRef.current;
@@ -622,6 +643,12 @@ export function MarkdownPreview({
 
     // Ignore modified clicks so users can still open links in a new tab.
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+
+    // A wide table's "Show as table" / "Show as cards" (narrow layout).
+    if (switchTableView(event.target)) {
+      event.preventDefault();
       return;
     }
 
@@ -688,7 +715,12 @@ export function MarkdownPreview({
       const code = copyButton.closest("pre")?.querySelector("code");
       if (code) {
         void copyToClipboard(code.textContent ?? "").then((ok) => {
-          copyButton.textContent = ok ? "Copied" : "Press Ctrl+C";
+          // Where nothing could copy, the code is selected for the browser's
+          // own Copy (a phone's selection menu, or Ctrl+C).
+          if (!ok) {
+            selectElementText(code);
+          }
+          copyButton.textContent = ok ? "Copied" : narrow ? "Selected" : "Press Ctrl+C";
           window.setTimeout(() => {
             copyButton.textContent = "Copy";
           }, 1500);
@@ -741,6 +773,18 @@ export function MarkdownPreview({
       event.preventDefault();
       onOpenWorkItem(treeItemId);
       return;
+    }
+
+    // On a phone a diagram fits the page, so tapping it opens it full screen
+    // to pinch and pan; a hover toolbar is no use to a finger.
+    if (narrow) {
+      const diagram = (event.target as HTMLElement).closest<HTMLElement>("pre.mermaid-rendered");
+      const svg = diagram?.querySelector("svg");
+      if (svg && !(event.target as HTMLElement).closest("a")) {
+        event.preventDefault();
+        setMermaidZoom(svg.outerHTML);
+        return;
+      }
     }
 
     const workItemLink = (event.target as HTMLElement).closest<HTMLElement>(WORK_ITEM_SELECTOR);
@@ -815,6 +859,7 @@ export function MarkdownPreview({
 
   return (
     <>
+      {showOutline ? <OnThisPage entries={outline} onJump={jumpToHeading} /> : null}
       <div
         className={themeMode === "dark" ? "markdown-preview pw-dark" : "markdown-preview"}
         onClick={handleClick}

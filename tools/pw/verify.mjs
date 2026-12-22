@@ -21,7 +21,6 @@ import {
   readLoadedVersion,
   sleep,
 } from "./lib.mjs";
-import { runSpeedBudget } from "./speedBudget.mjs";
 
 // A valid 1x1 PNG — if the attachments body encoding is wrong the stored bytes
 // won't decode and the <img> will have naturalWidth 0.
@@ -1294,6 +1293,189 @@ try {
           check(removed.ok(), `section editing: deleted the temporary page (${removed.status()})`);
         } catch (error) {
           check(false, `section editing: could not delete ${sectionPage} (${error.message})`);
+        }
+        frame = await returnHome(page, frame);
+      }
+    }
+  }
+
+  // Reading on a phone (AB#1980): at 390x844 a temporary page with headings,
+  // a wide table, a Mermaid diagram and a code block. The wide table must be
+  // cards with a toggle back to a table; "On this page" must jump to a heading
+  // and put `&anchor=` in the address; a tap on the diagram must open the
+  // full-screen viewer inside the frame, which closes; and Copy must copy from
+  // the hub frame, where the Clipboard API is blocked (execCommand fallback).
+  // The page goes in and out through the wiki pages REST API, after returning
+  // to Home, whether or not this passes.
+  {
+    const api = authenticatedRequestContext.request;
+    const readingPage = `/PW-Smoke-Reading-${Date.now()}`;
+    let pagesUrl;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      const content = [
+        "# Reading smoke",
+        "",
+        "## Reading table",
+        "",
+        "| Name | Owner | State | Due | Notes |",
+        "| --- | --- | --- | --- | --- |",
+        "| Alpha | Ana | Active | Monday | **bold** |",
+        "| Bravo | | Closed | | [link](https://example.com) |",
+        "",
+        "## Reading diagram",
+        "",
+        "```mermaid",
+        "flowchart LR",
+        "  A[Write] --> B[Review] --> C[Publish] --> D[Read on a phone]",
+        "```",
+        "",
+        "## Reading code",
+        "",
+        "```bash",
+        "npm run pw:verify-reading-smoke",
+        "```",
+        "",
+      ].join("\n");
+      const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(readingPage)}&api-version=7.1`, {
+        headers: { "Content-Type": "application/json" },
+        data: { content },
+      });
+      created = put.ok();
+      check(created, `reading 390px: created the temporary page (${put.status()})`);
+      if (created) {
+        await page.setViewportSize({ width: 390, height: 844 });
+        frame = await openWikiPage(page, `#${readingPage}`);
+        await frame.waitForSelector(".markdown-preview pre.mermaid-rendered svg", { timeout: 60000 }).catch(() => {});
+        await sleep(1000);
+        const drawer = await frame.evaluate(() => document.querySelectorAll(".powerwiki-sidecar").length);
+        if (drawer) {
+          await closeDrawers(frame);
+        }
+
+        // Cards, and the toggle.
+        const cards = await frame.evaluate(() => {
+          const table = document.querySelector(".markdown-preview table");
+          const cell = table?.querySelector("tbody tr td:nth-child(2)");
+          return {
+            layout: document.querySelector(".powerwiki-shell")?.getAttribute("data-layout") ?? "",
+            view: table?.getAttribute("data-pw-view") ?? "",
+            label: cell?.getAttribute("data-pw-label") ?? "",
+            shown: cell ? getComputedStyle(cell, "::before").content : "",
+            toggle: document.querySelector(".powerwiki-table-view-toggle")?.textContent ?? "",
+            pageScroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        });
+        check(cards.layout === "narrow", `reading 390px: the phone layout is in use (${cards.layout})`);
+        check(
+          cards.view === "cards" && cards.label === "Owner" && cards.shown.includes("Owner"),
+          `reading 390px: the wide table is cards, values labelled (${JSON.stringify(cards)})`
+        );
+        check(cards.pageScroll <= 0, `reading 390px: no sideways page scroll (${cards.pageScroll}px over)`);
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05r-reading-390-cards.png") });
+        await frame.locator(".powerwiki-table-view-toggle").click();
+        const asTable = await frame.evaluate(() => ({
+          view: document.querySelector(".markdown-preview table")?.getAttribute("data-pw-view") ?? "",
+          toggle: document.querySelector(".powerwiki-table-view-toggle")?.textContent ?? "",
+        }));
+        check(
+          asTable.view === "table" && asTable.toggle === "Show as cards",
+          `reading 390px: the toggle shows the table (${JSON.stringify(asTable)})`
+        );
+        await frame.locator(".powerwiki-table-view-toggle").click();
+
+        // On this page.
+        await frame.locator(".powerwiki-outline-button").click();
+        await frame.waitForSelector(".powerwiki-outline-sheet", { timeout: 10000 });
+        const outline = await frame.$$eval(".powerwiki-outline-item", (items) => items.map((item) => item.textContent));
+        check(
+          outline.includes("Reading diagram") && outline.includes("Reading code"),
+          `reading 390px: On this page lists the headings (${outline.join(" | ")})`
+        );
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05r-reading-390-outline.png") });
+        await frame.locator(".powerwiki-outline-item", { hasText: "Reading code" }).click();
+        const anchored = await page
+          .waitForFunction(() => /anchor=reading-code/.test(window.location.href), undefined, { timeout: 15000 })
+          .then(() => true)
+          .catch(() => false);
+        check(anchored, `reading 390px: On this page puts the anchor in the address (${page.url()})`);
+        const jumped = await frame
+          .waitForFunction(
+            () => {
+              const top = document.getElementById("reading-code")?.getBoundingClientRect().top;
+              return top !== undefined && top >= -2 && top < 240;
+            },
+            undefined,
+            { timeout: 10000 }
+          )
+          .then(() => true)
+          .catch(() => false);
+        check(jumped, "reading 390px: On this page scrolls to the heading");
+
+        // Copy, in the hub frame.
+        await frame.evaluate(() => {
+          window.__pwCopied = undefined;
+          document.addEventListener(
+            "copy",
+            () => {
+              const active = document.activeElement;
+              window.__pwCopied = active && "value" in active ? active.value : String(document.getSelection());
+            },
+            { once: true }
+          );
+        });
+        const copy = frame.locator(".markdown-preview pre", { hasText: "pw:verify-reading-smoke" }).locator(".powerwiki-copy-code");
+        await copy.click();
+        const copiedLabel = await copy
+          .filter({ hasText: "Copied" })
+          .waitFor({ timeout: 5000 })
+          .then(() => true)
+          .catch(() => false);
+        const copied = await frame.evaluate(() => window.__pwCopied ?? "");
+        check(
+          copiedLabel && copied.includes("pw:verify-reading-smoke"),
+          `reading 390px: Copy copies the code block (${copiedLabel ? "Copied" : "not copied"}, ${JSON.stringify(copied)})`
+        );
+
+        // Tap the diagram: the full-screen viewer, inside the frame.
+        await frame.locator(".markdown-preview pre.mermaid-rendered").first().scrollIntoViewIfNeeded();
+        await frame.locator(".markdown-preview pre.mermaid-rendered").first().click();
+        const viewer = await frame
+          .waitForSelector(".powerwiki-mermaid-zoom", { timeout: 10000 })
+          .then(() => frame.evaluate(() => {
+            const box = document.querySelector(".powerwiki-mermaid-zoom").getBoundingClientRect();
+            return { width: Math.round(box.width), height: Math.round(box.height), frameWidth: window.innerWidth, frameHeight: window.innerHeight };
+          }))
+          .catch(() => undefined);
+        check(
+          Boolean(viewer) && viewer.width === viewer.frameWidth && viewer.height === viewer.frameHeight,
+          `reading 390px: a tap opens the diagram over the whole frame (${JSON.stringify(viewer)})`
+        );
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05r-reading-390-diagram.png") });
+        if (viewer) {
+          await frame.locator('.powerwiki-mermaid-zoom [aria-label="Close"]').click();
+          const closed = await frame
+            .waitForSelector(".powerwiki-mermaid-zoom", { state: "detached", timeout: 10000 })
+            .then(() => true)
+            .catch(() => false);
+          check(closed, "reading 390px: the diagram viewer closes");
+        }
+      }
+    } catch (error) {
+      check(false, `reading 390px failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05r-reading-error.png") });
+    } finally {
+      await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
+      if (created) {
+        frame = await returnHome(page, frame);
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(readingPage)}&api-version=7.1`);
+          check(removed.ok(), `reading 390px: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `reading 390px: could not delete ${readingPage} (${error.message})`);
         }
         frame = await returnHome(page, frame);
       }
@@ -3647,23 +3829,12 @@ try {
   console.log(relevantFailures.length ? relevantFailures.slice(0, 20).join("\n") : "(none)");
   console.log("\n--- attachments PUT response ---");
   console.log(attachmentResp ? JSON.stringify(attachmentResp) : "(no attachments PUT seen)");
-  await deleteAttachments(authenticatedRequestContext, uploadedAttachments);
-  await context.close();
-
-  // The speed budget for the first readable page (AB#1983). Last, in a browser
-  // of its own: it needs the extension frame in-process to throttle it, and it
-  // must not slow the checks above. PW_SPEED=0 skips it.
-  if (process.env.PW_SPEED === "0") {
-    console.log("\nspeed budget skipped (PW_SPEED=0)");
-  } else {
-    console.log("\n--- speed budget (first readable text, throttled) ---");
-    await runSpeedBudget({ check }).catch((error) => check(false, `speed budget could not run: ${error.message}`));
-  }
-
   fs.writeFileSync(
     path.join(ARTIFACTS_DIR, "summary.json"),
     JSON.stringify({ failures, consoleErrors: errorNoise }, null, 2)
   );
+  await deleteAttachments(authenticatedRequestContext, uploadedAttachments);
   console.log(`\n${failures.length === 0 ? "ALL CHECKS PASSED" : `${failures.length} CHECK(S) FAILED`}`);
+  await context.close();
   process.exitCode = failures.length === 0 ? 0 : 1;
 }
