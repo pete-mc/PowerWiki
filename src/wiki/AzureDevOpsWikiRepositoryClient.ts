@@ -324,6 +324,8 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
   private readonly cloneUrls = new Map<string, Promise<string | undefined>>();
   /** A wiki list requested before the app asked for it (see prefetchWikis). */
   private prefetchedWikis?: Promise<WikiSummary[]>;
+  /** The wiki list request in flight, which will name every wiki's branch. */
+  private wikiListInFlight?: Promise<unknown>;
 
   public constructor(private readonly projectName: string) {}
 
@@ -370,7 +372,22 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
     return this.loadWikis();
   }
 
-  private async loadWikis(): Promise<WikiSummary[]> {
+  private loadWikis(): Promise<WikiSummary[]> {
+    const request = this.requestWikis();
+    // Settles once requestWikis has recorded every wiki's branch, or failed.
+    const inFlight: Promise<unknown> = request.then(
+      () => undefined,
+      () => undefined
+    ).then(() => {
+      if (this.wikiListInFlight === inFlight) {
+        this.wikiListInFlight = undefined;
+      }
+    });
+    this.wikiListInFlight = inFlight;
+    return request;
+  }
+
+  private async requestWikis(): Promise<WikiSummary[]> {
     const wikis = await this.wikiClient.getAllWikis(this.projectName);
     for (const wiki of wikis) {
       const branch = Promise.resolve(wikiBranch(wiki));
@@ -489,12 +506,39 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
    * from the wiki itself. A failed read is not cached, so the next call retries.
    */
   private branchOf(wikiId: string): Promise<WikiBranch | undefined> {
-    let branch = this.wikiBranches.get(wikiId);
-    if (!branch) {
-      branch = this.wikiClient.getWiki(this.projectName, wikiId).then(wikiBranch);
-      branch.catch(() => this.wikiBranches.delete(wikiId));
-      this.wikiBranches.set(wikiId, branch);
+    const known = this.wikiBranches.get(wikiId);
+    if (known) {
+      return known;
     }
+    // A page asked for before the wiki list has answered: the app opens a
+    // wiki from the list kept from the last visit (AB#1983) while the fresh
+    // list is still on its way. That list was asked for first and names every
+    // wiki's branch, so wait for it rather than send a request of our own.
+    const inFlight = this.wikiListInFlight;
+    if (inFlight) {
+      return inFlight.then(() => this.wikiBranches.get(wikiId) ?? this.readBranch(wikiId));
+    }
+    return this.readBranch(wikiId);
+  }
+
+  private readBranch(wikiId: string): Promise<WikiBranch | undefined> {
+    const known = this.wikiBranches.get(wikiId);
+    if (known) {
+      return known;
+    }
+    // The SDK's order is (wiki, project). Until AB#1983 this ran only for a
+    // wiki the list had not named, so the swapped order went unnoticed; with a
+    // kept wiki list every first page came here, asked for a project named
+    // after the wiki, and failed with VS800075.
+    const branch = this.wikiClient.getWiki(wikiId, this.projectName).then(wikiBranch);
+    // Forget a failed read so the next call retries - but only if it is still
+    // the entry: the wiki list may have filled in the real branch meanwhile.
+    branch.catch(() => {
+      if (this.wikiBranches.get(wikiId) === branch) {
+        this.wikiBranches.delete(wikiId);
+      }
+    });
+    this.wikiBranches.set(wikiId, branch);
     return branch;
   }
 

@@ -12,9 +12,16 @@ const requests: RecordedRequest[] = [];
 const nextFailure: Array<Error & { status?: number }> = [];
 const wikis: WikiV2[] = [];
 const getRepository = vi.fn();
-const getWiki = vi.fn((_project: string, wikiId: string) =>
-  Promise.resolve(wikis.find((wiki) => wiki.id === wikiId || wiki.name === wikiId))
-);
+// The SDK's order: the wiki first, then the project. The service answers a
+// project it does not know with a 404 (VS800075), so this does too - a mock that
+// took either order hid a swapped call until a kept wiki list reached it (AB#1983).
+const getWiki = vi.fn((wikiId: string, project?: string) => {
+  if (project !== "Example") {
+    return Promise.reject(Object.assign(new Error(`VS800075: The project with id '${project}' does not exist`), { status: 404 }));
+  }
+  const wiki = wikis.find((candidate) => candidate.id === wikiId || candidate.name === wikiId);
+  return wiki ? Promise.resolve(wiki) : Promise.reject(Object.assign(new Error("Wiki not found"), { status: 404 }));
+});
 
 // Every SDK client shares one fake transport: requests are recorded and answered
 // with an empty page, so the test sees exactly what would go over the wire.
@@ -112,6 +119,61 @@ describe("AzureDevOpsWikiRepositoryClient page branch", () => {
       expect.objectContaining(mainBranch),
       expect.objectContaining(mainBranch),
     ]);
+    expect(getWiki).toHaveBeenCalledTimes(1);
+    expect(getWiki).toHaveBeenCalledWith(codeWiki.name, "Example");
+  });
+
+  // AB#1983: a return visit opens the wiki from the list kept in the frame, so
+  // the first page is asked for while the fresh wiki list is still on its way.
+  it("waits for a wiki list in flight rather than looking the wiki up", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    const inner = (client as unknown as { wikiClient: { getAllWikis: () => Promise<WikiV2[]> } }).wikiClient;
+    let answer = (_value: WikiV2[]) => {};
+    vi.spyOn(inner, "getAllWikis").mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+
+    client.prefetchWikis();
+    const page = client.getPage(codeWiki.id, "/Home");
+    const list = client.getChildPages(codeWiki.id, "/");
+    await Promise.resolve();
+    expect(requests).toHaveLength(0);
+
+    answer([codeWiki, projectWiki]);
+    await Promise.all([page, list, client.getWikis()]);
+
+    expect(requests.map((request) => request.queryParams)).toEqual([
+      expect.objectContaining(mainBranch),
+      expect.objectContaining(mainBranch),
+    ]);
+    expect(getWiki).not.toHaveBeenCalled();
+  });
+
+  it("looks the wiki up when the wiki list in flight fails", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    const inner = (client as unknown as { wikiClient: { getAllWikis: () => Promise<WikiV2[]> } }).wikiClient;
+    vi.spyOn(inner, "getAllWikis").mockRejectedValueOnce(new Error("503"));
+
+    client.prefetchWikis();
+    await client.getPage(codeWiki.id, "/Home");
+
+    expect(getWiki).toHaveBeenCalledWith(codeWiki.id, "Example");
+    expect(requests[0]?.queryParams).toMatchObject(mainBranch);
+    await expect(client.getWikis()).rejects.toThrow("503");
+  });
+
+  it("keeps the branch the wiki list names when a lookup of its own fails", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    let fail = (_error: Error) => {};
+    getWiki.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+
+    const first = client.getPage(codeWiki.id, "/Home").catch((error: unknown) => error);
+    await client.getWikis();
+    fail(new Error("503"));
+    await first;
+    requests.length = 0;
+
+    await client.getPage(codeWiki.id, "/Home");
+
+    expect(requests[0]?.queryParams).toMatchObject(mainBranch);
     expect(getWiki).toHaveBeenCalledTimes(1);
   });
 });
