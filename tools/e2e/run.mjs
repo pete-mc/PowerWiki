@@ -1124,6 +1124,44 @@ async function runReadingSuite(page) {
       );
     });
 
+    // The last heading of a page cannot come to the top: the page's scroller
+    // ends first. The jump must still show it, scrolling only that scroller,
+    // never the document (which lifts the whole app, bar and all, #190).
+    await test("at 390px On this page shows the last heading without lifting the app", async () => {
+      await page.locator(".powerwiki-outline-button").click();
+      const sheet = page.locator(".powerwiki-outline-sheet");
+      await sheet.waitFor({ timeout: 5_000 });
+      const last = sheet.locator(".powerwiki-outline-item").last();
+      const label = await last.innerText();
+      await last.click();
+      await sheet.waitFor({ state: "detached", timeout: 5_000 });
+      const slug = await page.evaluate(() => /anchor=([^&#]+)/.exec(window.location.href)?.[1]);
+      assert(slug, `no anchor in the address after jumping to ${label}: ${page.url()}`);
+      const measure = () =>
+        page.evaluate((id) => {
+          const heading = document.getElementById(decodeURIComponent(id))?.getBoundingClientRect();
+          const content = document.querySelector(".powerwiki-content");
+          return {
+            top: heading ? Math.round(heading.top) : null,
+            bottom: heading ? Math.round(heading.bottom) : null,
+            visibleTop: Math.round(content.getBoundingClientRect().top),
+            visibleBottom: Math.round(document.querySelector(".powerwiki-bottom-bar").getBoundingClientRect().top),
+            atEnd: content.scrollTop >= content.scrollHeight - content.clientHeight - 2,
+            documentScrolled: Math.round(document.scrollingElement.scrollTop),
+            shellTop: Math.round(document.querySelector(".powerwiki-shell").getBoundingClientRect().top),
+          };
+        }, slug);
+      let jump = await measure();
+      const shown = (m) =>
+        m.top !== null && m.top >= m.visibleTop - 2 && m.bottom <= m.visibleBottom + 2 && (m.top < m.visibleTop + 200 || m.atEnd);
+      for (let attempt = 0; attempt < 20 && !shown(jump); attempt += 1) {
+        await page.waitForTimeout(150);
+        jump = await measure();
+      }
+      assert(shown(jump), `"${label}" is not on screen after the jump: ${JSON.stringify(jump)}`);
+      assert(jump.documentScrolled === 0 && jump.shellTop === 0, `the jump lifted the app: ${JSON.stringify(jump)}`);
+    });
+
     await test("at 390px Copy copies a code block where the Clipboard API is blocked", async () => {
       // The hub frame refuses the async Clipboard API; the tap's execCommand
       // fallback must do the copy.

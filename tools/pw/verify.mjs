@@ -1402,18 +1402,45 @@ try {
           .then(() => true)
           .catch(() => false);
         check(anchored, `reading 390px: On this page puts the anchor in the address (${page.url()})`);
-        const jumped = await frame
-          .waitForFunction(
-            () => {
-              const top = document.getElementById("reading-code")?.getBoundingClientRect().top;
-              return top !== undefined && top >= -2 && top < 240;
-            },
-            undefined,
-            { timeout: 10000 }
-          )
-          .then(() => true)
-          .catch(() => false);
-        check(jumped, "reading 390px: On this page scrolls to the heading");
+        // The jump scrolls the page's own scroller, never the document (#190:
+        // a scrolled document lifts the whole app, bar and all). The heading
+        // comes to the top where the page is long enough; "Reading code" is the
+        // last section of a short page, so the scroller may end first, and
+        // then the heading must be on screen with the page scrolled to its end.
+        // (Canaries before 1.20.0.132 passed "top < 240" only because the
+        // document scrolled too, lifting the app.)
+        const measureJump = () =>
+          frame.evaluate(() => {
+            const heading = document.getElementById("reading-code")?.getBoundingClientRect();
+            const content = document.querySelector(".powerwiki-content");
+            const visibleTop = content?.getBoundingClientRect().top ?? 0;
+            const visibleBottom =
+              document.querySelector(".powerwiki-bottom-bar")?.getBoundingClientRect().top ?? window.innerHeight;
+            return {
+              top: heading ? Math.round(heading.top) : null,
+              bottom: heading ? Math.round(heading.bottom) : null,
+              visibleTop: Math.round(visibleTop),
+              visibleBottom: Math.round(visibleBottom),
+              scrolled: content ? Math.round(content.scrollTop) : 0,
+              atEnd: content ? content.scrollTop >= content.scrollHeight - content.clientHeight - 2 : false,
+              documentScrolled: Math.round(document.scrollingElement?.scrollTop ?? 0),
+              shellTop: Math.round(document.querySelector(".powerwiki-shell")?.getBoundingClientRect().top ?? 0),
+            };
+          });
+        const jumpedInView = (m) =>
+          m.top !== null &&
+          m.documentScrolled === 0 &&
+          m.shellTop === 0 &&
+          m.scrolled > 0 &&
+          m.top >= m.visibleTop - 2 &&
+          m.bottom <= m.visibleBottom + 2 &&
+          (m.top < m.visibleTop + 240 || m.atEnd);
+        let jump = await measureJump();
+        for (let attempt = 0; attempt < 40 && !jumpedInView(jump); attempt += 1) {
+          await sleep(250);
+          jump = await measureJump();
+        }
+        check(jumpedInView(jump), `reading 390px: On this page scrolls to the heading, not the app (${JSON.stringify(jump)})`);
 
         // Copy, in the hub frame.
         await frame.evaluate(() => {
@@ -3507,17 +3534,31 @@ try {
           }
           const saved = (await (await api.get(`${pageUrl}&includeContent=true`)).json()).content ?? "";
           check(saved.includes("Line A: applied from Needs your review"), `review queue: the page was saved with the suggestion (${JSON.stringify(saved.slice(0, 120))})`);
+          // The reply is written after the save; listing it has taken more
+          // than ten seconds on the canary (see suggested edits above).
           let answered = false;
-          for (let attempt = 0; attempt < 30 && !answered; attempt += 1) {
+          let thread = [];
+          for (let attempt = 0; attempt < 60 && !answered; attempt += 1) {
             const listedComments = (await (await api.get(`${commentsUrl}&$expand=32`)).json()).comments ?? [];
-            answered = listedComments
+            thread = listedComments
               .flatMap((comment) => [comment, ...(comment.replies?.comments ?? [])])
-              .some((comment) => comment.parentId === suggestionId && comment.text === "Applied");
+              .filter((comment) => comment.id === suggestionId || comment.parentId === suggestionId);
+            answered = thread.some((comment) => comment.parentId === suggestionId && comment.text === "Applied");
             if (!answered) {
               await page.waitForTimeout(1000);
             }
           }
           check(answered, "review queue: the suggestion's thread is answered \"Applied\"");
+          if (!answered) {
+            // Say what the thread held and what the app showed, so a slow
+            // write and a missing one differ.
+            const shown = await frame.locator("[role='alert']").allInnerTexts().catch(() => []);
+            console.log(
+              `  review queue thread: ${JSON.stringify(
+                thread.map((comment) => ({ id: comment.id, parentId: comment.parentId, status: comment.status, text: comment.text?.slice(0, 40) }))
+              )}; alerts ${JSON.stringify(shown.filter(Boolean))}`
+            );
+          }
         }
 
         // A like from the comments sheet, under the extension's own scopes
