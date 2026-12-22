@@ -116,11 +116,12 @@ interface MarkdownPreviewProps {
   readonly buildHeadingUrl?: (slug: string) => string | undefined;
   /**
    * Builds an absolute, shareable Azure DevOps URL for a wiki page path (as
-   * resolved from a link, still percent-encoded). Used to give in-wiki links a
-   * real `href`, so opening one in a new tab or copying it lands on the page
+   * resolved from a link, still percent-encoded) and the heading the link
+   * names after its `#`, if any. Used to give in-wiki links a real `href`, so
+   * opening one in a new tab or copying it lands on the page (and heading)
    * rather than on the extension's CDN iframe.
    */
-  readonly buildPageLinkUrl?: (path: string) => string | undefined;
+  readonly buildPageLinkUrl?: (path: string, anchor?: string) => string | undefined;
   /** Called when a heading permalink is clicked (to reflect it in the route). */
   readonly onHeadingLinkActivated?: (slug: string) => void;
   /**
@@ -1384,7 +1385,7 @@ function rewriteHeadingLinks(container: HTMLElement, buildHeadingUrl?: (slug: st
 function rewritePageLinks(
   container: HTMLElement,
   currentPath: string,
-  buildPageLinkUrl?: (path: string) => string | undefined
+  buildPageLinkUrl?: (path: string, anchor?: string) => string | undefined
 ): void {
   if (!buildPageLinkUrl) {
     return;
@@ -1403,11 +1404,25 @@ function rewritePageLinks(
       continue;
     }
 
-    const url = buildPageLinkUrl(targetPath);
+    const url = buildPageLinkUrl(targetPath, linkFragment(href));
     if (url) {
       link.setAttribute(PAGE_LINK_HREF_ATTR, href);
       link.setAttribute("href", url);
     }
+  }
+}
+
+/** The heading a link names after its `#`, decoded; undefined if it names none. */
+function linkFragment(href: string): string | undefined {
+  const index = href.indexOf("#");
+  const raw = index < 0 ? "" : href.slice(index + 1);
+  if (!raw) {
+    return undefined;
+  }
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
   }
 }
 

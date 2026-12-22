@@ -16,7 +16,8 @@ import { MarkdownPreview } from "./MarkdownPreview";
 let container: HTMLDivElement | undefined;
 let root: Root | undefined;
 
-const buildPageLinkUrl = (path: string) => `https://dev.azure.com/org/project/_apps/hub/pub.ext.wiki?route=${path}`;
+const buildPageLinkUrl = (path: string, anchor?: string) =>
+  `https://dev.azure.com/org/project/_apps/hub/pub.ext.wiki?route=${path}${anchor ? `&anchor=${anchor}` : ""}`;
 
 function render(
   markdown: string,
@@ -71,6 +72,18 @@ describe("an in-wiki link", () => {
     const { link } = render("[Rules](/List-%2D-Firewall-rules)");
 
     expect(link.getAttribute("href")).toContain("route=/List-%2D-Firewall-rules");
+  });
+
+  it("keeps the heading a link names, as the route's anchor", () => {
+    const { link } = render("[Rules](/Guides/Setup#install-steps)");
+
+    expect(link.getAttribute("href")).toContain("route=/Guides/Setup&anchor=install-steps");
+  });
+
+  it("has no anchor when the link names no heading", () => {
+    const { link } = render("[Rules](/Guides/Setup#)");
+
+    expect(link.getAttribute("href")).not.toContain("anchor=");
   });
 
   it("still navigates in place on a plain click", () => {
