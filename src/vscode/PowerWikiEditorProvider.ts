@@ -138,16 +138,43 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
     // The file can change under us: `git pull`, another editor, or PowerWiki's
     // own link rewriting after a rename. Reload unless someone is mid-edit, in
     // which case their draft matters more than being current.
+    //
+    // The app reads the page from disk, not from this buffer, so reload only
+    // once the file holds the change. A change VS Code read from disk (a pull,
+    // a revert) is there already. An edit to the buffer (typing in a text
+    // editor, or `vsCodeFileWriter`, which edits and then saves) is not until
+    // it is saved: reloading on the edit reads the old file, and nothing
+    // reloads again when the save lands. `isDirty` cannot tell the two apart,
+    // because VS Code raises the change before it marks the document dirty.
+    let stale = false;
+    const reload = () => {
+      stale = false;
+      if (!editing) {
+        void post(panel, { type: "reload" });
+      }
+    };
     disposables.push(
       vscode.workspace.onDidChangeTextDocument((event) => {
         if (event.document.uri.fsPath !== document.uri.fsPath || event.contentChanges.length === 0) {
           return;
         }
         if (ownSaves.delete(event.document.getText())) {
+          // What the webview saved supersedes any earlier unsaved change.
+          stale = false;
           return;
         }
-        if (!editing) {
-          void post(panel, { type: "reload" });
+        stale = true;
+        void fileMatchesDocument(event.document).then((matches) => {
+          // Not on disk yet: the save below reloads. If the save has already
+          // landed it found `stale` set and reloaded, which cleared it.
+          if (stale && matches) {
+            reload();
+          }
+        });
+      }),
+      vscode.workspace.onDidSaveTextDocument((saved) => {
+        if (saved.uri.fsPath === document.uri.fsPath && stale) {
+          reload();
         }
       })
     );
@@ -422,6 +449,27 @@ function escapeHtml(value: string): string {
         return "&#39;";
     }
   });
+}
+
+/**
+ * Whether the file on disk already holds what the document holds.
+ *
+ * Compared without a byte-order mark and with line endings unified, because
+ * VS Code drops the one and can normalise the other when it loads a file; a
+ * difference there is not a change the app would render.
+ */
+async function fileMatchesDocument(document: vscode.TextDocument): Promise<boolean> {
+  try {
+    const bytes = await vscode.workspace.fs.readFile(document.uri);
+    return comparableText(Buffer.from(bytes).toString("utf8")) === comparableText(document.getText());
+  } catch {
+    // A file that cannot be read cannot be reloaded from either.
+    return false;
+  }
+}
+
+function comparableText(text: string): string {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 }
 
 /** The page content a `savePage` request from the webview is about to write, if it is one. */
