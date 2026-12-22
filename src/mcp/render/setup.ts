@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import type { ToolContext } from "../server";
-import { drawioCliExporter, findDrawio } from "./drawioPng";
+import { installedDrawioExporter } from "./drawioPng";
 import { renderToolsExtension } from "./renderTools";
 import { RenderWorker } from "./renderWorker";
 
@@ -24,9 +24,10 @@ export function defaultRenderDir(): string {
 export async function setupRender(env: NodeJS.ProcessEnv = process.env, distDir = defaultRenderDir()): Promise<RenderSetup> {
   const candidate = new RenderWorker({ distDir, browser: env.POWERWIKI_MCP_BROWSER });
   const worker = (await candidate.isBuilt()) ? candidate : undefined;
-  const drawioPath = await findDrawio(env);
+  // draw.io is looked for when a diagram is drawn, so the tools are always
+  // offered and say how to install the app when it is missing.
   return {
     worker,
-    extension: renderToolsExtension({ worker, drawio: drawioPath ? drawioCliExporter(drawioPath) : undefined })
+    extension: renderToolsExtension({ worker, drawio: installedDrawioExporter(env) })
   };
 }

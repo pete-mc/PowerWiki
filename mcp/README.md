@@ -173,9 +173,13 @@ Creating or changing draw.io diagrams needs the free
 which renders the diagram on your machine; set `POWERWIKI_DRAWIO_PATH` if it is
 not in the usual place. (diagrams.net's hosted editor refuses headless
 browsers, so it cannot be used for this.) Reading a diagram's XML needs
-nothing.
+nothing. If the app is missing, the draw.io tools are still offered and answer
+with the install command for your system (`winget install --id JGraph.Draw -e`
+on Windows, `brew install --cask drawio` on macOS, `snap install drawio` on
+Linux), so your assistant can offer to install it; it should ask you first. The
+server looks for the app each time, so there is no restart after installing.
 
-A tool whose requirement is missing is not offered. Exports are written to your
+Otherwise a tool whose requirement is missing is not offered. Exports are written to your
 Downloads folder unless the call names a path or `POWERWIKI_MCP_EXPORT_DIR` is
 set.
 
