@@ -45,10 +45,16 @@ const fakeBoards = parameters.get("fakeBoards") === "1";
 const effectiveLatency = Number.isFinite(latencyMs) ? latencyMs : 120;
 // `?cache=1` keeps the wiki list and page tree between reloads, as the hub does.
 const navigationCache = parameters.get("cache") === "1";
+// `?hubNav=<ms>` answers a host navigation service this late, reading the route
+// from the hash or `?route=` as the hub does; `?wikisLatency=<ms>` slows the
+// wiki list alone. Together with `?cache=1` they give the hub's cold-link timing.
+const hubNavigationDelay = parameters.has("hubNav") ? Number(parameters.get("hubNav")) : undefined;
+const wikisLatency = parameters.has("wikisLatency") ? Number(parameters.get("wikisLatency")) : undefined;
 
 const SANDBOX_USER_ID = "11111111-1111-1111-1111-111111111111";
 const wikiClient = new FakeWikiRepositoryClient(fakeBoards ? [...SANDBOX_PAGES, FAKE_DASHBOARD_PAGE] : SANDBOX_PAGES, {
   latencyMs: Number.isFinite(latencyMs) ? latencyMs : 120,
+  wikisLatencyMs: wikisLatency !== undefined && Number.isFinite(wikisLatency) ? wikisLatency : undefined,
   userId: SANDBOX_USER_ID
 });
 
@@ -88,7 +94,13 @@ const hostContext = {
 createRoot(rootElement).render(
   <ErrorBoundary label="PowerWiki sandbox">
     <App
-      host={new SandboxWikiHost(hostContext, wikiClient, searchTransport, { fakeBoards, latencyMs: effectiveLatency, navigationCache })}
+      host={new SandboxWikiHost(hostContext, wikiClient, searchTransport, {
+        fakeBoards,
+        latencyMs: effectiveLatency,
+        navigationCache,
+        hubNavigationDelayMs:
+          hubNavigationDelay !== undefined && Number.isFinite(hubNavigationDelay) ? hubNavigationDelay : undefined
+      })}
       status="ready"
     />
   </ErrorBoundary>

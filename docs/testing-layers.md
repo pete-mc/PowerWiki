@@ -21,10 +21,20 @@ fake work items and pull requests, and adds a `/Dashboard` page that uses them
 (see `src/sandbox/fakeBoards.ts`); without it the sandbox shows how those
 widgets degrade when the host has no Azure Boards or Azure Repos.
 
+To imitate the hub's start-up timing (AB#1983), `?cache=1` keeps the wiki list
+and page tree between reloads, `?hubNav=1500` answers a host navigation service
+that late and reads the route the hub's way (the hash, else `?route=`), and
+`?wikisLatency=2500` slows the wiki list alone, so a return visit is on screen
+from the kept list before the fresh one answers. Together they open a link that
+kept only its `?route=` the way sign-in hands one back.
+
 This is the right loop for rendering, the editors, the page tree, export, and
 theming — most of the codebase. It cannot catch REST-contract drift, permission
 errors, host-service behaviour, or CDN problems, because it fakes the wiki client
-and skips the extension SDK entirely. Follow, work-item enrichment, and
+and skips the extension SDK entirely. Canary 1.20.0.128 is the example: every
+sandbox test passed, and on the hub a page asked for before the wiki list had
+answered went through a branch lookup the fake client does not have, which
+called the SDK with its arguments swapped and failed every load after the first. Follow, work-item enrichment, and
 `@mention` resolution go through host services that are not faked, so they
 degrade; the seed content includes examples so you can see how.
 

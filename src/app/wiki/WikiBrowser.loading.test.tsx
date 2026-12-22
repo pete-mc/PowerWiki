@@ -285,6 +285,43 @@ describe("a return visit", () => {
     );
   });
 
+  // The hub's timing: the navigation service, which alone holds the route,
+  // answers after the kept wiki list and tree are already on screen, and the
+  // fresh wiki list later still. The kept tree points at a home page; the
+  // route must win over it.
+  it("opens the route's page, not the kept home page, when navigation answers late", async () => {
+    writeCachedWikis(KEY, [WIKI]);
+    writeCachedPageTree(KEY, WIKI.id, {
+      pages: [{ id: 1, isParentPage: false, order: 0, path: "/Home" }],
+      loadedPaths: ["/"],
+    });
+    const client = new RecordingClient();
+    let answerWikis: (wikis: WikiSummary[]) => void = () => {};
+    client.wikiList = new Promise((resolve) => {
+      answerWikis = resolve;
+    });
+    let answerNavigation: (navigation: WikiHostNavigation) => void = () => {};
+    const navigation = new Promise<WikiHostNavigation>((resolve) => {
+      answerNavigation = resolve;
+    });
+    const element = await mount(hostFor(client, "", { navigationCacheKey: KEY, getNavigation: () => navigation }));
+
+    expect(client.calls.some((call) => call.startsWith("page "))).toBe(false);
+    await act(async () => {
+      answerNavigation(navigationAt("/A/B/C/D"));
+    });
+    await settle();
+    expect(element.textContent).toContain("The deep page body.");
+
+    await act(async () => {
+      answerWikis([WIKI]);
+    });
+    await settle();
+
+    expect(element.textContent).toContain("The deep page body.");
+    expect(client.calls).not.toContain("page /Home");
+  });
+
   it("survives a kept entry that is not valid", async () => {
     window.localStorage.setItem(`powerwiki:navigation:v1:${KEY}:wikis`, "{not json");
     window.localStorage.setItem(`powerwiki:navigation:v1:${KEY}:tree:${WIKI.id}`, JSON.stringify({ savedAt: Date.now(), value: { pages: "x" } }));
