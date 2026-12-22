@@ -27,6 +27,9 @@ Shared with the Azure DevOps extension 2.0.0. The full notes are in
   `npx -y powerwiki-mcp`, with no `mcp.json` to write. VS Code asks you to trust
   it the first time; `powerwiki.mcpServer.enabled` turns it off.
 - **Requires VS Code 1.101 or later** (was 1.97).
+- **Fixed:** a page edited in a text editor beside the PowerWiki tab, or
+  changed by a PowerWiki feature while open, could keep showing the old content
+  after the save. The page now re-reads the file once the save has reached disk.
 
 Comments on selected text, suggested edits, reactions, *Needs your review* and
 embedded YouTube, Loom, Figma and Power BI frames are Azure DevOps only.

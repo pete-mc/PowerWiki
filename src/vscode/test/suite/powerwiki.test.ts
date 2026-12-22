@@ -342,6 +342,53 @@ suite("PowerWiki in VS Code", function () {
         "# Scratch Updated\n\nNew body.\n"
       );
     });
+
+    // The page is read from disk, but VS Code reports an edit to the buffer
+    // before it is saved. Typing in a text editor beside the PowerWiki tab and
+    // then saving must still leave the page showing what was saved. Reloading
+    // on the edit read the old file and nothing reloaded on the save, so the
+    // page stayed stale; the same race made the save test above flaky on CI.
+    test("an edit saved from a text editor re-renders the open page", async () => {
+      await api.workspace.repositoryClient.createPage(productWiki, "/Scratch", "# Scratch\n");
+      const uri = wikiFile(productWiki, scratchPage);
+      await openPage(api, uri);
+
+      const document = vscode.workspace.textDocuments.find(
+        (candidate) => candidate.uri.fsPath === uri.fsPath
+      );
+      assert.ok(document, "the PowerWiki editor should hold the page's document");
+
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(uri, new vscode.Range(0, 0, document.lineCount, 0), "# Scratch Edited\n");
+      assert.ok(await vscode.workspace.applyEdit(edit));
+      // Long enough for a reload triggered by the unsaved edit to have read
+      // the file and rendered it, so the order the bug needs is not left to
+      // chance. The wait that matters is the one for the saved heading below.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      assert.ok(await document.save());
+
+      const screen = await waitForScreen(api, uri.fsPath, (candidate) =>
+        candidate.rendered && candidate.headings.includes("Scratch Edited")
+      );
+
+      assert.ok(screen.headings.includes("Scratch Edited"));
+    });
+
+    // A `git pull` or another program writes the file, and VS Code reads it
+    // into the open document: it is on disk already, so no save will follow.
+    test("a change written to the file outside VS Code re-renders the open page", async () => {
+      await api.workspace.repositoryClient.createPage(productWiki, "/Scratch", "# Scratch\n");
+      const uri = wikiFile(productWiki, scratchPage);
+      await openPage(api, uri);
+
+      await fs.writeFile(path.join(productWiki, scratchPage), "# Scratch Pulled\n", "utf8");
+
+      const screen = await waitForScreen(api, uri.fsPath, (candidate) =>
+        candidate.rendered && candidate.headings.includes("Scratch Pulled")
+      );
+
+      assert.ok(screen.headings.includes("Scratch Pulled"));
+    });
   });
 
   suite("history and search", () => {
