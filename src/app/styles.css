@@ -4071,3 +4071,100 @@ button.wiki-move-option:hover {
   font: inherit;
   padding: 4px 6px;
 }
+
+/* "Use with AI assistants": setup instructions in the content area. */
+.powerwiki-ai-setup {
+  max-width: 82ch;
+  padding: 4px 0 24px;
+}
+
+.powerwiki-ai-setup h2 {
+  margin: 8px 0 8px;
+}
+
+.powerwiki-ai-setup h3 {
+  border-top: 1px solid var(--pw-border);
+  margin: 20px 0 6px;
+  padding-top: 14px;
+}
+
+.powerwiki-ai-setup h4 {
+  margin: 14px 0 2px;
+}
+
+.powerwiki-ai-setup p {
+  margin: 6px 0;
+}
+
+.powerwiki-ai-setup a {
+  color: var(--pw-accent);
+}
+
+.powerwiki-ai-setup :not(pre) > code {
+  background: var(--pw-code-bg);
+  border-radius: 3px;
+  font-family: var(--pw-mono);
+  padding: 0 4px;
+}
+
+.powerwiki-ai-setup-note {
+  color: var(--pw-text-secondary);
+  font-size: var(--pw-font-size-s);
+}
+
+.powerwiki-ai-setup-back,
+.powerwiki-ai-setup-copy {
+  background: transparent;
+  border: 1px solid var(--pw-border);
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  font: inherit;
+  padding: 4px 10px;
+}
+
+.powerwiki-ai-setup-back:hover,
+.powerwiki-ai-setup-copy:hover {
+  background: var(--pw-hover);
+}
+
+.powerwiki-ai-setup-code {
+  align-items: flex-start;
+  background: var(--pw-code-bg);
+  border-radius: 4px;
+  display: flex;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 8px 8px 8px 12px;
+}
+
+.powerwiki-ai-setup-code pre {
+  flex: 1 1 auto;
+  font-family: var(--pw-mono);
+  margin: 0;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.powerwiki-ai-setup-code-wrap pre {
+  font-family: inherit;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.powerwiki-ai-setup-copy {
+  flex: 0 0 auto;
+  font-size: var(--pw-font-size-s);
+  padding: 2px 8px;
+}
+
+.powerwiki-ai-setup-prompts {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+}
+
+.powerwiki-ai-setup-note code {
+  white-space: nowrap;
+}

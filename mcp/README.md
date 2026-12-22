@@ -34,6 +34,9 @@ What it adds over a plain REST connection:
 
 Requires Node.js 20.11 or later.
 
+In PowerWiki, **⋮ > Use with AI assistants…** shows these steps with your
+organization and project filled in, and example requests for the open page.
+
 ```bash
 npx -y powerwiki-mcp --help
 ```

@@ -63,6 +63,8 @@ import { WikiPageEditor, type WikiPageLink } from "./WikiPageEditor";
 import { useSplitScrollSync } from "./useSplitScrollSync";
 import { WikiPageTree, type WikiPageTreeActions } from "./WikiPageTree";
 import { WikiSearchResults } from "./WikiSearchResults";
+import { WikiAiSetupPage } from "./aiSetup/WikiAiSetupPage";
+import { organizationUrl } from "./aiSetup/aiSetupContent";
 import { filterWikiPageTree } from "./wikiTreeFilter";
 import { CollapsePanelIcon, ExpandPanelIcon, PlusIcon } from "./WikiPageIcons";
 import { WikiSelector } from "./WikiSelector";
@@ -415,6 +417,9 @@ export function WikiBrowser({
   // content, offered for recovery after an accidental reload.
   const [recoverableDraft, setRecoverableDraft] = useState<StoredDraft | undefined>(undefined);
   const [exportOpen, setExportOpen] = useState(false);
+  // The "Use with AI assistants" page takes over the content area until the
+  // reader goes back or opens another page.
+  const [aiSetupOpen, setAiSetupOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   // Follow state for the active page: undefined = unknown/loading, null = not
@@ -854,6 +859,7 @@ export function WikiBrowser({
     setIsEditing(false);
     setSaveError(undefined);
     setSaveState("idle");
+    setAiSetupOpen(false);
   }, [activePage?.path]);
 
   // Runs after the reset effect above (declaration order matters): if this page
@@ -1170,6 +1176,12 @@ export function WikiBrowser({
         label: "Export…",
         disabled: isEditing,
         onClick: () => setExportOpen(true),
+      },
+      {
+        id: "ai-setup",
+        label: "Use with AI assistants…",
+        disabled: isEditing,
+        onClick: () => setAiSetupOpen(true),
       },
     ];
 
@@ -3090,6 +3102,19 @@ export function WikiBrowser({
             onSelect={handleSearchResultSelected}
             pages={pageLinks}
             query={searchQuery}
+          />
+        ) : aiSetupOpen && activePage && !isEditing ? (
+          <WikiAiSetupPage
+            onClose={() => setAiSetupOpen(false)}
+            onOpenExternal={(url) => host.openExternal(url)}
+            target={{
+              organizationUrl: organizationUrl(host.context),
+              projectName: host.context.projectName,
+              pageLink: capabilities.permalinks
+                ? host.buildPageUrl(buildNavigationHash(activeWiki, activePage.path, wikis))
+                : undefined,
+              pageTitle: pageTitle(activePage.path),
+            }}
           />
         ) : activePage && isEditing ? (
           <section className="wiki-editor-shell" aria-label={`Editing ${pageTitle(activePage.path)}`}>
