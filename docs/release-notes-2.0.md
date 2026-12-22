@@ -62,6 +62,9 @@ VS Code extension (`dataversepowertools.powerwiki-vscode`) and the npm package
   conventions.
 - **⋮ › Use with AI assistants…** shows the setup steps with the organisation
   and project filled in.
+- **VS Code agent mode** gets the MCP server from ADO PowerWiki for VS Code,
+  with no `mcp.json` to write. VS Code asks you to trust it the first time an
+  agent starts it, and the `powerwiki.mcpServer.enabled` setting turns it off.
 
 ### Phones and tablets
 
@@ -110,6 +113,9 @@ VS Code extension (`dataversepowertools.powerwiki-vscode`) and the npm package
   fallback. PowerWiki only reads work items, so it cannot create queries:
   make the query in Boards and paste its id. A work item tree comment needs a
   *tree of work items* query.
+- **ADO PowerWiki for VS Code now needs VS Code 1.101 or later**, the first
+  release with the API that offers an MCP server to agent mode. Earlier VS Code
+  builds keep the 1.x extension.
 - **VS Code** renders the new pages, but comments, suggestions, reactions,
   *Needs your review* and Boards and Repos data are Azure DevOps only; the
   widgets say they are unavailable there.
