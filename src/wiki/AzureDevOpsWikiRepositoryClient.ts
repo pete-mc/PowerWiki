@@ -331,21 +331,74 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
   /** Each wiki's page branch, keyed by wiki id and name (either identifies it). */
   private readonly wikiBranches = new Map<string, Promise<WikiBranch | undefined>>();
 
+  /** Each repository's clone URL, asked for at most once per session. */
+  private readonly cloneUrls = new Map<string, Promise<string | undefined>>();
+  /** A wiki list requested before the app asked for it (see prefetchWikis). */
+  private prefetchedWikis?: Promise<WikiSummary[]>;
+  /** The wiki list request in flight, which will name every wiki's branch. */
+  private wikiListInFlight?: Promise<unknown>;
+
   public constructor(private readonly projectName: string) {}
 
-  public async getRepositoryCloneUrl(repositoryId: string): Promise<string | undefined> {
-    try {
-      const repository = await this.gitClient.getRepository(repositoryId, this.projectName);
-      return repository.remoteUrl ?? undefined;
-    } catch {
-      // Reading the repository needs `vso.code`, which an organization may not
-      // have consented to. Returning undefined hides the clone action rather
-      // than offering one that cannot work.
-      return undefined;
+  public getRepositoryCloneUrl(repositoryId: string): Promise<string | undefined> {
+    let url = this.cloneUrls.get(repositoryId);
+    if (!url) {
+      url = this.gitClient.getRepository(repositoryId, this.projectName).then(
+        (repository) => repository.remoteUrl ?? undefined,
+        // Reading the repository needs `vso.code`, which an organization may
+        // not have consented to. Returning undefined hides the clone action
+        // rather than offering one that cannot work.
+        () => undefined
+      );
+      this.cloneUrls.set(repositoryId, url);
     }
+    return url;
   }
 
-  public async getWikis(): Promise<WikiSummary[]> {
+  /**
+   * Starts loading the wiki list before the app asks for it, so the request
+   * overlaps the host's own start-up (the navigation service, the first
+   * render). The next getWikis call takes this request over; later calls ask
+   * again.
+   */
+  public prefetchWikis(): void {
+    const wikis = this.loadWikis();
+    // Whoever takes the request over sees a failure; nobody else has to.
+    wikis.catch(() => undefined);
+    this.prefetchedWikis = wikis;
+  }
+
+  /**
+   * The project's wikis. `repositoryRemoteUrl` is left out, because it is a
+   * request of its own per repository and nothing needs it before the first
+   * page is on screen; `repositoryRemoteUrlDeferred` says so, and
+   * getRepositoryCloneUrl answers it when it is needed.
+   */
+  public getWikis(): Promise<WikiSummary[]> {
+    const prefetched = this.prefetchedWikis;
+    if (prefetched) {
+      this.prefetchedWikis = undefined;
+      return prefetched;
+    }
+    return this.loadWikis();
+  }
+
+  private loadWikis(): Promise<WikiSummary[]> {
+    const request = this.requestWikis();
+    // Settles once requestWikis has recorded every wiki's branch, or failed.
+    const inFlight: Promise<unknown> = request.then(
+      () => undefined,
+      () => undefined
+    ).then(() => {
+      if (this.wikiListInFlight === inFlight) {
+        this.wikiListInFlight = undefined;
+      }
+    });
+    this.wikiListInFlight = inFlight;
+    return request;
+  }
+
+  private async requestWikis(): Promise<WikiSummary[]> {
     const wikis = await this.wikiClient.getAllWikis(this.projectName);
     for (const wiki of wikis) {
       const branch = Promise.resolve(wikiBranch(wiki));
@@ -353,17 +406,14 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
       this.wikiBranches.set(wiki.name, branch);
     }
 
-    return Promise.all(wikis.map(async (wiki) => {
-      const repositoryId = wiki.repositoryId ?? (wiki as WikiWithRepositoryFallback).repository?.id ?? wiki.id;
-      return {
-        id: wiki.id,
-        mappedPath: normalizeMappedPath(wiki.mappedPath),
-        name: wiki.name,
-        repositoryId,
-        repositoryRemoteUrl: await this.getRepositoryCloneUrl(repositoryId),
-        remoteUrl: wiki.remoteUrl,
-        version: wiki.versions?.[0]?.version,
-      };
+    return wikis.map((wiki) => ({
+      id: wiki.id,
+      mappedPath: normalizeMappedPath(wiki.mappedPath),
+      name: wiki.name,
+      repositoryId: wiki.repositoryId ?? (wiki as WikiWithRepositoryFallback).repository?.id ?? wiki.id,
+      repositoryRemoteUrlDeferred: true,
+      remoteUrl: wiki.remoteUrl,
+      version: wiki.versions?.[0]?.version,
     }));
   }
 
@@ -467,12 +517,39 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
    * from the wiki itself. A failed read is not cached, so the next call retries.
    */
   private branchOf(wikiId: string): Promise<WikiBranch | undefined> {
-    let branch = this.wikiBranches.get(wikiId);
-    if (!branch) {
-      branch = this.wikiClient.getWiki(this.projectName, wikiId).then(wikiBranch);
-      branch.catch(() => this.wikiBranches.delete(wikiId));
-      this.wikiBranches.set(wikiId, branch);
+    const known = this.wikiBranches.get(wikiId);
+    if (known) {
+      return known;
     }
+    // A page asked for before the wiki list has answered: the app opens a
+    // wiki from the list kept from the last visit (AB#1983) while the fresh
+    // list is still on its way. That list was asked for first and names every
+    // wiki's branch, so wait for it rather than send a request of our own.
+    const inFlight = this.wikiListInFlight;
+    if (inFlight) {
+      return inFlight.then(() => this.wikiBranches.get(wikiId) ?? this.readBranch(wikiId));
+    }
+    return this.readBranch(wikiId);
+  }
+
+  private readBranch(wikiId: string): Promise<WikiBranch | undefined> {
+    const known = this.wikiBranches.get(wikiId);
+    if (known) {
+      return known;
+    }
+    // The SDK's order is (wiki, project). Until AB#1983 this ran only for a
+    // wiki the list had not named, so the swapped order went unnoticed; with a
+    // kept wiki list every first page came here, asked for a project named
+    // after the wiki, and failed with VS800075.
+    const branch = this.wikiClient.getWiki(wikiId, this.projectName).then(wikiBranch);
+    // Forget a failed read so the next call retries - but only if it is still
+    // the entry: the wiki list may have filled in the real branch meanwhile.
+    branch.catch(() => {
+      if (this.wikiBranches.get(wikiId) === branch) {
+        this.wikiBranches.delete(wikiId);
+      }
+    });
+    this.wikiBranches.set(wikiId, branch);
     return branch;
   }
 

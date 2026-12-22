@@ -1192,6 +1192,14 @@ body {
   font-size: var(--pw-font-size-s);
 }
 
+/* An editor whose chunk is still loading (onDemandPanels.tsx). */
+.wiki-editor-loading {
+  color: var(--pw-text-secondary);
+  flex: 1;
+  min-height: 12rem;
+  padding: 16px;
+}
+
 .wiki-editor-shell {
   border: 1px solid var(--pw-border);
   border-radius: 6px;
@@ -3767,6 +3775,51 @@ button.wiki-move-option:hover {
   border-radius: 6px;
   overflow-x: auto;
   padding: 16px;
+}
+
+/* Text first (AB#1983): a diagram not yet drawn keeps its place on the page,
+   at the height it was last drawn at when that is known (--pw-diagram-height,
+   set by renderMermaidDiagrams.ts), instead of showing its source and then
+   jumping to the drawing. The source stays in the DOM for exporters. */
+.markdown-preview pre.mermaid:not(:empty) {
+  background: var(--pw-surface);
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  box-sizing: border-box;
+  color: transparent;
+  max-height: var(--pw-diagram-height, 16rem);
+  min-height: var(--pw-diagram-height, 12rem);
+  overflow: hidden;
+  position: relative;
+  user-select: none;
+}
+
+.markdown-preview pre.mermaid:not(:empty)::after {
+  align-items: center;
+  color: var(--pw-text-secondary);
+  content: "Drawing diagram\2026";
+  display: flex;
+  font-family: inherit;
+  font-size: var(--pw-font-size-s);
+  inset: 0;
+  justify-content: center;
+  position: absolute;
+}
+
+/* A draw.io diagram while its image is fetched. */
+.markdown-preview img[data-powerwiki-image-src$=".drawio.png" i]:not([src]):not([data-powerwiki-image-failed]) {
+  background: var(--pw-surface);
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  box-sizing: border-box;
+  display: inline-block;
+  min-height: 12rem;
+  width: min(100%, 32rem);
+}
+
+/* A chart, tree or pull request list waiting for its data (widgetLoading.ts). */
+.markdown-preview [aria-busy="true"]:is([data-powerwiki-query-chart], [data-powerwiki-workitem-tree], [data-powerwiki-query-tree], [data-powerwiki-pull-requests]) {
+  min-height: 12rem;
 }
 
 .markdown-preview .mermaid-error {

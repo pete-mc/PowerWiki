@@ -38,10 +38,12 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
   private nextCommentId = 1;
   /** Artificial delay per call, so loading states are visible in the sandbox. */
   private readonly latencyMs: number;
+  private readonly wikisLatencyMs?: number;
   private readonly userId?: string;
 
   constructor(seed: readonly SeedPage[], options: FakeWikiOptions = {}) {
     this.latencyMs = options.latencyMs ?? 120;
+    this.wikisLatencyMs = options.wikisLatencyMs;
     this.userId = options.userId;
     this.wikis = options.wikis ?? [
       {
@@ -221,7 +223,9 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
   }
 
   async getWikis(): Promise<WikiSummary[]> {
-    await this.tick();
+    await (this.wikisLatencyMs === undefined
+      ? this.tick()
+      : new Promise((resolve) => setTimeout(resolve, this.wikisLatencyMs)));
     return [...this.wikis];
   }
 
@@ -418,6 +422,12 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
 
 export interface FakeWikiOptions {
   readonly latencyMs?: number;
+  /**
+   * The wiki list's own delay, when it should differ from `latencyMs`: a slow
+   * list is how the hub opens a wiki from the list kept from the last visit
+   * before the fresh one answers.
+   */
+  readonly wikisLatencyMs?: number;
   /**
    * The signed-in user's identity id. When set, comments record their author
    * and only the author may change a comment's state, as in Azure DevOps.
