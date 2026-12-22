@@ -46,15 +46,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # One version number for everything this repository ships: the MCP
-      # package must match the hub's package.json, and a tag must match both.
+      # One version number for everything this repository ships: a stable MCP
+      # release must match the hub's package.json, and a tag must match the MCP
+      # package. A pre-release (a version with a hyphen, published to `next`)
+      # may run ahead of the hub, so the server can be tried before a release.
       - name: Check the version
         id: version
         run: |
           MCP="$(node -p "require('./mcp/package.json').version")"
           ROOT="$(node -p "require('./package.json').version")"
           echo "mcp/package.json=$MCP package.json=$ROOT"
-          if [ "$MCP" != "$ROOT" ]; then
+          if [ "$MCP" = "${MCP%%-*}" ] && [ "$MCP" != "$ROOT" ]; then
             echo "::error::mcp/package.json ($MCP) does not match package.json ($ROOT)"
             exit 1
           fi

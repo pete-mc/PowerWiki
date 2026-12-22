@@ -68,7 +68,8 @@ provenance, and attaches it to a GitHub Release.
 
 - **Pre-releases:** a version with a hyphen (`2.0.0-beta.1`) goes to the `next`
   dist-tag, so `npx powerwiki-mcp` keeps giving people the latest stable
-  release. Unlike the VS Code extension, the channel has to be in the version,
+  release. A pre-release may run ahead of the other manifests (the first
+  publish was `2.0.0-beta.0` while they said 1.20.0); a stable release may not. Unlike the VS Code extension, the channel has to be in the version,
   because npm versions must be unique.
 - **Dry run:** run the workflow by hand from any branch (Actions → Release (MCP
   server) → Run workflow). It does everything except the upload.
