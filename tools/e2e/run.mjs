@@ -561,6 +561,73 @@ async function runSuite(page) {
     await page.waitForFunction(() => (CSS.highlights?.get("pw-comment")?.size ?? 0) === 0, undefined, { timeout: 10_000 });
   });
 
+  // AB#1952: a reader suggests a change from a text selection; it is posted as
+  // a comment with a diff, the page untouched. Applying it merges it with a
+  // change saved since, shows the result for review, saves, then answers and
+  // resolves the thread.
+  await test("a suggested edit is posted as a comment, then applied, reviewed, saved and resolved", async () => {
+    const pagePath = "/Guides";
+    await openPage(page, "Guides", pagePath);
+    const before = await page.evaluate((path) => window.powerWikiSandbox.pageContent(path), pagePath);
+    await selectInPreview(page, "renaming and moving a subtree");
+
+    await page.locator(".powerwiki-anchored-suggest").click({ timeout: 10_000 });
+    await page.waitForSelector(".wiki-editor-suggestion-banner", { timeout: 30_000 });
+    await page.waitForSelector(".wiki-editor-shell .monaco-editor", { timeout: 60_000 });
+    try {
+      await page.locator(".wiki-editor-shell .monaco-editor").first().click();
+      await page.keyboard.press("Control+Home");
+      await page.keyboard.type("Suggested: a line proposed by the e2e run.\n\n");
+      await page.locator('.wiki-editor-suggestion-banner input[aria-label="Summary of the suggestion"]').fill("Add an intro line");
+      await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Submit suggestion" }).click();
+      await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 30_000 });
+    } finally {
+      if (await page.locator(".wiki-editor-shell").count()) {
+        page.once("dialog", (dialog) => void dialog.accept());
+        await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Cancel" }).click();
+      }
+    }
+
+    const stored = await page.evaluate((path) => window.powerWikiSandbox.pageContent(path), pagePath);
+    assert(stored === before, "submitting a suggestion changed the page");
+
+    const thread = page.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: "Add an intro line" });
+    const card = thread.locator(".powerwiki-suggestion-card");
+    await card.waitFor({ timeout: 15_000 });
+    await card.locator(".monaco-diff-editor").first().waitFor({ timeout: 30_000 });
+
+    // Someone saves another change before it is applied: a real three-way merge.
+    await page.evaluate(async (path) => {
+      const sandbox = window.powerWikiSandbox;
+      const current = await sandbox.pageContent(path);
+      await sandbox.saveAsSomeoneElse(path, `${current}\nTheirs: saved before the suggestion was applied.\n`);
+    }, pagePath);
+
+    await card.locator("button", { hasText: "Apply" }).click();
+    const review = page.locator(".wiki-merge-review-dialog");
+    await review.waitFor({ timeout: 20_000 });
+    assert((await review.innerText()).includes("Apply suggestion"), "the review is not titled for a suggestion");
+    await review.locator(".monaco-diff-editor").first().waitFor({ timeout: 30_000 });
+    await review.locator("button", { hasText: "Save page" }).click();
+    await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 30_000 });
+
+    const saved = await page.evaluate((path) => window.powerWikiSandbox.pageContent(path), pagePath);
+    assert(
+      saved.startsWith("Suggested: a line proposed by the e2e run.") &&
+        saved.includes("Theirs: saved before the suggestion was applied."),
+      `the saved page does not hold both changes: ${JSON.stringify(saved.slice(0, 120))}`
+    );
+
+    if (!(await page.locator(".powerwiki-comments").count())) {
+      await page.locator('[aria-label="Show comments"]').first().click();
+    }
+    const resolved = page.locator(".powerwiki-comment-group-resolved .powerwiki-comment-thread", { hasText: "Add an intro line" });
+    await resolved.waitFor({ state: "attached", timeout: 15_000 });
+    // Inside the collapsed Resolved group, so read text content, not rendered text.
+    const replies = await resolved.locator(".powerwiki-comment-reply").allTextContents();
+    assert(replies.some((reply) => reply.includes("Applied")), `no "Applied" reply: ${replies.join(" | ")}`);
+  });
+
   await test("creating a page opens it ready to edit", async () => {
     page.once("dialog", (dialog) => void dialog.accept("E2E Scratch"));
     await page.locator(".powerwiki-new-page").click();

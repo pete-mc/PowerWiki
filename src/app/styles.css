@@ -922,6 +922,7 @@ body {
 }
 
 .powerwiki-anchored-offer,
+.powerwiki-anchored-suggest,
 .powerwiki-anchored-compose {
   background: var(--pw-surface);
   border: 1px solid var(--pw-border-strong);
@@ -933,14 +934,16 @@ body {
   z-index: 20;
 }
 
-.powerwiki-anchored-offer {
+.powerwiki-anchored-offer,
+.powerwiki-anchored-suggest {
   cursor: pointer;
   font: inherit;
   font-size: var(--pw-font-size-menu);
   padding: 4px 10px;
 }
 
-.powerwiki-anchored-offer:hover {
+.powerwiki-anchored-offer:hover,
+.powerwiki-anchored-suggest:hover {
   background: var(--pw-hover);
   color: var(--pw-accent);
 }
@@ -4000,4 +4003,71 @@ button.wiki-move-option:hover {
   background: var(--pw-accent);
   border-color: var(--pw-accent);
   color: var(--pw-on-accent, #ffffff);
+}
+
+/* Suggested edits (AB#1952): the card in a suggestion thread, and the editor's
+   suggestion mode. */
+.powerwiki-suggestion-card {
+  border: 1px solid var(--pw-border);
+  border-radius: 4px;
+  margin: 6px 0 4px;
+  padding: 6px;
+}
+
+.powerwiki-suggestion-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.powerwiki-suggestion-card-label {
+  color: var(--pw-accent);
+  font-weight: 600;
+}
+
+.powerwiki-suggestion-card-summary {
+  overflow-wrap: anywhere;
+}
+
+.powerwiki-suggestion-card-diff {
+  border: 1px solid var(--pw-border);
+  min-height: 84px;
+}
+
+.powerwiki-suggestion-card-fallback {
+  font-size: 12px;
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.powerwiki-suggestion-card-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+.wiki-editor-suggestion-banner {
+  align-items: center;
+  background: transparent;
+  border-bottom: 1px solid var(--pw-border);
+  border-left: 3px solid var(--pw-accent);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0;
+  padding: 8px 12px;
+}
+
+.wiki-editor-suggestion-banner input {
+  background: transparent;
+  border: 1px solid var(--pw-border-strong);
+  border-radius: 2px;
+  color: inherit;
+  flex: 1 1 260px;
+  font: inherit;
+  padding: 4px 6px;
 }

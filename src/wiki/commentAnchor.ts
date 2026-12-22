@@ -19,6 +19,8 @@
 // either side - so it can be found again after the page has been edited (see
 // `src/app/wiki/anchoredComments/reanchor.ts`).
 
+import { decodeBase64UrlJson, encodeBase64UrlJson } from "./base64UrlJson";
+
 /** Where a comment points on its page. Version 1. */
 export interface CommentAnchor {
   readonly v: 1;
@@ -58,27 +60,12 @@ const ANCHOR_LINE = /^[ \t]{0,3}\[pw-anchor\]:[ \t]+#[ \t]+"([A-Za-z0-9_-]+)"[ \
 
 /** Encodes an anchor as base64url JSON, small enough for a link title. */
 export function encodeCommentAnchor(anchor: CommentAnchor): string {
-  const json = JSON.stringify(compact(anchor));
-  const bytes = new TextEncoder().encode(json);
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return encodeBase64UrlJson(compact(anchor));
 }
 
 /** Decodes an encoded anchor, or undefined when it is not a valid version-1 anchor. */
 export function decodeCommentAnchor(encoded: string): CommentAnchor | undefined {
-  try {
-    const base64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-    const binary = atob(padded);
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    return toAnchor(value);
-  } catch {
-    return undefined;
-  }
+  return toAnchor(decodeBase64UrlJson(encoded));
 }
 
 /**

@@ -779,6 +779,143 @@ try {
     }
   }
 
+  // Suggested edits (AB#1952): on a temporary page, "Suggest edit" opens the
+  // editor in suggestion mode; submitting posts a comment (read back through
+  // REST: a diff block and the hidden `[pw-suggestion]` line) and leaves the
+  // page alone. Another line is then changed through REST so Apply is a real
+  // three-way merge: the review appears, "Save page" stores both changes, and
+  // the thread gets an "Applied" reply and (where the service allows) the
+  // resolved state. The page is created and deleted through the REST API, after
+  // returning to Home, whether or not the check passes.
+  {
+    const api = authenticatedRequestContext.request;
+    const suggestPage = `/PW-Smoke-Suggest-${Date.now()}`;
+    const token = `suggest-${Date.now()}`;
+    const original = "# Suggestion smoke\n\nLine A: original\n\nUnchanged middle paragraph.\n\nLine B: original\n";
+    let pagesUrl;
+    let pageUrl;
+    let pageId;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      pageUrl = `${pagesUrl}?path=${encodeURIComponent(suggestPage)}&api-version=7.1`;
+      const put = await api.put(pageUrl, {
+        headers: { "Content-Type": "application/json" },
+        data: { content: original },
+      });
+      created = put.ok();
+      check(created, `suggested edits: created the temporary page (${put.status()})`);
+
+      if (created) {
+        pageId = (await put.json()).id;
+        frame = await openWikiPage(page, `#${suggestPage}`);
+        await frame.waitForSelector('.powerwiki-anchored-layer[data-anchored-comments="on"]', { timeout: 60000 });
+        await frame.click(".powerwiki-header-menu-button");
+        await frame.getByRole("menuitem", { name: "Suggest edit" }).click();
+        await frame.waitForSelector(".wiki-editor-suggestion-banner", { timeout: 30000 });
+        await frame.waitForSelector(".wiki-editor-shell .monaco-editor", { timeout: 30000 });
+        // The model is set directly so Monaco's auto-closing cannot alter the text.
+        await frame.evaluate(() => {
+          const model = window.monaco.editor
+            .getModels()
+            .find((candidate) => candidate.getValue().includes("Line A: original"));
+          model.setValue(model.getValue().replace("Line A: original", "Line A: suggested in PowerWiki"));
+        });
+        await frame.locator('.wiki-editor-suggestion-banner input[aria-label="Summary of the suggestion"]').fill(`Suggest ${token}`);
+        await frame.click('.wiki-editor-toolbar-actions button:has-text("Submit suggestion")');
+        await frame.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 60000 });
+
+        const untouched = (await (await api.get(`${pageUrl}&includeContent=true`)).json()).content ?? "";
+        check(untouched === original, "suggested edits: submitting a suggestion leaves the page unchanged");
+
+        const listUrl = `${pagesUrl}/${pageId}/comments?api-version=7.1-preview.1`;
+        const stored = (await (await api.get(listUrl)).json()).comments ?? [];
+        const root = stored.find((comment) => comment.text?.includes(token));
+        check(
+          Boolean(root) &&
+            /^`{3,}diff$/m.test(root.text) &&
+            root.text.includes("-Line A: original") &&
+            root.text.includes("+Line A: suggested in PowerWiki") &&
+            /^\[pw-suggestion\]: # "[A-Za-z0-9_-]+"$/m.test(root.text) &&
+            /^\[pw-anchor\]: # "[A-Za-z0-9_-]+"$/m.test(root.text),
+          `suggested edits: the stored comment holds the diff block and the hidden metadata (${JSON.stringify(root?.text?.slice(0, 240))})`
+        );
+
+        const card = frame.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: token }).locator(".powerwiki-suggestion-card");
+        const shown = await card.waitFor({ timeout: 30000 }).then(() => true).catch(() => false);
+        check(shown, "suggested edits: the thread shows a Suggested change card");
+        await card.locator(".monaco-diff-editor").first().waitFor({ timeout: 30000 }).catch(() => {});
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-suggested-edit.png") });
+
+        // Line B, as the built-in wiki would save it: read the ETag, write with it.
+        const current = await api.get(`${pageUrl}&includeContent=true`);
+        const etag = current.headers()["etag"];
+        const body = await current.json();
+        const elsewhere = await api.put(pageUrl, {
+          headers: { "Content-Type": "application/json", "If-Match": etag },
+          data: { content: body.content.replace("Line B: original", "Line B: changed elsewhere") },
+        });
+        check(elsewhere.ok(), `suggested edits: saved line B through the REST API (${elsewhere.status()})`);
+
+        await card.locator("button", { hasText: "Apply" }).click();
+        const review = await frame
+          .waitForSelector(".wiki-merge-review-dialog", { timeout: 60000 })
+          .then(() => true)
+          .catch(() => false);
+        check(review, "suggested edits: Apply opens the merge review");
+        if (review) {
+          await frame.waitForSelector(".wiki-merge-review-dialog .monaco-diff-editor", { timeout: 30000 }).catch(() => {});
+          await frame.click('.wiki-merge-review-dialog button:has-text("Save page")');
+          await frame.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 60000 });
+        } else {
+          const error = await frame.locator(".powerwiki-comments [role='alert']").first().innerText().catch(() => "");
+          check(false, `suggested edits: Apply showed ${JSON.stringify(error)}`);
+        }
+
+        const saved = (await (await api.get(`${pageUrl}&includeContent=true`)).json()).content ?? "";
+        check(
+          saved.includes("Line A: suggested in PowerWiki") && saved.includes("Line B: changed elsewhere"),
+          `suggested edits: the stored page holds both changes (${JSON.stringify(saved.slice(0, 160))})`
+        );
+
+        // The reply and state are written after the save; give them a moment.
+        let after = [];
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          after = (await (await api.get(listUrl)).json()).comments ?? [];
+          if (after.some((comment) => comment.parentId === root?.id && comment.text === "Applied")) break;
+          await page.waitForTimeout(1000);
+        }
+        check(
+          after.some((comment) => comment.parentId === root?.id && comment.text === "Applied"),
+          "suggested edits: the thread is answered \"Applied\""
+        );
+        const state = after.find((comment) => comment.id === root?.id)?.state;
+        if (state === "resolved" || state === 1) {
+          check(true, "suggested edits: the thread is resolved");
+        } else {
+          console.log(`INFO: suggested edits: the thread was replied to but not resolved (state ${JSON.stringify(state)})`);
+        }
+      }
+    } catch (error) {
+      check(false, `suggested edits failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-suggested-edit-error.png") });
+    } finally {
+      await leaveEditor(page, frame);
+      if (created) {
+        frame = await returnHome(page, frame);
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(suggestPage)}&api-version=7.1`);
+          check(removed.ok(), `suggested edits: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `suggested edits: could not delete ${suggestPage} (${error.message})`);
+        }
+        frame = await returnHome(page, frame);
+      }
+    }
+  }
+
   // Work item tree (AB#1951): a temporary page drawing the Power Wiki epic
   // (#5, which has many child Issues) one level deep must render a Mermaid
   // flowchart with more than one node, each work item node wired to open its

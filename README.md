@@ -149,6 +149,7 @@ The current implementation provides a working Power Wiki experience:
 - Resolves relative wiki images and Azure DevOps-hosted image URLs back to the wiki Git repository item API.
 - Shows the last known page edit author/date from Git history when available.
 - Lists and adds page comments through the Azure DevOps comments APIs, with replies and **Resolve**, and **comments on selected text**: select a passage in the page view, choose **Comment**, and the passage stays highlighted with its thread in the comments panel. They are ordinary wiki page comments. See [Anchored comments](#anchored-comments).
+- **Suggested edits**: anyone who can comment can propose a change from the page menu (**Suggest edit**) or a text selection. The editor opens in suggestion mode and the change is posted as a comment holding a diff; whoever edits the page sees it side by side and can **Apply** (merged with later changes, reviewed, then saved) or **Dismiss** it. See [Suggested edits](#suggested-edits).
 - Page history from Git commits with a side-by-side Monaco diff and restore-through-edit. History follows renames, so a page's revisions from before it was renamed stay visible and restorable (see [Page history across renames](#page-history-across-renames)).
 - Follow/unfollow pages via Azure DevOps notification subscriptions (same contract as the built-in wiki).
 - Attachment management: browse and insert existing attachments with image previews.
@@ -238,6 +239,73 @@ the comments panel scrolls to the passage and flashes it.
   panel without the highlight. Very long selections are stored up to 1,000
   characters. VS Code has no comments (they are Azure DevOps service state, not
   files), so none of this appears there.
+
+## Suggested edits
+
+Anyone who can comment on a page can suggest a change to it, and anyone who can
+edit it applies or dismisses the suggestion. There is no new permission and no
+storage of PowerWiki's own: a suggestion is an ordinary page comment.
+
+- **Suggesting.** Choose **Suggest edit** in the page menu, or select text and
+  choose **Suggest edit** beside **Comment**. The Markdown editor opens in
+  *suggestion mode*: it is labelled as such, takes a one-line summary, and its
+  button is **Submit suggestion**. Nothing is saved to the page. Submitting
+  posts a comment anchored to the selected text (or to the first passage the
+  change touches), so it is highlighted like any anchored comment.
+- **What is stored, and how it reads in the built-in wiki.** The comment is
+  readable Markdown: the summary, then the change as a unified diff with two
+  lines of context, then two hidden lines (Markdown link reference definitions,
+  rendered as nothing):
+
+  ````markdown
+  **Suggested edit:** Install as a dev dependency
+
+  ```diff
+  @@ -12,4 +12,4 @@
+   ## Install
+
+  -npm install powerwiki
+  +npm install --save-dev powerwiki
+
+  ```
+
+  [pw-anchor]: # "eyJ2IjoxLC…"
+  [pw-suggestion]: # "eyJ2IjoxLC…"
+  ````
+
+  In the built-in wiki it is a comment with a diff, which anyone can read and
+  apply by hand. `[pw-anchor]` is the anchor described under
+  [Anchored comments](#anchored-comments); `[pw-suggestion]` records the page
+  version the suggestion was made against and, when it fits, the whole page as
+  suggested (base64url JSON).
+- **Size.** A suggestion is stored in at most 20,000 characters. The whole
+  suggested page is left out of the hidden line when it would not fit, and a
+  change whose diff alone is larger than that is refused with a message: make
+  it as an edit instead. Attachments are not used.
+- **Reviewing.** In the comments panel a suggestion shows a **Suggested change**
+  card: the summary and the changed lines side by side. **Apply** and
+  **Dismiss** are on the card; replies work as on any thread.
+- **Applying** never saves on its own. PowerWiki merges the suggestion with the
+  page as it is now (a three-way merge, as when two saves collide; see
+  [Saving when someone else saved first](#saving-when-someone-else-saved-first)),
+  so changes saved since the suggestion are kept. A clean merge opens a review
+  of the result against the saved page, and **Save page** saves it through the
+  normal conditional save. Where the suggestion overlaps a later change, the
+  editor opens with the conflicts marked, suggested text first, and saving is
+  blocked until they are resolved. Once the page is saved the thread is
+  answered **Applied** and resolved.
+
+  The merge needs the page as it was when the suggestion was made. PowerWiki
+  rebuilds it by reversing the diff onto the stored suggested page, which needs
+  no service call. For a page too large to store whole, it reads that version
+  from the page's history where the version is a commit id, and otherwise
+  applies the diff to the current page directly, matching its context; if the
+  changed lines have since been rewritten, it says the suggestion cannot be
+  applied automatically.
+- **Dismissing** asks for an optional reason, answers the thread
+  **Dismissed** (with the reason) and resolves it. Where an Azure DevOps server
+  refuses the resolved state, the reply alone is posted.
+- VS Code has no comments, so there are no suggestions there.
 
 ## Embeds
 

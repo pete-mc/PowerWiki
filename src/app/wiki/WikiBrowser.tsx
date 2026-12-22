@@ -22,6 +22,16 @@ import { clearDraft, loadDraft, saveDraft, type DraftBase, type StoredDraft } fr
 import { OURS_MARKER, THEIRS_MARKER, unresolvedConflicts } from "../../wiki/conflictMarkers";
 import { isPageVersionConflict } from "../../wiki/pageVersionConflict";
 import { threeWayMerge } from "../../wiki/threeWayMerge";
+import type { CommentAnchor } from "../../wiki/commentAnchor";
+import {
+  SuggestionError,
+  composeSuggestionText,
+  createSuggestionDiff,
+  firstChangedPassage,
+  parseSuggestionDiff,
+} from "../../wiki/suggestedEdit";
+import { planSuggestionApply, type LoadPageAtVersion } from "../../wiki/suggestionApply";
+import type { CommentThread } from "./anchoredComments/commentThreads";
 import { WikiMergeReviewDialog } from "./WikiMergeReviewDialog";
 import { loadAllWikiPages, type IndexedWikiPage } from "./wikiContentIndex";
 import { rewriteWikiLinks } from "../../wiki/wikiLinkRewrite";
@@ -416,6 +426,14 @@ export function WikiBrowser({
   // Only then do markers block saving: a page that merely documents them in a
   // code block, edited normally, must stay savable.
   const [mergeConflictsPending, setMergeConflictsPending] = useState(false);
+  // Suggestion mode (AB#1952): the editor proposes a change as a comment
+  // instead of saving the page. Holds the anchor of the selection it started
+  // from, if any.
+  const [suggesting, setSuggesting] = useState<{ readonly anchor?: CommentAnchor } | undefined>(undefined);
+  const [suggestionSummary, setSuggestionSummary] = useState("");
+  // The suggestion being applied: once the page saves, its thread is answered
+  // "Applied" and resolved.
+  const [applyingSuggestion, setApplyingSuggestion] = useState<CommentThread | undefined>(undefined);
   const [error, setError] = useState<string>();
   const [editMode, setEditMode] = useState<EditMode>("code");
   const [isEditing, setIsEditing] = useState(false);
@@ -669,6 +687,34 @@ export function WikiBrowser({
     setSaveState("idle");
     setIsEditing(true);
   }, [activePage]);
+  // Opens the editor in suggestion mode: the same editor, but submitting posts
+  // the change as a suggestion comment and never saves the page.
+  const startSuggesting = useCallback(
+    (anchor?: CommentAnchor) => {
+      if (!activePage) {
+        return;
+      }
+
+      setDraftContent(activePage.content);
+      setEditBase({ content: activePage.content, version: activePage.version });
+      setMergeConflictsPending(false);
+      setEditMode("code");
+      setSaveError(undefined);
+      setSaveState("idle");
+      setSuggesting({ anchor });
+      setSuggestionSummary("");
+      setIsEditing(true);
+    },
+    [activePage]
+  );
+  // Leaving the editor, however it happens, ends suggestion mode and any apply.
+  useEffect(() => {
+    if (!isEditing) {
+      setSuggesting(undefined);
+      setSuggestionSummary("");
+      setApplyingSuggestion(undefined);
+    }
+  }, [isEditing]);
   const cancelEditing = useCallback(async () => {
     if (!(await confirmDiscardEdits())) {
       return;
@@ -709,7 +755,8 @@ export function WikiBrowser({
 
   // Autosave the in-progress edit locally (debounced) so it survives a reload.
   useEffect(() => {
-    if (!isEditing || !activeWikiId || !activePage || draftContent === activePage.content) {
+    // A suggestion is not a page edit: restoring it later as one would save it.
+    if (!isEditing || suggesting || !activeWikiId || !activePage || draftContent === activePage.content) {
       return;
     }
 
@@ -719,7 +766,7 @@ export function WikiBrowser({
     const base = editBase ?? { content: activePage.content, version: activePage.version };
     const timer = window.setTimeout(() => saveDraft(wikiId, path, draftContent, base), 800);
     return () => window.clearTimeout(timer);
-  }, [activePage, activeWikiId, draftContent, editBase, isEditing]);
+  }, [activePage, activeWikiId, draftContent, editBase, isEditing, suggesting]);
 
   // On opening a page, surface any autosaved draft that differs from the saved
   // content; drop a stale draft that already matches.
@@ -1057,6 +1104,16 @@ export function WikiBrowser({
         label: isEditing ? "Cancel edit" : "Edit page",
         onClick: isEditing ? cancelEditing : startEditing,
       },
+      ...(capabilities.comments && pageMeta?.id
+        ? [
+            {
+              id: "suggest-edit",
+              label: "Suggest edit",
+              disabled: isEditing,
+              onClick: () => startSuggesting(),
+            },
+          ]
+        : []),
       {
         id: "rename",
         label: "Rename page",
@@ -1108,7 +1165,7 @@ export function WikiBrowser({
     // Following is a notification subscription held by the service, so it only
     // exists in the hub. Omit the entry rather than showing one that fails.
     if (capabilities.follow) {
-      actions.splice(3, 0, {
+      actions.splice(actions.findIndex((action) => action.id === "history") + 1, 0, {
         id: "follow",
         label: followSubscriptionId ? "Unfollow page" : "Follow page",
         disabled: isEditing || followBusy || followSubscriptionId === undefined,
@@ -1121,7 +1178,7 @@ export function WikiBrowser({
     return () => {
       onHeaderMenuActionsChange?.([]);
     };
-  }, [activePage, cancelEditing, capabilities.follow, capabilities.vsCodeHandoff, cloneUrl, followBusy, followSubscriptionId, host, isEditing, onHeaderMenuActionsChange, startEditing, toggleFollow]);
+  }, [activePage, cancelEditing, capabilities.comments, capabilities.follow, capabilities.vsCodeHandoff, cloneUrl, followBusy, followSubscriptionId, host, isEditing, onHeaderMenuActionsChange, pageMeta?.id, startEditing, startSuggesting, toggleFollow]);
 
   // Resolve the clone URL once per wiki, not per menu open.
   useEffect(() => {
@@ -2170,6 +2227,7 @@ export function WikiBrowser({
     const page = activePage;
     const ours = draftContent;
     const base: DraftBase = editBase ?? { content: page.content, version: page.version };
+    const appliedSuggestion = applyingSuggestion;
 
     setSaveError(undefined);
     setSaveState("saving");
@@ -2188,6 +2246,10 @@ export function WikiBrowser({
       setMergeReview(undefined);
       setIsEditing(false);
       setSaveState("idle");
+      if (appliedSuggestion) {
+        // Only now, with the change saved, is the suggestion done.
+        void anchoredComments.closeWithReply(appliedSuggestion, "Applied");
+      }
     } catch (saveFailure: unknown) {
       if (isPageVersionConflict(saveFailure)) {
         try {
@@ -2207,6 +2269,111 @@ export function WikiBrowser({
       setSaveState("failed");
       setSaveError(formatError(saveFailure));
     }
+  }
+
+  /**
+   * Posts the suggestion-mode draft as a suggested edit (AB#1952): a comment
+   * holding the change as a diff, anchored to the selection it started from or
+   * to the first passage it changes. The page itself is never written.
+   */
+  async function handleSubmitSuggestion() {
+    if (!activePage || !suggesting) {
+      return;
+    }
+    const base: DraftBase = editBase ?? { content: activePage.content, version: activePage.version };
+
+    let text: string;
+    try {
+      let anchor = suggesting.anchor;
+      if (!anchor) {
+        const patch = parseSuggestionDiff(createSuggestionDiff(base.content, draftContent));
+        const passage = patch ? firstChangedPassage(patch) : undefined;
+        anchor = passage ? { v: 1, exact: passage, ...(base.version ? { commit: base.version } : {}) } : undefined;
+      }
+      text = composeSuggestionText({
+        anchor,
+        base: base.content,
+        baseVersion: base.version,
+        proposed: draftContent,
+        summary: suggestionSummary,
+      });
+    } catch (composeFailure: unknown) {
+      setSaveState("failed");
+      setSaveError(composeFailure instanceof SuggestionError ? composeFailure.message : formatError(composeFailure));
+      return;
+    }
+
+    setSaveError(undefined);
+    setSaveState("saving");
+    try {
+      await anchoredComments.createSuggestion(text);
+      setDraftContent(activePage.content);
+      setEditBase(undefined);
+      setIsEditing(false);
+      setSaveState("idle");
+    } catch (postFailure: unknown) {
+      setSaveState("failed");
+      setSaveError(`The suggestion could not be posted: ${formatError(postFailure)}`);
+    }
+  }
+
+  /**
+   * Applies a suggested edit: merges it with the page as it is now and opens
+   * the result in the editor - for review when it merged cleanly, with marked
+   * conflicts when it overlaps a later change. Nothing is saved until the user
+   * saves, through the same conditional save as any edit; the thread is
+   * answered and resolved only then.
+   */
+  async function handleApplySuggestion(thread: CommentThread) {
+    if (!wikiClient || !activeWikiId || !activePage || !thread.suggestion || isEditing) {
+      return;
+    }
+    const wikiId = activeWikiId;
+    const path = activePage.path;
+    const repositoryId = activeWiki?.repositoryId;
+    const gitItemPath = pageMeta?.gitItemPath;
+    // The page version is a commit id on hosts that report one as such; only
+    // then can history be asked for it. Anything else falls through to the
+    // suggestion's own text.
+    const loadAtVersion: LoadPageAtVersion | undefined =
+      repositoryId && gitItemPath
+        ? async (version) =>
+            /^[0-9a-f]{40}$/i.test(version)
+              ? wikiClient.getPageContentAtCommit(repositoryId, gitItemPath, version)
+              : undefined
+        : undefined;
+
+    try {
+      const latest = await wikiClient.getPage(wikiId, path);
+      const plan = await planSuggestionApply(thread.suggestion, latest.content, loadAtVersion);
+      setActivePage((current) => (current?.path === path ? latest : current));
+      if (plan.kind === "unchanged") {
+        setCommentsError("The page already reads as this suggestion proposes. Resolve or dismiss it if it is done.");
+        return;
+      }
+      setCommentsError(undefined);
+      setDraftContent(plan.merged);
+      setEditBase({ content: latest.content, version: latest.version });
+      setMergeConflictsPending(plan.kind === "conflict");
+      setEditMode("code");
+      setSaveError(undefined);
+      setSaveState("idle");
+      setIsEditing(true);
+      setApplyingSuggestion(thread);
+      setMergeReview(plan.kind === "clean" ? { latest: latest.content, merged: plan.merged } : undefined);
+    } catch (applyFailure: unknown) {
+      setCommentsError(formatError(applyFailure));
+    }
+  }
+
+  /** Dismisses a suggested edit: an optional reason, a "Dismissed" reply, resolved. */
+  async function handleDismissSuggestion(thread: CommentThread) {
+    const reason = await dialogs.prompt("Dismiss this suggestion? Give a reason (optional).", "");
+    if (reason === undefined) {
+      return;
+    }
+    const trimmed = reason.trim();
+    await anchoredComments.closeWithReply(thread, trimmed ? `Dismissed: ${trimmed}` : "Dismissed");
   }
 
   /**
@@ -2827,7 +2994,13 @@ export function WikiBrowser({
             <div className="wiki-editor-toolbar">
               <div>
                 <strong>{pageTitle(activePage.path)}</strong>
-                <span>{hasUnsavedChanges ? "Unsaved changes" : "No changes"}</span>
+                <span>
+                  {suggesting
+                    ? hasUnsavedChanges ? "Suggesting changes" : "Suggesting: no changes yet"
+                    : applyingSuggestion
+                      ? "Applying a suggestion"
+                      : hasUnsavedChanges ? "Unsaved changes" : "No changes"}
+                </span>
               </div>
               <div className="wiki-editor-toolbar-actions">
                 <select
@@ -2839,18 +3012,30 @@ export function WikiBrowser({
                 >
                   <option value="code">Code</option>
                   <option value="splitCode">Split Code</option>
-                  <option disabled={draftConflictCount > 0} value="richText">
+                  {/* Rich text re-writes the whole page's Markdown, which would turn a
+                      small suggestion into a diff of every line. */}
+                  <option disabled={draftConflictCount > 0 || Boolean(suggesting)} value="richText">
                     Rich Text
                   </option>
                 </select>
-                <button
-                  disabled={saveState === "saving" || !hasUnsavedChanges || draftConflictCount > 0}
-                  onClick={() => void handleSavePage()}
-                  title={draftConflictCount > 0 ? "Resolve the marked conflicts before saving" : undefined}
-                  type="button"
-                >
-                  {saveState === "saving" ? "Saving" : "Save"}
-                </button>
+                {suggesting ? (
+                  <button
+                    disabled={saveState === "saving" || !hasUnsavedChanges}
+                    onClick={() => void handleSubmitSuggestion()}
+                    type="button"
+                  >
+                    {saveState === "saving" ? "Submitting" : "Submit suggestion"}
+                  </button>
+                ) : (
+                  <button
+                    disabled={saveState === "saving" || !hasUnsavedChanges || draftConflictCount > 0}
+                    onClick={() => void handleSavePage()}
+                    title={draftConflictCount > 0 ? "Resolve the marked conflicts before saving" : undefined}
+                    type="button"
+                  >
+                    {saveState === "saving" ? "Saving" : "Save"}
+                  </button>
+                )}
                 <button
                   disabled={saveState === "saving"}
                   onClick={cancelEditing}
@@ -2860,10 +3045,35 @@ export function WikiBrowser({
                 </button>
               </div>
             </div>
+            {suggesting ? (
+              <div className="wiki-editor-suggestion-banner" role="region" aria-label="Suggestion">
+                <span>
+                  <strong>Suggestion mode.</strong> Nothing is saved to the page: your change is posted as a comment
+                  for someone who can edit the page to apply or dismiss.
+                </span>
+                <input
+                  aria-label="Summary of the suggestion"
+                  disabled={saveState === "saving"}
+                  maxLength={200}
+                  onChange={(event) => setSuggestionSummary(event.target.value)}
+                  placeholder="Summary of the suggestion"
+                  value={suggestionSummary}
+                />
+              </div>
+            ) : null}
             {saveState === "failed" && saveError ? (
               <p className="wiki-editor-error" role="alert">{saveError}</p>
             ) : null}
-            {draftConflictCount > 0 ? (
+            {draftConflictCount > 0 && applyingSuggestion ? (
+              <p className="wiki-editor-conflict-notice" role="status">
+                The page has changed since this suggestion was made, and {draftConflictCount === 1
+                  ? "one of those changes overlaps it"
+                  : `${draftConflictCount} of those changes overlap it`}. Each conflict is marked in the editor: the
+                suggested text follows <code>{OURS_MARKER}</code> and the page as saved now comes before{" "}
+                <code>{THEIRS_MARKER}</code>. Keep the text you want, delete the marker lines, then save. Saving is
+                blocked until no markers remain.
+              </p>
+            ) : draftConflictCount > 0 ? (
               <p className="wiki-editor-conflict-notice" role="status">
                 Someone else saved this page while you were editing, and {draftConflictCount === 1
                   ? "one of their changes overlaps yours"
@@ -2987,6 +3197,7 @@ export function WikiBrowser({
               focusRequest={anchoredComments.focusRequest}
               onCreate={anchoredComments.createAnchored}
               onResolutions={anchoredComments.setResolutions}
+              onSuggest={(selection) => startSuggesting(selection.anchor)}
               onThreadActivated={anchoredComments.activateThread}
               threads={anchoredComments.openThreads}
             >
@@ -3052,6 +3263,10 @@ export function WikiBrowser({
           onReply={anchoredComments.reply}
           onSelectThread={anchoredComments.selectThread}
           onSetResolved={anchoredComments.setResolved}
+          // Applying and dismissing go with editing, which every host with
+          // comments offers; the service's own permissions decide the save.
+          onApplySuggestion={handleApplySuggestion}
+          onDismissSuggestion={handleDismissSuggestion}
           onSubmit={handleAddComment}
           submitting={commentSubmitting}
         />
@@ -3124,6 +3339,15 @@ export function WikiBrowser({
           onSaveMerged={() => void handleSavePage()}
           pageTitle={pageTitleFromPath(activePage.path)}
           saving={saveState === "saving"}
+          {...(applyingSuggestion
+            ? {
+                intro:
+                  "The suggested change has been merged with the page as it is saved now. Review the result: the " +
+                  "left side is the page as it is saved now, the right side is what will be saved.",
+                saveLabel: "Save page",
+                title: "Apply suggestion",
+              }
+            : {})}
         />
       ) : null}
 

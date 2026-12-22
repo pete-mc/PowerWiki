@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 
 import type * as Monaco from "monaco-editor";
 
@@ -11,6 +11,8 @@ interface MonacoDiffViewProps {
   /** Right-hand side: the newer or proposed text. */
   readonly modified: string;
   readonly className?: string;
+  /** Inline style for the container, e.g. a height that fits the content. */
+  readonly style?: CSSProperties;
   /** Accessible name for the diff region. */
   readonly label?: string;
   /** Called if Monaco cannot be loaded. */
@@ -21,11 +23,11 @@ interface MonacoDiffViewProps {
  * A read-only, side-by-side Monaco diff of two Markdown texts.
  *
  * Shared by page history (a revision against its predecessor or the current
- * page) and the save-conflict merge review (the merged text against what is
- * stored now). It owns the diff editor's lifecycle and follows the host theme;
+ * page), the save-conflict merge review (the merged text against what is
+ * stored now) and suggested edits (the changed lines, before and after). It owns the diff editor's lifecycle and follows the host theme;
  * callers only say what to compare.
  */
-export function MonacoDiffView({ className, label, modified, onError, original }: MonacoDiffViewProps) {
+export function MonacoDiffView({ className, label, modified, onError, original, style }: MonacoDiffViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const diffEditorRef = useRef<Monaco.editor.IStandaloneDiffEditor | undefined>(undefined);
   const monacoRef = useRef<typeof Monaco | undefined>(undefined);
@@ -91,5 +93,7 @@ export function MonacoDiffView({ className, label, modified, onError, original }
     };
   }, []);
 
-  return <div aria-label={label} className={className} ref={containerRef} role={label ? "region" : undefined} />;
+  return (
+    <div aria-label={label} className={className} ref={containerRef} role={label ? "region" : undefined} style={style} />
+  );
 }

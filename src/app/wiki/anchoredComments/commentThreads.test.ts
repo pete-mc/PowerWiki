@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { composeAnchoredCommentText } from "../../../wiki/commentAnchor";
+import { composeSuggestionText } from "../../../wiki/suggestedEdit";
 import type { WikiComment } from "../../../wiki/WikiComment";
 import { buildCommentThreads, groupCommentThreads, threadQuote } from "./commentThreads";
 import type { AnchorResolution } from "./reanchor";
@@ -78,5 +79,25 @@ describe("groupCommentThreads", () => {
   it("counts an anchored thread with no resolution yet as detached rather than losing it", () => {
     const pending = groupCommentThreads(buildCommentThreads([anchored(1, "x")]), new Map());
     expect(pending.detached).toHaveLength(1);
+  });
+});
+
+describe("suggestion threads", () => {
+  it("carry the parsed suggestion and hide its metadata line from the body", () => {
+    const text = composeSuggestionText({
+      summary: "Tighten the wording",
+      base: "One.\n\nTwo words here.\n",
+      proposed: "One.\n\nTwo words.\n",
+      anchor: { v: 1, exact: "Two words here." },
+    });
+    const [thread] = buildCommentThreads([{ id: 9, text }]);
+    expect(thread.suggestion?.summary).toBe("Tighten the wording");
+    expect(thread.anchor?.exact).toBe("Two words here.");
+    expect(thread.body).not.toContain("pw-suggestion");
+    expect(thread.body).not.toContain("pw-anchor");
+  });
+
+  it("are absent on ordinary comments", () => {
+    expect(buildCommentThreads([{ id: 1, text: "Hello" }])[0].suggestion).toBeUndefined();
   });
 });
