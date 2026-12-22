@@ -13,11 +13,12 @@ function run(action: ToolbarAction, marked: string): string {
 function parse(marked: string): TextSelection {
   const caret = marked.indexOf("|");
   if (caret >= 0) {
-    return { value: marked.replace("|", ""), selectionStart: caret, selectionEnd: caret };
+    return { value: marked.slice(0, caret) + marked.slice(caret + 1), selectionStart: caret, selectionEnd: caret };
   }
   const start = marked.indexOf("[");
   const end = marked.indexOf("]") - 1;
-  return { value: marked.replace("[", "").replace("]", ""), selectionStart: start, selectionEnd: end };
+  const value = marked.slice(0, start) + marked.slice(start + 1, end + 1) + marked.slice(end + 2);
+  return { value, selectionStart: start, selectionEnd: end };
 }
 
 function applyAction(action: ToolbarAction, state: TextSelection): TextSelection {
