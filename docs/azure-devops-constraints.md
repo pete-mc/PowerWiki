@@ -261,6 +261,11 @@ showed its compact top bar with a menu button and no left navigation.
   the frame an inconsistent 373px viewport that matches no real device, and
   screenshots under mobile emulation are garbled. Treat those numbers as
   emulation artefacts.
+  **A real phone disagrees (22 Dec 2026):** on a Samsung Galaxy Fold in Edge
+  for Android, canary 1.20.0.125 showed PowerWiki's **narrow** layout (the ≡
+  page-tree button left of the title), so the frame was phone-width there. Treat
+  the 980px result as an emulation artefact unless another real device shows
+  it; iPhone Safari is still unchecked.
 - **The iframe has no `allow` and no `sandbox` attribute.** Permissions Policy
   inside the frame denies `web-share`, `clipboard-write`/`-read`, `fullscreen`,
   `camera`, `microphone`, `geolocation`, `screen-wake-lock` and `local-fonts`,
