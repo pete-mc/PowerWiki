@@ -1190,6 +1190,14 @@ body {
   font-size: var(--pw-font-size-s);
 }
 
+/* An editor whose chunk is still loading (onDemandPanels.tsx). */
+.wiki-editor-loading {
+  color: var(--pw-text-secondary);
+  flex: 1;
+  min-height: 12rem;
+  padding: 16px;
+}
+
 .wiki-editor-shell {
   border: 1px solid var(--pw-border);
   border-radius: 6px;

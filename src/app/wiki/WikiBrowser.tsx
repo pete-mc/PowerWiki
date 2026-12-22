@@ -12,7 +12,7 @@ import { MarkdownPreview, type WikiSubPage } from "../../rendering/MarkdownPrevi
 import { setTaskListItemChecked } from "../../rendering/taskListPlugin";
 import type { PullRequestsSpec } from "../../rendering/pullRequests";
 import { buildAttachmentName, fileToBase64, isImageFile, type AttachmentUploadResult } from "../../wiki/attachmentUpload";
-import { DrawioEditorDialog, type DrawioEditorTarget } from "../../drawio/DrawioEditorDialog";
+import type { DrawioEditorTarget } from "../../drawio/DrawioEditorDialog";
 import {
   countDiagramReferences,
   dataUrlToBase64,
@@ -38,18 +38,15 @@ import {
 } from "../../wiki/suggestedEdit";
 import { planSuggestionApply, type LoadPageAtVersion } from "../../wiki/suggestionApply";
 import type { CommentThread } from "./anchoredComments/commentThreads";
-import { WikiMergeReviewDialog } from "./WikiMergeReviewDialog";
 import { loadAllWikiPages, type IndexedWikiPage } from "./wikiContentIndex";
 import { rewriteWikiLinks } from "../../wiki/wikiLinkRewrite";
 import { normalizeQueryTables } from "../../wiki/queryTableSyntax";
-import { PROJECT_TEMPLATE_WIKI_PATH } from "../../export/wordTemplate";
+import { PROJECT_TEMPLATE_WIKI_PATH } from "../../export/wordTemplatePath";
 import { joinRepositoryPath } from "../../wiki/repositoryItemPath";
 import { wikiAttachmentPath } from "../../wiki/attachmentPath";
 import { normalizePagePath as normalizeStoredPagePath, relativePathToPagePath } from "../../wiki/wikiPathEncoding";
 import { WikiAttachmentsDialog } from "./WikiAttachmentsDialog";
-import { WikiExportDialog } from "./WikiExportDialog";
 import { WikiLinkedPagesRail } from "./WikiLinkedPagesRail";
-import { WikiHistoryDialog } from "./WikiHistoryDialog";
 import { WikiLinkUpdateDialog, type InboundLinkUpdate } from "./WikiLinkUpdateDialog";
 import { toExportImage } from "../../export/imageMeta";
 import type { ExportImage } from "../../export/types";
@@ -72,14 +69,22 @@ import { WikiCommentsPanel } from "./WikiCommentsPanel";
 import { AnchoredCommentsLayer } from "./anchoredComments/AnchoredCommentsLayer";
 import { useAnchoredComments } from "./anchoredComments/useAnchoredComments";
 import { WikiLinkedWorkItemsPanel } from "./WikiLinkedWorkItemsPanel";
-import { WikiRichTextEditor } from "./WikiRichTextEditor";
 import { WikiMovePageDialog } from "./WikiMovePageDialog";
 import type { WikiPageBylineProps } from "./WikiPageByline";
-import { WikiPageEditor, type WikiPageLink } from "./WikiPageEditor";
+import type { WikiPageLink } from "./WikiPageEditor";
+import {
+  DrawioEditorDialog,
+  preloadEditors,
+  WikiAiSetupPage,
+  WikiExportDialog,
+  WikiHistoryDialog,
+  WikiMergeReviewDialog,
+  WikiPageEditor,
+  WikiRichTextEditor
+} from "./onDemandPanels";
 import { useSplitScrollSync } from "./useSplitScrollSync";
 import { WikiPageTree, type WikiPageTreeActions } from "./WikiPageTree";
 import { WikiSearchResults } from "./WikiSearchResults";
-import { WikiAiSetupPage } from "./aiSetup/WikiAiSetupPage";
 import { organizationUrl } from "./aiSetup/aiSetupContent";
 import { filterWikiPageTree } from "./wikiTreeFilter";
 import { CloseIcon, CollapsePanelIcon, ExpandPanelIcon, PlusIcon, SearchIcon } from "./WikiPageIcons";
@@ -91,6 +96,7 @@ const NO_LINKED_WORK_ITEMS: LinkedWorkItemsResult = { items: [] };
 /* Long enough to stay clear of the initial load, short enough that the
    upgrade lands before most people reach for the filter. */
 const PREFETCH_DELAY_MS = 1500;
+const EDITOR_PRELOAD_DELAY_MS = 4000;
 
 // The companion extension, which runs this same UI against a cloned wiki.
 // An https URL rather than `vscode:extension/…` on purpose: the hub renders in a
@@ -1905,6 +1911,18 @@ export function WikiBrowser({
     // The wiki list and the active wiki's details are read through refs: only
     // a different wiki, or a client, loads the page again.
   }, [activeWikiId, activeWikiKnown, capabilities.linkedPages, host.linkedPages, navigationCacheKey, wikiClient]);
+
+  // The editors are a chunk of their own (onDemandPanels.tsx). Fetch it once
+  // a page has been on screen a while, so the first Edit does not wait for it
+  // and nothing before the first page competes with it.
+  const pageShown = loadState === "ready" && Boolean(activePage);
+  useEffect(() => {
+    if (!pageShown) {
+      return;
+    }
+    const handle = window.setTimeout(preloadEditors, EDITOR_PRELOAD_DELAY_MS);
+    return () => window.clearTimeout(handle);
+  }, [pageShown]);
 
   // Keeps the tree as it stands for the next visit, once the first load has
   // settled. Debounced, because expanding a branch changes it several times.
