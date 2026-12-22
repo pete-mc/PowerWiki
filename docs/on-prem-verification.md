@@ -100,7 +100,7 @@ query GUID. Keep the `PowerWiki Showcase` link percent-encoded.
 
 Work item: #123
 
-::: query-table 00000000-0000-0000-0000-000000000000
+:::query-table 00000000-0000-0000-0000-000000000000
 :::
 
 See [PowerWiki Showcase](/PowerWiki%20Showcase).

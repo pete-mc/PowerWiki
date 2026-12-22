@@ -34,6 +34,11 @@ describe("SLASH_COMMANDS", () => {
     }
   });
 
+  it("inserts a query table in the two-line form the built-in wiki reads", () => {
+    const query = SLASH_COMMANDS.find((c) => c.label === "Query table");
+    expect(query?.insertText).toBe(":::query-table ${1:query-id}\n:::");
+  });
+
   it("includes mermaid diagram commands that insert plain fenced blocks", () => {
     const mermaid = SLASH_COMMANDS.filter((c) => c.label.startsWith("Mermaid: "));
     expect(mermaid.length).toBeGreaterThan(5);

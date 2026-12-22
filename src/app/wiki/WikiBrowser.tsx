@@ -20,6 +20,7 @@ import type { LinkedWorkItemsResult } from "../../workItems/LinkedWorkItem";
 import { clearDraft, loadDraft, saveDraft, type StoredDraft } from "./draftStore";
 import { loadAllWikiPages, type IndexedWikiPage } from "./wikiContentIndex";
 import { rewriteWikiLinks } from "../../wiki/wikiLinkRewrite";
+import { normalizeQueryTables } from "../../wiki/queryTableSyntax";
 import { PROJECT_TEMPLATE_WIKI_PATH } from "../../export/wordTemplate";
 import { joinRepositoryPath } from "../../wiki/repositoryItemPath";
 import { wikiAttachmentPath } from "../../wiki/attachmentPath";
@@ -2189,7 +2190,9 @@ export function WikiBrowser({
     try {
       const savedPage = await wikiClient.savePage(activeWikiId, {
         ...activePage,
-        content: draftContent,
+        // Saving is when older one-line query tables become the form the
+        // built-in wiki reads; opening a page never changes it.
+        content: normalizeQueryTables(draftContent),
       });
       clearDraft(activeWikiId, activePage.path);
       setRecoverableDraft(undefined);

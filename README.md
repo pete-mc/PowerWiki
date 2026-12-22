@@ -140,7 +140,7 @@ The current implementation provides a working Power Wiki experience:
 - Renders named Markdown footnotes (`[^note]` and `[^note]: ...`) with links to the notes and back. The editor toolbar can insert a new footnote or reference an existing one in Code, Split Code, and Rich Text modes. Rich Text displays and edits existing footnotes. Newly inserted notes can be edited after switching away from and back to Rich Text. The footnote editor accepts Markdown. Switching editing modes resets the Rich Text undo history. Word exports include links between footnote references and notes. In the built-in Wiki on Azure DevOps Server and Services, footnote syntax appears as literal text.
 - Renders Mermaid diagrams through the bundled Mermaid 13 runtime, including standard fenced blocks and Azure DevOps `::: mermaid` blocks. Diagrams follow the Azure DevOps light or dark theme and keep the dagre layout, so existing pages do not re-flow. A diagram can opt in to the ELK layout (`config: { layout: elk }`) or the hand-drawn look (`look: handDrawn`) in its own front matter, and `$$…$$` in a label is typeset as maths; each of these downloads its engine only when a diagram uses it. Mermaid 13 draws every label as SVG text: `<br>`, `<b>`, `<i>` and Markdown strings format the label, while other HTML tags in a label are shown as written. Mermaid 13 has no `neo` look; a diagram that asks for it is drawn in the standard style. Diagrams look different from the built-in wiki's older Mermaid, but the stored Markdown is unchanged.
 - Renders inline work item references such as `#1234` as Azure Boards badges that open the native work item form.
-- Renders embedded saved query tables written as `::: query-table <query-id> :::`, with a native Azure DevOps query link when hosted by Azure DevOps Services.
+- Renders embedded saved query tables written as `:::query-table <query-id>` with the closing `:::` on the next line (the form the built-in wiki reads), with a native Azure DevOps query link when hosted by Azure DevOps Services.
 - Opens a Monaco-powered Markdown editor from the page actions menu and saves page content back through the Azure DevOps Wiki API with ETag-based concurrency.
 - Provides editor formatting helpers for headings, emphasis, code, lists, links, and starter Mermaid diagrams.
 - Creates new pages, opens them directly in edit mode, deletes pages, moves pages, and supports drag-and-drop tree reordering through Azure DevOps Wiki page APIs.
@@ -416,8 +416,11 @@ requests, and only when the walk reaches the commit that performed it.
 PowerWiki adds read-only Azure Boards rendering on top of normal wiki Markdown:
 
 ```markdown
-::: query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 :::
+:::query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61
+:::
 ```
+
+The closing `:::` must be on its own line: that is the form the built-in Azure DevOps wiki reads and writes. The built-in wiki cannot read the older one-line form `::: query-table <id> :::` that earlier PowerWiki versions wrote: it shows "Error occurred in fetching query results" and leaves out the rest of the page. PowerWiki writes query tables in the form the built-in wiki reads, and converts the older one-line form when you save a page. It still renders both forms, and it never changes a page just because you opened it. Code blocks and the rest of the page are saved exactly as written.
 
 The query table syntax runs the saved query by ID in the current project and renders up to 200 matching work items inside the page. The embedded table is PowerWiki UI because Azure DevOps does not expose the built-in query grid as a reusable extension control. The table includes a link to open the query in the native Azure DevOps query experience when a hosted organization URL can be built.
 
