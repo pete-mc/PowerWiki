@@ -97,7 +97,7 @@ export const ASSISTANT_SETUPS: readonly AssistantSetup[] = [
   {
     id: "vscode",
     name: "GitHub Copilot in VS Code",
-    where: "In .vscode/mcp.json:",
+    where: "Nothing to add if ADO PowerWiki for VS Code is installed: it offers the server to agent mode. Otherwise, in .vscode/mcp.json:",
     language: "json",
     code: JSON.stringify(
       { servers: { powerwiki: { type: "stdio", command: "npx", args: ["-y", "powerwiki-mcp"] } } },

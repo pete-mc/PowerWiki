@@ -22,6 +22,12 @@ Shared with the Azure DevOps extension 2.0.0. The full notes are in
   text; the Boards and Repos widgets say they are unavailable, as query tables
   always have.
 
+- **The PowerWiki MCP server in agent mode.** Copilot and other agents in VS
+  Code can read, search and safely edit Azure DevOps wikis through
+  `npx -y powerwiki-mcp`, with no `mcp.json` to write. VS Code asks you to trust
+  it the first time; `powerwiki.mcpServer.enabled` turns it off.
+- **Requires VS Code 1.101 or later** (was 1.97).
+
 Comments on selected text, suggested edits, reactions, *Needs your review* and
 embedded YouTube, Loom, Figma and Power BI frames are Azure DevOps only.
 
