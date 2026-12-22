@@ -91,6 +91,7 @@ async function main() {
     await page.waitForSelector(".powerwiki-shell", { timeout: 30_000 });
 
     await runSuite(page);
+    await runResponsiveSuite(page);
 
     // Last, because it reloads the sandbox and its in-memory wiki with it. A
     // different query forces the reload: a hash-only change is same-document.
@@ -594,7 +595,7 @@ async function runSuite(page) {
     const thread = page.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: "Add an intro line" });
     const card = thread.locator(".powerwiki-suggestion-card");
     await card.waitFor({ timeout: 15_000 });
-    await card.locator(".monaco-diff-editor").first().waitFor({ timeout: 30_000 });
+    await card.locator(".powerwiki-compact-diff ins").first().waitFor({ timeout: 15_000 });
 
     // Someone saves another change before it is applied: a real three-way merge.
     await page.evaluate(async (path) => {
@@ -783,6 +784,175 @@ async function selectInPreview(page, text) {
     }
     throw new Error(`"${needle}" is not on the page`);
   }, text);
+}
+
+/**
+ * AB#1977: the layout follows the app's own width. Wide docks the tree and the
+ * comments drawer; medium overlays the drawer; narrow is one column with the
+ * tree as a slide-in drawer, comments as a sheet, and no sideways scrolling.
+ * Runs last but one, and puts the viewport back however it ends.
+ */
+async function runResponsiveSuite(page) {
+  await test("a suggestion card shows a compact diff, and View full diff opens the full diff", async () => {
+    await openPage(page, "Guides", "/Guides");
+    await selectInPreview(page, "easy to exercise");
+    await page.locator(".powerwiki-anchored-suggest").click({ timeout: 10_000 });
+    await page.waitForSelector(".wiki-editor-shell .monaco-editor", { timeout: 60_000 });
+    try {
+      await page.locator(".wiki-editor-shell .monaco-editor").first().click();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.type("\nA closing line proposed for the responsive check.");
+      await page.locator('.wiki-editor-suggestion-banner input[aria-label="Summary of the suggestion"]').fill("Responsive card");
+      await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Submit suggestion" }).click();
+      await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 30_000 });
+    } finally {
+      if (await page.locator(".wiki-editor-shell").count()) {
+        page.once("dialog", (dialog) => void dialog.accept());
+        await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Cancel" }).click();
+      }
+    }
+
+    const card = page.locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: "Responsive card" }).locator(".powerwiki-suggestion-card");
+    await card.waitFor({ timeout: 15_000 });
+    await card.locator(".powerwiki-compact-diff ins").first().waitFor({ timeout: 10_000 });
+    assert((await card.locator(".monaco-diff-editor").count()) === 0, "the card still holds a Monaco editor");
+    const added = await card.locator(".powerwiki-compact-diff ins").allInnerTexts();
+    assert(added.some((line) => line.includes("A closing line proposed")), `the added line is missing: ${added.join(" | ")}`);
+    await card.screenshot({ path: path.join(ARTIFACTS, "suggestion-card.png") });
+
+    await card.locator("button", { hasText: "View full diff" }).click();
+    const dialog = page.locator(".powerwiki-suggestion-diff-dialog");
+    await dialog.locator(".monaco-diff-editor").first().waitFor({ timeout: 30_000 });
+    await page.screenshot({ path: path.join(ARTIFACTS, "suggestion-full-diff.png") });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached", timeout: 10_000 });
+    await page.locator(".powerwiki-comments .powerwiki-sidecar-close").click();
+  });
+
+  const viewports = [
+    { width: 1366, height: 768, layout: "wide", maxHeader: 90 },
+    { width: 1024, height: 768, layout: "medium", maxHeader: 90 },
+    { width: 390, height: 844, layout: "narrow", maxHeader: 100 },
+  ];
+  try {
+    for (const viewport of viewports) {
+      await test(`at ${viewport.width}px: ${viewport.layout} layout, no sideways scroll, a compact header clear of search`, async () => {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await page.waitForSelector(`.powerwiki-shell[data-layout="${viewport.layout}"]`, { timeout: 10_000 });
+        await openPageAnyLayout(page, "Markdown-reference", "/Guides/Markdown-reference");
+        await page.waitForTimeout(500);
+        await assertLayoutSound(page, viewport);
+        await page.screenshot({ path: path.join(ARTIFACTS, `responsive-${viewport.width}.png`) });
+
+        await page.locator('[aria-label="Show comments"]').first().click();
+        const sidecar = page.locator(".powerwiki-comments");
+        await sidecar.waitFor({ timeout: 10_000 });
+        const sidecarBox = await sidecar.boundingBox();
+        const contentBox = await page.locator(".powerwiki-content").boundingBox();
+        if (viewport.layout === "narrow") {
+          assert(Math.round(sidecarBox.width) === viewport.width, `the comments sheet is ${sidecarBox.width}px wide`);
+        } else if (viewport.layout === "medium") {
+          // Overlaid, not squeezed: the page keeps its width under the drawer.
+          assert(contentBox.x + contentBox.width > sidecarBox.x + 10, "the comments drawer squeezes the page");
+        }
+        await assertNoSidewaysScroll(page);
+        await page.screenshot({ path: path.join(ARTIFACTS, `responsive-${viewport.width}-comments.png`) });
+        await page.locator(".powerwiki-comments .powerwiki-sidecar-close").click();
+        await sidecar.waitFor({ state: "detached", timeout: 10_000 });
+      });
+    }
+
+    await test("at 390px the page tree is a drawer: it opens, navigates, and closes on Escape", async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForSelector('.powerwiki-shell[data-layout="narrow"]', { timeout: 10_000 });
+      const toggle = page.locator(".powerwiki-nav-toggle");
+      assert((await toggle.getAttribute("aria-expanded")) === "false", "the drawer starts open");
+
+      await toggle.click();
+      await page.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 10_000 });
+      assert((await toggle.getAttribute("aria-expanded")) === "true", "aria-expanded did not follow");
+      await page.waitForTimeout(300);
+      const drawerBox = await page.locator(".powerwiki-nav.drawer").boundingBox();
+      assert(drawerBox.x >= 0 && drawerBox.x + drawerBox.width <= 390, `the drawer is off screen: ${JSON.stringify(drawerBox)}`);
+      await page.screenshot({ path: path.join(ARTIFACTS, "responsive-390-tree.png") });
+
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".powerwiki-nav.drawer:not(.open)", { timeout: 10_000 });
+
+      await toggle.click();
+      await page.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 10_000 });
+      await openPage(page, "Diagrams", "/Guides/Diagrams");
+      await page.waitForSelector(".powerwiki-nav.drawer:not(.open)", { timeout: 10_000 });
+      await page.waitForSelector(".markdown-preview svg", { timeout: 60_000 });
+      await assertNoSidewaysScroll(page);
+    });
+
+    await test("at 390px the AI assistants page fits without sideways scroll", async () => {
+      await clickMenuItem(page, "Use with AI assistants");
+      await page.waitForSelector(".powerwiki-ai-setup", { timeout: 15_000 });
+      await assertNoSidewaysScroll(page);
+      await page.screenshot({ path: path.join(ARTIFACTS, "responsive-390-ai-setup.png") });
+      // Back to a page, the way a reader leaves it.
+      await openPageAnyLayout(page, "Home", "/Home");
+    });
+
+    await test("at 390px search is an icon that opens a field over the header", async () => {
+      await page.locator(".powerwiki-header-search-toggle").click();
+      const input = page.locator(".powerwiki-header-search-overlay input");
+      await input.waitFor({ timeout: 10_000 });
+      await input.fill("mermaid");
+      await page.waitForSelector(".powerwiki-search-results, .powerwiki-search-note", { timeout: 15_000 });
+      await assertNoSidewaysScroll(page);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".powerwiki-header-search-overlay", { state: "detached", timeout: 10_000 });
+    });
+  } finally {
+    await page.setViewportSize({ width: 1400, height: 900 });
+  }
+}
+
+/** Opens a page from the tree, through the drawer when the tree is one. */
+async function openPageAnyLayout(page, label, expectedPath) {
+  const toggle = page.locator(".powerwiki-nav-toggle");
+  if (await toggle.count()) {
+    await toggle.click();
+    await page.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 10_000 });
+  }
+  await openPage(page, label, expectedPath);
+  if (await toggle.count()) {
+    await page.waitForSelector(".powerwiki-nav.drawer:not(.open)", { timeout: 10_000 });
+  }
+}
+
+async function assertNoSidewaysScroll(page) {
+  const [scrollWidth, clientWidth] = await page.evaluate(() => [
+    document.documentElement.scrollWidth,
+    document.documentElement.clientWidth,
+  ]);
+  assert(scrollWidth <= clientWidth, `the page scrolls sideways: ${scrollWidth}px of content in ${clientWidth}px`);
+}
+
+async function assertLayoutSound(page, viewport) {
+  await assertNoSidewaysScroll(page);
+  const header = await page.locator(".powerwiki-header").boundingBox();
+  assert(header.height <= viewport.maxHeader, `the header is ${header.height}px tall (limit ${viewport.maxHeader})`);
+
+  const title = await page.locator(".powerwiki-header-title h1").boundingBox();
+  const search = await page
+    .locator(".powerwiki-header-search, .powerwiki-header-search-toggle")
+    .first()
+    .boundingBox();
+  const overlaps =
+    title.x < search.x + search.width &&
+    search.x < title.x + title.width &&
+    title.y < search.y + search.height &&
+    search.y < title.y + title.height;
+  assert(!overlaps, `search overlaps the title: ${JSON.stringify({ search, title })}`);
+
+  if (viewport.layout === "narrow") {
+    const content = await page.locator(".powerwiki-content").boundingBox();
+    assert(content.width >= 300, `the page is only ${content.width}px wide`);
+  }
 }
 
 /** A page link in the tree, by its visible label. */

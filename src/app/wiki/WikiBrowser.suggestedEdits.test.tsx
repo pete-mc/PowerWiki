@@ -186,8 +186,10 @@ describe("suggested edits", () => {
     const card = element.querySelector(".powerwiki-suggestion-card")!;
     expect(card).not.toBeNull();
     expect(card.textContent).toContain("Improve beta");
-    expect(card.querySelector(".test-diff-original")!.textContent).toContain("beta");
-    expect(card.querySelector(".test-diff-modified")!.textContent).toContain("beta, improved");
+    // The compact diff in the card: the old line, then the new one.
+    expect(card.querySelector(".powerwiki-compact-diff-line.is-removed")!.textContent).toBe("beta");
+    expect(card.querySelector(".powerwiki-compact-diff-line.is-added")!.textContent).toBe("beta, improved");
+    expect(card.querySelector(".powerwiki-compact-diff-line.is-added mark")!.textContent).toBe(", improved");
     expect(button(card as HTMLElement, "Apply")).toBeTruthy();
     expect(button(card as HTMLElement, "Dismiss")).toBeTruthy();
     expect(element.querySelector(".powerwiki-comment-thread")!.textContent).not.toContain("pw-suggestion");

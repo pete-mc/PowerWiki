@@ -304,10 +304,16 @@ export async function openWikiPage(page, hash, options) {
   return powerWikiFrame(page, options);
 }
 
-/** Reads the extension version shown in the header, e.g. "1.1.1". */
+/**
+ * Reads the loaded extension's version, e.g. "1.1.1": from the shell's
+ * data-powerwiki-version (the version moved from the header into the page menu,
+ * AB#1977), else from the header brand an older build still shows.
+ */
 export async function readLoadedVersion(frame) {
   return frame
-    .$eval(".powerwiki-brand span", (el) => (el.textContent || "").replace(/[^0-9.]/g, ""))
+    .$eval("[data-powerwiki-version], .powerwiki-brand span", (el) =>
+      (el.getAttribute("data-powerwiki-version") || el.textContent || "").replace(/[^0-9.]/g, "")
+    )
     .catch(() => "");
 }
 

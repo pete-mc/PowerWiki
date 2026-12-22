@@ -130,3 +130,22 @@ export function CloseIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Three lines: opens the page-tree drawer in a narrow window. */
+export function MenuIcon({ className }: IconProps) {
+  return (
+    <svg {...ICON_PROPS} className={className}>
+      <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+    </svg>
+  );
+}
+
+/** A magnifier: opens the search field in a narrow window. */
+export function SearchIcon({ className }: IconProps) {
+  return (
+    <svg {...ICON_PROPS} className={className}>
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="m10.25 10.25 3.5 3.5" />
+    </svg>
+  );
+}

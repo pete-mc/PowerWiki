@@ -17,6 +17,8 @@ interface MonacoDiffViewProps {
   readonly label?: string;
   /** Called if Monaco cannot be loaded. */
   readonly onError?: (error: unknown) => void;
+  /** Side by side (the default) or inline, for a narrow window. */
+  readonly sideBySide?: boolean;
 }
 
 /**
@@ -27,7 +29,15 @@ interface MonacoDiffViewProps {
  * stored now) and suggested edits (the changed lines, before and after). It owns the diff editor's lifecycle and follows the host theme;
  * callers only say what to compare.
  */
-export function MonacoDiffView({ className, label, modified, onError, original, style }: MonacoDiffViewProps) {
+export function MonacoDiffView({
+  className,
+  label,
+  modified,
+  onError,
+  original,
+  sideBySide = true,
+  style,
+}: MonacoDiffViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const diffEditorRef = useRef<Monaco.editor.IStandaloneDiffEditor | undefined>(undefined);
   const monacoRef = useRef<typeof Monaco | undefined>(undefined);
@@ -60,11 +70,12 @@ export function MonacoDiffView({ className, label, modified, onError, original, 
           // disposed" when it recomputes against a disposed editor.
           renderGutterMenu: false,
           renderMarginRevertIcon: false,
-          renderSideBySide: true,
+          renderSideBySide: sideBySide,
           scrollBeyondLastLine: false,
           wordWrap: "on",
         });
       }
+      diffEditorRef.current.updateOptions({ renderSideBySide: sideBySide });
       monaco.editor.setTheme(themeMode === "dark" ? "vs-dark" : "vs");
 
       const oldModel = diffEditorRef.current.getModel();
@@ -79,7 +90,7 @@ export function MonacoDiffView({ className, label, modified, onError, original, 
         onErrorRef.current?.(error);
       }
     });
-  }, [modified, original, themeMode]);
+  }, [modified, original, sideBySide, themeMode]);
 
   // Dispose Monaco resources on unmount.
   useEffect(() => {

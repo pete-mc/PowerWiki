@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { suggestionExcerpts, type ParsedSuggestion } from "../../../wiki/suggestedEdit";
-import { MonacoDiffView } from "../MonacoDiffView";
+import { CompactDiffView } from "./CompactDiffView";
+import { SuggestionFullDiffDialog } from "./SuggestionFullDiffDialog";
 
 interface SuggestedChangeCardProps {
   readonly suggestion: ParsedSuggestion;
@@ -15,22 +16,18 @@ interface SuggestedChangeCardProps {
 
 /**
  * The "Suggested change" card at the top of a suggestion thread: the summary,
- * the changed lines side by side (before on the left, as suggested on the
- * right), and Apply / Dismiss for whoever can edit the page.
+ * the change as a compact unified diff, a way to open it in a full-size diff,
+ * and Apply / Dismiss for whoever can edit the page.
  *
- * Only the changed stretches and their context are compared, not the whole
- * page: the card sits in a narrow drawer, and Apply shows the full result for
- * review before anything is saved.
+ * The card sits in a narrow drawer, so it shows only the changed lines and two
+ * lines of context as plain text that wraps, rather than an editor with gutters
+ * that scrolls inside itself. Apply shows the full result for review before
+ * anything is saved.
  */
 export function SuggestedChangeCard({ onApply, onDismiss, resolved, suggestion }: SuggestedChangeCardProps) {
   const [busy, setBusy] = useState(false);
-  const [diffError, setDiffError] = useState<string>();
+  const [fullDiffOpen, setFullDiffOpen] = useState(false);
   const excerpts = useMemo(() => suggestionExcerpts(suggestion.patch), [suggestion.patch]);
-  const lineCount = Math.max(excerpts.before.split("\n").length, excerpts.after.split("\n").length);
-
-  const handleDiffError = useCallback((error: unknown) => {
-    setDiffError(error instanceof Error ? error.message : "Unable to show the change.");
-  }, []);
 
   const run = async (action?: () => Promise<void>) => {
     if (!action || busy) {
@@ -50,21 +47,18 @@ export function SuggestedChangeCard({ onApply, onDismiss, resolved, suggestion }
         <span className="powerwiki-suggestion-card-label">Suggested change</span>
         {suggestion.summary ? <span className="powerwiki-suggestion-card-summary">{suggestion.summary}</span> : null}
       </div>
-      {diffError ? (
-        <pre className="powerwiki-suggestion-card-fallback">{suggestion.diff}</pre>
-      ) : (
-        <MonacoDiffView
-          className="powerwiki-suggestion-card-diff"
-          label="Page text compared with the suggested change"
-          modified={excerpts.after}
-          onError={handleDiffError}
-          original={excerpts.before}
-          // Tall enough for the change, up to a point; the editor scrolls beyond it.
-          style={{ height: `${Math.min(18, Math.max(4, lineCount + 1)) * 19 + 8}px` }}
-        />
-      )}
-      {!resolved && (onApply || onDismiss) ? (
-        <div className="powerwiki-suggestion-card-actions">
+      <CompactDiffView label="Page text compared with the suggested change" patch={suggestion.patch} />
+      <div className="powerwiki-suggestion-card-actions">
+        <button
+          className="powerwiki-comment-action powerwiki-suggestion-card-full"
+          onClick={() => setFullDiffOpen(true)}
+          type="button"
+        >
+          View full diff
+        </button>
+        <span className="powerwiki-suggestion-card-spacer" />
+        {!resolved && (onApply || onDismiss) ? (
+          <>
           {onDismiss ? (
             <button className="powerwiki-comment-action" disabled={busy} onClick={() => void run(onDismiss)} type="button">
               Dismiss
@@ -75,7 +69,17 @@ export function SuggestedChangeCard({ onApply, onDismiss, resolved, suggestion }
               Apply
             </button>
           ) : null}
-        </div>
+          </>
+        ) : null}
+      </div>
+      {fullDiffOpen ? (
+        <SuggestionFullDiffDialog
+          after={excerpts.after}
+          before={excerpts.before}
+          diff={suggestion.diff}
+          onClose={() => setFullDiffOpen(false)}
+          summary={suggestion.summary || undefined}
+        />
       ) : null}
     </section>
   );

@@ -283,8 +283,11 @@ storage of PowerWiki's own: a suggestion is an ordinary page comment.
   change whose diff alone is larger than that is refused with a message: make
   it as an edit instead. Attachments are not used.
 - **Reviewing.** In the comments panel a suggestion shows a **Suggested change**
-  card: the summary and the changed lines side by side. **Apply** and
-  **Dismiss** are on the card; replies work as on any thread.
+  card: the summary and the change as a compact unified diff (removed lines
+  tinted red, added lines green, the changed words highlighted, two dimmed lines
+  of context). **View full diff** opens it in a large side-by-side diff (inline
+  in a narrow window). **Apply** and **Dismiss** are on the card; replies work
+  as on any thread.
 - **Applying** never saves on its own. PowerWiki merges the suggestion with the
   page as it is now (a three-way merge, as when two saves collide; see
   [Saving when someone else saved first](#saving-when-someone-else-saved-first)),
@@ -515,6 +518,25 @@ anything typed there joins the chip. The Turndown rule then writes the chip out
 as its identity and the typed words are gone. `richTextTurndown.ts` is extracted
 from the component and tested for this reason: every rule in it decides what gets
 written back to the wiki file on save.
+
+## Narrow windows and phones
+
+PowerWiki lays itself out from its own width, not the browser window's, so the
+same rules apply in an Azure DevOps tab beside its navigation, on a phone, and
+in a narrow VS Code panel:
+
+- **Wide (1100 px and up):** the page tree and the comments drawer sit beside
+  the page.
+- **Medium (760–1099 px):** the comments drawer opens over the page instead of
+  squeezing it. The tree stays beside the page and can be collapsed; PowerWiki
+  remembers that choice in the browser, like the tree's width.
+- **Narrow (under 760 px):** one column. The menu button at the start of the
+  title row opens the page tree as a drawer (choosing a page, Escape or a tap
+  outside closes it); search is an icon that opens a field over the header;
+  comments open as a full-width sheet. Wide tables, code blocks, query tables
+  and diagrams scroll inside themselves rather than scrolling the page sideways.
+
+The PowerWiki version is shown at the foot of the page menu (**⋮**).
 
 ## Theming
 

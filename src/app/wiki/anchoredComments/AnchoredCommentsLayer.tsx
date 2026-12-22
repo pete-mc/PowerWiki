@@ -76,6 +76,17 @@ export function AnchoredCommentsLayer({
   const [index, setIndex] = useState<PreviewTextIndex>();
   const [pending, setPending] = useState<{ selection: SelectionAnchor; at: Point }>();
   const [composing, setComposing] = useState(false);
+
+  // The floating controls hang left from the selection's right edge, so a
+  // selection near the start of a line in a narrow window would push them off
+  // screen. Nudge each one back inside the page view and the window.
+  useLayoutEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper || !pending) {
+      return;
+    }
+    keepFloatingControlsInView(wrapper);
+  }, [composing, pending]);
   // Read by the selection handlers, which can run from a timer scheduled
   // before the comment box opened.
   const composingRef = useRef(false);
@@ -432,4 +443,27 @@ function caretPoint(x: number, y: number): { node: Node; offset: number } | unde
 
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+const FLOATING_CONTROLS = ".powerwiki-anchored-offer, .powerwiki-anchored-suggest, .powerwiki-anchored-compose";
+const FLOATING_MARGIN = 8;
+
+/** Shifts each floating control sideways so it lies within the page view and the window. */
+export function keepFloatingControlsInView(wrapper: HTMLElement): void {
+  const frame = wrapper.getBoundingClientRect();
+  const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+  const left = Math.max(FLOATING_MARGIN, frame.left);
+  const right = Math.min(viewportWidth - FLOATING_MARGIN, frame.right || viewportWidth - FLOATING_MARGIN);
+  for (const control of Array.from(wrapper.querySelectorAll<HTMLElement>(FLOATING_CONTROLS))) {
+    control.style.marginLeft = "";
+    const box = control.getBoundingClientRect();
+    if (box.width === 0 || right <= left) {
+      continue;
+    }
+    if (box.left < left) {
+      control.style.marginLeft = `${left - box.left}px`;
+    } else if (box.right > right) {
+      control.style.marginLeft = `${Math.max(left - box.left, right - box.right)}px`;
+    }
+  }
 }

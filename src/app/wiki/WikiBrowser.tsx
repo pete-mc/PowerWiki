@@ -1,8 +1,9 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import type { HeaderMenuAction } from "../HeaderMenuAction";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { useThemeMode } from "../themeMode";
+import { useDrawerFocus } from "../layout/useDrawerFocus";
 import { MarkdownPreview, type WikiSubPage } from "../../rendering/MarkdownPreview";
 import { setTaskListItemChecked } from "../../rendering/taskListPlugin";
 import { buildAttachmentName, fileToBase64, isImageFile, type AttachmentUploadResult } from "../../wiki/attachmentUpload";
@@ -92,6 +93,11 @@ interface WikiBrowserProps {
    */
   readonly host: WikiHost;
   readonly onHeaderMenuActionsChange?: (actions: readonly HeaderMenuAction[]) => void;
+  /**
+   * Set in a narrow window, where the page tree is a slide-in drawer opened from
+   * a button in the header rather than a rail beside the page.
+   */
+  readonly navDrawer?: NavDrawerState;
   readonly onPageBylineChange?: (byline: WikiPageBylineProps | undefined) => void;
   readonly onPageTitleChange?: (title: string | undefined) => void;
   /**
@@ -101,6 +107,13 @@ interface WikiBrowserProps {
    */
   readonly searchQuery?: string;
   readonly onSearchQueryChange?: (query: string) => void;
+}
+
+export interface NavDrawerState {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  /** The header button that opens it: focus returns there on close. */
+  readonly triggerRef: RefObject<HTMLButtonElement | null>;
 }
 
 // The page-tree rail is user-resizable so long page names stay readable. The
@@ -113,6 +126,17 @@ const NAV_WIDTH_MAX = 640;
 
 function clampNavWidth(width: number): number {
   return Math.round(Math.max(NAV_WIDTH_MIN, Math.min(NAV_WIDTH_MAX, width)));
+}
+
+// Whether the rail is collapsed is the same kind of preference as its width.
+const NAV_COLLAPSED_KEY = "powerwiki:navCollapsed";
+
+function readStoredNavCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(NAV_COLLAPSED_KEY) === "true";
+  } catch {
+    return false;
+  }
 }
 
 function readStoredNavWidth(): number {
@@ -390,6 +414,7 @@ export function pagePathCandidates(rawPath: string): string[] {
 
 export function WikiBrowser({
   host,
+  navDrawer,
   onHeaderMenuActionsChange,
   onPageBylineChange,
   onPageTitleChange,
@@ -469,7 +494,7 @@ export function WikiBrowser({
   const [error, setError] = useState<string>();
   const [editMode, setEditMode] = useState<EditMode>("code");
   const [isEditing, setIsEditing] = useState(false);
-  const [navCollapsed, setNavCollapsed] = useState(false);
+  const [navCollapsed, setNavCollapsed] = useState(readStoredNavCollapsed);
   const [navWidth, setNavWidth] = useState(readStoredNavWidth);
   const [moveDialogPath, setMoveDialogPath] = useState<string | undefined>(undefined);
   const [loadState, setLoadState] = useState<LoadState>("loading");
@@ -1122,6 +1147,26 @@ export function WikiBrowser({
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", stopPointerTracking);
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(NAV_COLLAPSED_KEY, String(navCollapsed));
+    } catch {
+      // As for the width: the choice simply resets next session.
+    }
+  }, [navCollapsed]);
+
+  // The drawer: modal while open, and it closes once a page is chosen.
+  const navDrawerOpen = Boolean(navDrawer?.open);
+  const closeNavDrawer = useCallback(() => navDrawer?.onOpenChange(false), [navDrawer]);
+  useDrawerFocus({ drawerRef: navRef, onClose: closeNavDrawer, open: navDrawerOpen, triggerRef: navDrawer?.triggerRef });
+  const navDrawerPagePath = useRef(activePage?.path);
+  useEffect(() => {
+    if (navDrawerPagePath.current !== activePage?.path) {
+      navDrawerPagePath.current = activePage?.path;
+      closeNavDrawer();
+    }
+  }, [activePage?.path, closeNavDrawer]);
 
   useEffect(() => {
     try {
@@ -2967,14 +3012,36 @@ export function WikiBrowser({
         />
       ) : null}
 
+      {capabilities.pageTree && navDrawerOpen ? (
+        <div aria-hidden="true" className="powerwiki-nav-scrim" />
+      ) : null}
       {capabilities.pageTree ? (
       <aside
         aria-label="Wiki pages"
-        className={navCollapsed ? "powerwiki-nav collapsed" : "powerwiki-nav"}
+        className={
+          navDrawer
+            ? navDrawerOpen ? "powerwiki-nav drawer open" : "powerwiki-nav drawer"
+            : navCollapsed ? "powerwiki-nav collapsed" : "powerwiki-nav"
+        }
+        id="powerwiki-nav"
+        // Out of the tab order and the accessibility tree while it is slid away.
+        inert={navDrawer && !navDrawerOpen ? true : undefined}
+        // Choosing a page puts the drawer away, the current page included (that
+        // is no navigation, so the page-change effect above would not see it).
+        onClick={
+          navDrawer
+            ? (event) => {
+                if ((event.target as Element).closest(".wiki-page-tree-link")) {
+                  closeNavDrawer();
+                }
+              }
+            : undefined
+        }
         ref={navRef}
-        style={navCollapsed ? undefined : { width: `${navWidth}px` }}
+        style={navDrawer || navCollapsed ? undefined : { width: `${navWidth}px` }}
+        tabIndex={navDrawer ? -1 : undefined}
       >
-        {navCollapsed ? (
+        {navCollapsed && !navDrawer ? (
           <button
             aria-label="Expand navigation panel"
             className="powerwiki-nav-expand"
@@ -3056,24 +3123,28 @@ export function WikiBrowser({
                 <PlusIcon />
                 <span>New page</span>
               </button>
-              <button
-                aria-label="Collapse navigation panel"
-                className="powerwiki-nav-collapse"
-                onClick={() => setNavCollapsed(true)}
-                type="button"
-              >
-                <CollapsePanelIcon />
-              </button>
+              {navDrawer ? null : (
+                <button
+                  aria-label="Collapse navigation panel"
+                  className="powerwiki-nav-collapse"
+                  onClick={() => setNavCollapsed(true)}
+                  type="button"
+                >
+                  <CollapsePanelIcon />
+                </button>
+              )}
             </div>
-            <div
-              aria-label="Resize the page tree"
-              aria-orientation="vertical"
-              className="powerwiki-nav-resizer"
-              onDoubleClick={() => setNavWidth(NAV_WIDTH_DEFAULT)}
-              onPointerDown={startNavResize}
-              role="separator"
-              title="Drag to resize (double-click to reset)"
-            />
+            {navDrawer ? null : (
+              <div
+                aria-label="Resize the page tree"
+                aria-orientation="vertical"
+                className="powerwiki-nav-resizer"
+                onDoubleClick={() => setNavWidth(NAV_WIDTH_DEFAULT)}
+                onPointerDown={startNavResize}
+                role="separator"
+                title="Drag to resize (double-click to reset)"
+              />
+            )}
           </>
         )}
       </aside>

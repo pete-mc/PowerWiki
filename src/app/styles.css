@@ -44,6 +44,17 @@ body {
   --pw-danger: #d13438;
   --pw-danger-hover: rgba(209, 52, 56, 0.16);
 
+  /* Diff tints: translucent, so they read on light, dark and custom themes. */
+  --pw-diff-added: rgba(46, 160, 67, 0.16);
+  --pw-diff-added-word: rgba(46, 160, 67, 0.4);
+  --pw-diff-removed: rgba(248, 81, 73, 0.14);
+  --pw-diff-removed-word: rgba(248, 81, 73, 0.38);
+
+  /* Behind the page-tree drawer in a narrow window. */
+  --pw-scrim: rgba(0, 0, 0, 0.32);
+  /* An overlaying drawer: a shadow instead of a scrim, the page stays usable. */
+  --pw-drawer-shadow: 0 0 24px rgba(0, 0, 0, 0.24);
+
   --pw-menu-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
   --pw-dialog-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
 
@@ -64,49 +75,107 @@ body {
   height: 100%;
 }
 
+/* One title row - menu button (narrow), title, then search and the page menu -
+   with the byline and its chips on a smaller row below. The shell's own width
+   (data-layout, set by App) decides the rest. */
 .powerwiki-header {
-  align-items: flex-start;
+  align-items: center;
   border-bottom: 1px solid var(--pw-border);
-  display: flex;
-  gap: 16px;
+  box-sizing: border-box;
+  column-gap: 8px;
+  display: grid;
   grid-column: 2;
   grid-row: 1;
-  justify-content: space-between;
-  min-height: 64px;
-  padding: 12px 24px;
+  grid-template-areas: "toggle title actions" "byline byline byline";
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  padding: 8px 16px 8px 24px;
+  position: relative;
+  row-gap: 4px;
 }
 
 .powerwiki-header-title {
-  display: grid;
-  gap: 6px;
+  grid-area: title;
   min-width: 0;
 }
 
 .powerwiki-header h1 {
   font-size: 20px;
   font-weight: 600;
+  line-height: 32px;
   margin: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.powerwiki-brand {
+.powerwiki-header > .wiki-byline {
+  font-size: var(--pw-font-size-s);
+  grid-area: byline;
+}
+
+.powerwiki-nav-toggle {
+  grid-area: toggle;
+}
+
+.powerwiki-header-icon-button {
   align-items: center;
-  display: flex;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  display: inline-flex;
   flex: 0 0 auto;
-  gap: 10px;
-  text-align: right;
+  height: 32px;
+  justify-content: center;
+  padding: 0;
+  width: 32px;
 }
 
-.powerwiki-header-right-stack {
-  align-items: flex-end;
+.powerwiki-header-icon-button:hover,
+.powerwiki-header-icon-button[aria-expanded="true"] {
+  background: var(--pw-hover);
+}
+
+/* The search field over the title row, in a narrow window. */
+.powerwiki-header-search-overlay {
+  align-items: center;
+  background: var(--pw-surface);
+  box-sizing: border-box;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  gap: 4px;
+  inset: 0 0 auto 0;
+  min-height: 56px;
+  padding: 8px 8px 8px 16px;
+  position: absolute;
+  z-index: 15;
 }
 
-/* Full-text search sits under the brand. Fixed width rather than fluid: the
-   header's left column holds a page title of unpredictable length, and a
-   flexible box beside it reflowed the title on every keystroke. */
+.powerwiki-header-search-overlay .powerwiki-header-search {
+  flex: 1;
+  width: auto;
+}
+
+.powerwiki-header-menu-about {
+  align-items: center;
+  border-top: 1px solid var(--pw-border);
+  color: var(--pw-text-secondary);
+  display: flex;
+  font-size: var(--pw-font-size-s);
+  gap: 8px;
+  margin-top: 4px;
+  padding: 8px 10px 4px;
+}
+
+.powerwiki-header-menu-about img {
+  height: 16px;
+  width: 16px;
+}
+
+/* Full-text search, at the end of the title row. Fixed width rather than
+   fluid: the title beside it has an unpredictable length, and a flexible box
+   reflowed it on every keystroke. */
 .powerwiki-header-search {
   align-items: center;
   display: flex;
@@ -164,28 +233,8 @@ body {
 .powerwiki-header-right {
   align-items: center;
   display: flex;
-  flex: 0 0 auto;
   gap: 6px;
-}
-
-.powerwiki-brand img {
-  height: 32px;
-  width: 32px;
-}
-
-.powerwiki-brand strong,
-.powerwiki-brand span {
-  display: block;
-}
-
-.powerwiki-brand strong {
-  font-size: var(--pw-font-size);
-  font-weight: 600;
-}
-
-.powerwiki-brand span {
-  color: var(--pw-text-secondary);
-  font-size: var(--pw-font-size-s);
+  grid-area: actions;
 }
 
 .powerwiki-header-menu {
@@ -3122,33 +3171,10 @@ button.wiki-move-option:hover {
   padding: 12px;
 }
 
-@media (max-width: 760px) {
-  .powerwiki-header {
-    align-items: flex-start;
-    padding: 12px 16px;
-  }
-
-  .powerwiki-header-right {
-    align-items: flex-end;
-  }
-
-  /* max-width, not width, so it also caps the user's dragged inline width. */
-  .powerwiki-nav:not(.collapsed) {
-    max-width: 200px;
-    width: 200px;
-  }
-
-  .powerwiki-nav-resizer {
-    display: none;
-  }
-
-  .powerwiki-sidecar {
-    width: 260px;
-  }
-
-  .powerwiki-content {
-    padding: 16px;
-  }
+/* The page tree, header and drawers in a narrow window are laid out from the
+   app's own width (the [data-layout] rules at the end of this file); what is
+   left here is the editor, which reflows the same way at the same width. */
+@media (max-width: 759px) {
 
   /* Narrow layouts stack the split panes and let the page scroll, so the
      fill-the-height editing rules above would squash everything. */
@@ -4030,11 +4056,6 @@ button.wiki-move-option:hover {
   overflow-wrap: anywhere;
 }
 
-.powerwiki-suggestion-card-diff {
-  border: 1px solid var(--pw-border);
-  min-height: 84px;
-}
-
 .powerwiki-suggestion-card-fallback {
   font-size: 12px;
   margin: 0;
@@ -4044,10 +4065,121 @@ button.wiki-move-option:hover {
 }
 
 .powerwiki-suggestion-card-actions {
+  align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  justify-content: flex-end;
   margin-top: 6px;
+}
+
+.powerwiki-suggestion-card-spacer {
+  flex: 1;
+}
+
+/* The compact diff in the card: plain text, wrapping, no gutters. */
+.powerwiki-compact-diff {
+  border: 1px solid var(--pw-border);
+  border-radius: 4px;
+  font-family: var(--pw-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 320px;
+  overflow: auto;
+  padding: 4px 0;
+  user-select: text;
+}
+
+.powerwiki-compact-diff:focus-visible {
+  outline: 1px solid var(--pw-accent);
+}
+
+.powerwiki-compact-diff-line {
+  display: block;
+  min-height: 1.5em;
+  overflow-wrap: anywhere;
+  padding: 0 8px 0 20px;
+  position: relative;
+  text-decoration: none;
+  white-space: pre-wrap;
+}
+
+/* The sign is decoration: not selectable, so copying gives the text alone. */
+.powerwiki-compact-diff-line::before {
+  color: var(--pw-text-secondary);
+  left: 6px;
+  position: absolute;
+  user-select: none;
+}
+
+.powerwiki-compact-diff-line.is-context {
+  color: var(--pw-text-secondary);
+  opacity: 0.75;
+}
+
+.powerwiki-compact-diff-line.is-removed {
+  background: var(--pw-diff-removed);
+}
+
+.powerwiki-compact-diff-line.is-removed::before {
+  content: "-";
+}
+
+.powerwiki-compact-diff-line.is-added {
+  background: var(--pw-diff-added);
+}
+
+.powerwiki-compact-diff-line.is-added::before {
+  content: "+";
+}
+
+.powerwiki-compact-diff-word {
+  border-radius: 2px;
+  color: inherit;
+}
+
+.is-removed > .powerwiki-compact-diff-word {
+  background: var(--pw-diff-removed-word);
+}
+
+.is-added > .powerwiki-compact-diff-word {
+  background: var(--pw-diff-added-word);
+}
+
+.powerwiki-compact-diff-gap {
+  color: var(--pw-text-secondary);
+  padding: 0 8px 0 20px;
+  user-select: none;
+}
+
+.powerwiki-suggestion-diff-dialog .wiki-export-header {
+  gap: 12px;
+}
+
+.powerwiki-suggestion-diff-dialog .wiki-export-header h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.powerwiki-suggestion-diff-close {
+  background: transparent;
+  border: 1px solid var(--pw-border-strong);
+  border-radius: 4px;
+  color: var(--pw-text);
+  cursor: pointer;
+  flex: 0 0 auto;
+  font: inherit;
+  min-height: 32px;
+  padding: 4px 12px;
+}
+
+.powerwiki-suggestion-diff-close:hover {
+  background: var(--pw-hover);
+}
+
+.powerwiki-suggestion-diff-editor {
+  margin-top: 12px;
 }
 
 .wiki-editor-suggestion-banner {
@@ -4172,4 +4304,223 @@ button.wiki-move-option:hover {
   list-style: none;
   margin: 6px 0;
   padding: 0;
+}
+
+/*
+ * Layout modes (AB#1977), from the shell's own width - see src/app/layout.
+ * wide (>= 1100): tree and comments docked beside the page, as above.
+ * medium (760-1099): the comments drawer overlays the page instead of
+ *   squeezing it; the tree stays docked and collapsible.
+ * narrow (< 760): one column. The tree is a slide-in drawer, comments a
+ *   full-width sheet, and nothing may scroll the page sideways.
+ */
+.powerwiki-shell {
+  max-width: 100%;
+  position: relative;
+}
+
+.powerwiki-shell[data-layout="medium"] .powerwiki-header-search {
+  width: 200px;
+}
+
+.powerwiki-shell[data-layout="medium"] .powerwiki-sidecar,
+.powerwiki-shell[data-layout="narrow"] .powerwiki-sidecar {
+  bottom: 0;
+  box-shadow: var(--pw-drawer-shadow);
+  /* An absolute grid item's containing block is its grid area: span them all. */
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  max-width: 100%;
+  position: absolute;
+  right: 0;
+  top: 0;
+  z-index: 30;
+}
+
+/* Header, then (on the work item form) the linked-pages list, then the page. */
+.powerwiki-shell[data-layout="narrow"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: min-content auto minmax(0, 1fr);
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-header {
+  grid-column: 1;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-content,
+.powerwiki-shell[data-layout="narrow"] > .powerwiki-panel {
+  grid-column: 1;
+  grid-row: 3;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-linked-rail {
+  border-bottom: 1px solid var(--pw-border);
+  border-right: 0;
+  grid-column: 1;
+  grid-row: 2;
+  max-height: 40vh;
+  width: auto;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-header {
+  padding: 6px 8px 6px 8px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-header h1 {
+  font-size: 18px;
+  line-height: 40px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-header-title:first-child {
+  padding-left: 8px;
+}
+
+/* Touch-sized primary controls. */
+.powerwiki-shell[data-layout="narrow"] .powerwiki-header-icon-button,
+.powerwiki-shell[data-layout="narrow"] .powerwiki-header-menu-button,
+.powerwiki-shell[data-layout="narrow"] .powerwiki-sidecar-close {
+  height: 40px;
+  width: 40px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-header > .wiki-byline {
+  gap: 4px 10px;
+  padding-left: 8px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .wiki-byline-comments {
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+/* The chips keep their accessible names; in a narrow window the icon and the
+   count say enough, and the labels would push the byline onto more rows. */
+.powerwiki-shell[data-layout="narrow"] .wiki-byline-comments > span:not(.wiki-byline-comment-count),
+.powerwiki-shell[data-layout="narrow"] .wiki-byline-label {
+  border: 0;
+  clip: rect(0 0 0 0);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-content {
+  padding: 16px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .powerwiki-sidecar {
+  border-left: 0;
+  width: 100%;
+}
+
+/* The page tree as a slide-in drawer. */
+.powerwiki-nav.drawer {
+  background: var(--pw-surface);
+  bottom: 0;
+  box-shadow: var(--pw-drawer-shadow);
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  left: 0;
+  max-width: calc(100% - 48px);
+  position: absolute;
+  top: 0;
+  transform: translateX(-105%);
+  transition: transform 0.18s ease, visibility 0.18s;
+  visibility: hidden;
+  width: 320px;
+  z-index: 40;
+}
+
+.powerwiki-nav.drawer.open {
+  transform: none;
+  visibility: visible;
+}
+
+.powerwiki-nav.drawer:focus {
+  outline: none;
+}
+
+.powerwiki-nav.drawer .powerwiki-nav-tree {
+  margin-right: 0;
+}
+
+.powerwiki-nav.drawer .wiki-page-tree-link,
+.powerwiki-nav.drawer .powerwiki-new-page {
+  min-height: 40px;
+}
+
+.powerwiki-nav-scrim {
+  background: var(--pw-scrim);
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  inset: 0;
+  position: absolute;
+  z-index: 35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .powerwiki-nav.drawer {
+    transition: none;
+  }
+}
+
+/* Nothing in a page may widen the page: wide things scroll in themselves. */
+.powerwiki-shell[data-layout="narrow"] .markdown-preview {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview pre,
+.powerwiki-shell[data-layout="narrow"] .markdown-preview .mermaid-rendered,
+.powerwiki-shell[data-layout="narrow"] .markdown-preview .powerwiki-query-table {
+  max-width: 100%;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview pre code {
+  overflow-wrap: normal;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview svg {
+  height: auto;
+  max-width: 100%;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview iframe,
+.powerwiki-shell[data-layout="narrow"] .markdown-preview video {
+  max-width: 100%;
+}
+
+/* The editor toolbars scroll sideways inside themselves. */
+.powerwiki-shell[data-layout="narrow"] .wiki-editor-toolbar-actions {
+  flex-wrap: wrap;
+}
+
+/* Dialogs fit the screen. */
+.powerwiki-shell[data-layout="narrow"] .wiki-history-dialog,
+.powerwiki-shell[data-layout="narrow"] .wiki-export-dialog,
+.powerwiki-shell[data-layout="narrow"] .wiki-attachments-dialog,
+.powerwiki-shell[data-layout="narrow"] .wiki-dialog {
+  box-sizing: border-box;
+  height: auto;
+  max-height: calc(100% - 16px);
+  max-width: calc(100vw - 16px);
+  padding: 12px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .wiki-history-dialog {
+  height: calc(100% - 16px);
+}
+
+.powerwiki-shell[data-layout="narrow"] .wiki-export-overlay,
+.powerwiki-shell[data-layout="narrow"] .wiki-dialog-overlay {
+  padding: 8px;
+}
+
+.powerwiki-shell[data-layout="narrow"] .wiki-history-body {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 35%) minmax(0, 1fr);
 }

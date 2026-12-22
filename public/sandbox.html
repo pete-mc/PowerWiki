@@ -29,6 +29,9 @@
         --text-secondary-color: #b9b9b9;
         --communication-background: #4fa3e3;
       }
+      /* On html too: the app's own stylesheet makes body transparent, so the
+         host's backdrop shows through, and in Azure DevOps that is the frame. */
+      html,
       body {
         background: var(--background-color);
         color: var(--text-primary-color);
