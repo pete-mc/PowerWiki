@@ -155,8 +155,12 @@ async function main() {
           `the tree is not expanded down to the page (latency ${latency})`
         );
       }
+      // The tree is written half a second after it settles.
+      const keptTree = await page
+        .waitForFunction(() => Object.keys(localStorage).some((key) => key.startsWith("powerwiki:navigation:") && key.includes(":tree:")), undefined, { timeout: 10_000 })
+        .then(() => true, () => false);
       const kept = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("powerwiki:navigation:")));
-      assert(kept.length >= 2, `the wiki list and tree were not kept: ${kept.join(", ")}`);
+      assert(keptTree && kept.length >= 2, `the wiki list and tree were not kept: ${kept.join(", ")}`);
     });
 
     // Mermaid 13 sizes each node from its own font metrics rather than by
