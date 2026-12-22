@@ -72,13 +72,20 @@ export function browserRequestContext(page) {
     const result = await page.evaluate(
       async ({ requestUrl, requestInit }) => {
         const response = await fetch(requestUrl, { ...requestInit, credentials: "include" });
-        return { ok: response.ok, status: response.status, body: await response.text() };
+        return {
+          ok: response.ok,
+          status: response.status,
+          headers: Object.fromEntries(response.headers.entries()),
+          body: await response.text()
+        };
       },
       { requestUrl: url, requestInit: init }
     );
     return {
       ok: () => result.ok,
       status: () => result.status,
+      // Header names are lower-case, as fetch reports them (e.g. "etag").
+      headers: () => result.headers,
       json: async () => JSON.parse(result.body),
       text: async () => result.body
     };
