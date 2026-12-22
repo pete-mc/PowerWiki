@@ -79,7 +79,8 @@ const BASE_COMMANDS: readonly SlashCommand[] = [
     label: "Query table",
     detail: "Embed an Azure Boards query result",
     keywords: "board query work items",
-    insertText: "::: query-table ${1:query-id} :::",
+    // The closing ":::" must be on its own line for the built-in wiki to read it.
+    insertText: ":::query-table ${1:query-id}\n:::",
     asSnippet: true,
   },
 ];
