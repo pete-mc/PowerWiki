@@ -584,9 +584,7 @@ async function runSuite(page) {
     await page.waitForSelector(".wiki-editor-suggestion-banner", { timeout: 30_000 });
     await page.waitForSelector(".wiki-editor-shell .monaco-editor", { timeout: 60_000 });
     try {
-      await page.locator(".wiki-editor-shell .monaco-editor").first().click();
-      await page.keyboard.press("Control+Home");
-      await page.keyboard.type("Suggested: a line proposed by the e2e run.\n\n");
+      await setEditorText(page, "renaming and moving a subtree", { prefix: "Suggested: a line proposed by the e2e run.\n\n" });
       await page.locator('.wiki-editor-suggestion-banner input[aria-label="Summary of the suggestion"]').fill("Add an intro line");
       await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Submit suggestion" }).click();
       await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 30_000 });
@@ -814,6 +812,33 @@ async function checkMermaidLabelsAtScale(scale) {
 }
 
 /**
+ * Replaces the text of the Monaco model that holds `marker`. Typing into
+ * Monaco was flaky (keystrokes landed before the cursor was placed, or were
+ * cut short), so the model is set directly, as tools/pw/verify.mjs does.
+ */
+async function setEditorText(page, marker, { prefix = "", suffix = "" }) {
+  await page.waitForFunction(
+    (needle) => (window.monaco?.editor?.getModels() ?? []).some((model) => model.getValue().includes(needle)),
+    marker,
+    { timeout: 60_000 }
+  );
+  const expected = await page.evaluate(
+    ({ needle, before, after }) => {
+      const model = window.monaco.editor.getModels().find((candidate) => candidate.getValue().includes(needle));
+      const next = `${before}${model.getValue()}${after}`;
+      model.setValue(next);
+      return next;
+    },
+    { needle: marker, before: prefix, after: suffix }
+  );
+  await page.waitForFunction(
+    (value) => (window.monaco?.editor?.getModels() ?? []).some((model) => model.getValue() === value),
+    expected,
+    { timeout: 10_000 }
+  );
+}
+
+/**
  * Selects the first occurrence of `text` in the page view and releases the
  * mouse there, which is what offers the "Comment" button.
  */
@@ -853,9 +878,7 @@ async function runResponsiveSuite(page) {
     await page.locator(".powerwiki-anchored-suggest").click({ timeout: 10_000 });
     await page.waitForSelector(".wiki-editor-shell .monaco-editor", { timeout: 60_000 });
     try {
-      await page.locator(".wiki-editor-shell .monaco-editor").first().click();
-      await page.keyboard.press("Control+End");
-      await page.keyboard.type("\nA closing line proposed for the responsive check.");
+      await setEditorText(page, "easy to exercise", { suffix: "\nA closing line proposed for the responsive check." });
       await page.locator('.wiki-editor-suggestion-banner input[aria-label="Summary of the suggestion"]').fill("Responsive card");
       await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Submit suggestion" }).click();
       await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 30_000 });
