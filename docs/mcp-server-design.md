@@ -279,7 +279,13 @@ render worker.
   configuration and the skills, installable from GitHub.
 - **Claude apps:** each skill as an uploadable zip; Team and Enterprise owners
   can provision them for the whole organisation.
-- **Clients without skills (ChatGPT, others):** the same guidance is exposed as
+- **OpenAI Codex** (CLI, IDE extension, desktop app) reads the same `SKILL.md`
+  format from `~/.agents/skills` or a repository's `.agents/skills`:
+  `install-skills --for codex` puts them there, and `codex mcp add` registers
+  the server. This is the supported route for OpenAI users; ChatGPT on the web
+  reaches only remote MCP servers and takes skills as uploads on business
+  plans, so it is out of scope.
+- **Clients without skills (others):** the same guidance is exposed as
   MCP **prompts** (`powerwiki:add-drawio-diagram`, ...) and the conventions go in
   the server's `instructions`.
 - **Claude Desktop extension (`.mcpb`):** a later, optional package for one-click
