@@ -16,7 +16,17 @@ export interface WorkItemTreeSpec {
   readonly types: readonly string[];
   /** Leaves out Completed and Removed items, unless they lead to items still open. */
   readonly hideDone: boolean;
+  /** Which way the diagram grows; undefined means `auto`. */
+  readonly direction?: TreeDirection;
+  /** Diagram or indented list; undefined lets the reader's screen decide (a list on a phone). */
+  readonly layout?: TreeLayout;
 }
+
+/** `down` draws children under their parent, `right` beside it (siblings stack vertically). */
+export type TreeDirection = "auto" | "down" | "right";
+export type TreeLayout = "diagram" | "list";
+const DIRECTIONS: readonly TreeDirection[] = ["auto", "down", "right"];
+const LAYOUTS: readonly TreeLayout[] = ["diagram", "list"];
 
 /** The Azure Boards state categories. */
 export type StateCategory = "Proposed" | "InProgress" | "Resolved" | "Completed" | "Removed";
@@ -30,6 +40,8 @@ export interface WorkItemTreeItem {
   readonly category?: string;
   /** The state's colour as Azure Boards gives it ("RRGGBB" or "#RRGGBB"). */
   readonly color?: string;
+  /** The work item type's colour, as Azure Boards gives it. */
+  readonly typeColor?: string;
   readonly project?: string;
 }
 
@@ -63,9 +75,12 @@ export const MAX_TREE_CHILDREN = 25;
 /** Work items drawn in one diagram. */
 export const MAX_TREE_NODES = 150;
 
-const KNOWN_PARAMETERS = new Set(["depth", "types", "hidedone"]);
+const KNOWN_PARAMETERS = new Set(["depth", "types", "hidedone", "direction", "layout"]);
 const MAX_TYPE_NAME_LENGTH = 64;
 const MAX_TITLE_LENGTH = 48;
+/** Left-to-right boxes wrap the title instead: this many characters a line, at most three lines. */
+const LR_TITLE_LINE = 30;
+const LR_MAX_TITLE_LENGTH = 84;
 const MAX_HEADING_LENGTH = 40;
 const DONE_CATEGORIES = new Set(["completed", "removed"]);
 const MAX_WORK_ITEM_ID = 2_147_483_647;
@@ -73,7 +88,8 @@ const MAX_WORK_ITEM_ID = 2_147_483_647;
 /**
  * Parses everything after `workitem-tree` on the directive line: the work item
  * id, then `depth=N`, `types=A,B` (quote names with spaces) and the bare flag
- * `hideDone`. Unknown or invalid parameters are reported, not ignored.
+ * `hideDone`, `direction=auto|down|right` and `layout=diagram|list`. Unknown
+ * or invalid parameters are reported, not ignored.
  */
 export function parseWorkItemTreeArgs(text: string): WorkItemTreeParseResult {
   const tokens = tokenizeDirectiveArgs(text.trim());
@@ -90,6 +106,8 @@ export function parseWorkItemTreeArgs(text: string): WorkItemTreeParseResult {
   let depth = DEFAULT_TREE_DEPTH;
   let types: string[] = [];
   let hideDone = false;
+  let direction: TreeDirection | undefined;
+  let layout: TreeLayout | undefined;
   const seen = new Set<string>();
 
   for (const token of rest) {
@@ -97,12 +115,12 @@ export function parseWorkItemTreeArgs(text: string): WorkItemTreeParseResult {
     if (token.key === undefined) {
       key = token.value.toLowerCase();
       if (key !== "hidedone") {
-        return { ok: false, error: `Unexpected "${token.value}". Use depth=N, types=A,B or hideDone.` };
+        return { ok: false, error: `Unexpected "${token.value}". Use depth=N, types=A,B, hideDone, direction=… or layout=….` };
       }
     } else {
       key = token.key.toLowerCase();
       if (!KNOWN_PARAMETERS.has(key)) {
-        return { ok: false, error: `Unknown parameter "${token.key}". Use depth, types or hideDone.` };
+        return { ok: false, error: `Unknown parameter "${token.key}". Use depth, types, hideDone, direction or layout.` };
       }
     }
     if (seen.has(key)) {
@@ -139,10 +157,37 @@ export function parseWorkItemTreeArgs(text: string): WorkItemTreeParseResult {
         hideDone = value === "true";
         break;
       }
+      case "direction": {
+        direction = parseTreeDirection(token.value);
+        if (!direction) {
+          return { ok: false, error: "direction must be auto, down or right." };
+        }
+        break;
+      }
+      case "layout": {
+        layout = parseTreeLayout(token.value);
+        if (!layout) {
+          return { ok: false, error: "layout must be diagram or list." };
+        }
+        break;
+      }
     }
   }
 
-  return { ok: true, spec: { rootId, depth, types, hideDone } };
+  return {
+    ok: true,
+    spec: { rootId, depth, types, hideDone, ...(direction ? { direction } : {}), ...(layout ? { layout } : {}) },
+  };
+}
+
+export function parseTreeDirection(value: string): TreeDirection | undefined {
+  const lower = value.trim().toLowerCase();
+  return DIRECTIONS.find((direction) => direction === lower);
+}
+
+export function parseTreeLayout(value: string): TreeLayout | undefined {
+  const lower = value.trim().toLowerCase();
+  return LAYOUTS.find((layout) => layout === lower);
 }
 
 /** A positive work item id, written as `123` or `#123`. */
@@ -216,9 +261,164 @@ function childrenByParent(links: readonly WorkItemTreeLink[]): Map<number, numbe
   return children;
 }
 
+/** One work item as drawn or listed, with the children drawn under it. */
+export interface DrawnTreeNode {
+  readonly item: WorkItemTreeItem;
+  readonly children: readonly DrawnTreeNode[];
+  /** Kept children left out by the per-item cap, shown as one "+N more". */
+  readonly more: number;
+}
+
+/** The part of a tree that is shown, as a diagram or a list. */
+export interface DrawnWorkItemTree {
+  /** Undefined when the root itself cannot be read. */
+  readonly root?: DrawnTreeNode;
+  /** Every drawn node, breadth first (root first). */
+  readonly order: readonly DrawnTreeNode[];
+  /** Work items drawn. */
+  readonly shown: number;
+  /** Work items that matched (after filtering) within the depth, drawn or not. */
+  readonly matched: number;
+  /** Ids in the tree the reader cannot see (no permission, or deleted), plus their subtrees. */
+  readonly hidden: number;
+  /** Work items left out by `types` or `hideDone`. */
+  readonly filtered: number;
+}
+
+/**
+ * Trims, filters and caps a tree to what is shown. Both the diagram and the
+ * list are built from this, so they always show the same work items.
+ */
+export function buildDrawnTree(spec: WorkItemTreeSpec, data: WorkItemTreeData): DrawnWorkItemTree {
+  const { ids, links } = trimTreeToDepth(spec.rootId, data.links, spec.depth);
+  const items = new Map(data.items.map((item) => [item.id, item]));
+  const children = childrenByParent(links);
+  const rootItem = items.get(spec.rootId);
+
+  // An id the reader cannot read hides its whole subtree: its children could
+  // not be drawn in the right place.
+  const visible = new Set<number>();
+  const visit = (id: number) => {
+    if (!items.has(id)) {
+      return;
+    }
+    visible.add(id);
+    for (const child of children.get(id) ?? []) {
+      visit(child);
+    }
+  };
+  visit(spec.rootId);
+  const hidden = ids.length - visible.size;
+
+  if (!rootItem) {
+    return { order: [], shown: 0, matched: 0, hidden, filtered: 0 };
+  }
+
+  const wanted = new Set(spec.types.map((type) => type.toLowerCase()));
+  const passes = (item: WorkItemTreeItem) =>
+    (wanted.size === 0 || wanted.has((item.type ?? "").toLowerCase())) &&
+    !(spec.hideDone && DONE_CATEGORIES.has((item.category ?? "").toLowerCase()));
+
+  // Keep an item that passes the filters, or one that leads to such an item,
+  // so a closed Feature with open Stories under it still connects them.
+  const kept = new Set<number>();
+  const keep = (id: number): boolean => {
+    let any = false;
+    for (const child of children.get(id) ?? []) {
+      if (visible.has(child) && keep(child)) {
+        any = true;
+      }
+    }
+    if (any || id === spec.rootId || passes(items.get(id)!)) {
+      kept.add(id);
+      return true;
+    }
+    return false;
+  };
+  keep(spec.rootId);
+  const filtered = visible.size - kept.size;
+
+  // Breadth first, so a cap cuts the deepest levels rather than one branch.
+  type MutableNode = { item: WorkItemTreeItem; children: MutableNode[]; more: number };
+  const root: MutableNode = { item: rootItem, children: [], more: 0 };
+  const order: MutableNode[] = [root];
+  const queue: MutableNode[] = [root];
+
+  while (queue.length > 0) {
+    const parent = queue.shift()!;
+    const keptChildren = (children.get(parent.item.id) ?? []).filter((child) => kept.has(child));
+    for (const child of keptChildren) {
+      if (parent.children.length >= MAX_TREE_CHILDREN || order.length >= MAX_TREE_NODES) {
+        break;
+      }
+      const node: MutableNode = { item: items.get(child)!, children: [], more: 0 };
+      parent.children.push(node);
+      order.push(node);
+      queue.push(node);
+    }
+    parent.more = keptChildren.length - parent.children.length;
+  }
+
+  return { root, order, shown: order.length, matched: kept.size, hidden, filtered };
+}
+
+/** Boxes a top-down level can hold before `auto` turns the tree on its side. */
+export const AUTO_MAX_CHILDREN = 6;
+/** Rough width of one top-down box and its gap, in CSS pixels at full size. */
+export const TOP_DOWN_BOX_WIDTH = 180;
+/**
+ * Widest top-down diagram `auto` keeps: 1.5 times a 900 px page column, the
+ * most a diagram can shrink to fit before its labels stop being readable.
+ */
+export const AUTO_MAX_TOP_DOWN_WIDTH = 1350;
+
+export interface TreeShape {
+  /** Most boxes in one level (a "+N more" box counts as one). */
+  readonly widestLevel: number;
+  /** Most boxes under one parent (a "+N more" box counts as one). */
+  readonly mostChildren: number;
+}
+
+/** How wide and bushy a drawn tree is, for choosing its direction. */
+export function treeShape(tree: DrawnWorkItemTree): TreeShape {
+  let widestLevel = tree.root ? 1 : 0;
+  let mostChildren = 0;
+  let level: readonly DrawnTreeNode[] = tree.root ? [tree.root] : [];
+  while (level.length > 0) {
+    let width = 0;
+    const next: DrawnTreeNode[] = [];
+    for (const node of level) {
+      const boxes = node.children.length + (node.more > 0 ? 1 : 0);
+      mostChildren = Math.max(mostChildren, boxes);
+      width += boxes;
+      next.push(...node.children);
+    }
+    widestLevel = Math.max(widestLevel, width);
+    level = next;
+  }
+  return { widestLevel, mostChildren };
+}
+
+/**
+ * The direction `auto` draws in: on its side (`right`) when one parent has
+ * more than {@link AUTO_MAX_CHILDREN} children, or when the widest level drawn
+ * top-down would be wider than {@link AUTO_MAX_TOP_DOWN_WIDTH}; otherwise
+ * `down`. An explicit `down` or `right` is kept.
+ */
+export function chooseTreeDirection(requested: TreeDirection | undefined, shape: TreeShape): "down" | "right" {
+  if (requested === "down" || requested === "right") {
+    return requested;
+  }
+  return shape.mostChildren > AUTO_MAX_CHILDREN || shape.widestLevel * TOP_DOWN_BOX_WIDTH > AUTO_MAX_TOP_DOWN_WIDTH
+    ? "right"
+    : "down";
+}
+
 export interface WorkItemTreeDiagram {
   /** Mermaid source, or "" when the root itself cannot be shown. */
   readonly source: string;
+  /** The direction drawn. */
+  readonly direction: "down" | "right";
   /** Work items drawn. */
   readonly shown: number;
   /** Work items that matched (after filtering) within the depth, drawn or not. */
@@ -229,6 +429,8 @@ export interface WorkItemTreeDiagram {
   readonly filtered: number;
   /** The root item, when it could be read. */
   readonly root?: WorkItemTreeItem;
+  /** What the diagram draws, for the list view. */
+  readonly tree: DrawnWorkItemTree;
 }
 
 /** Mermaid node id for a work item; MarkdownPreview maps it back to the id for clicks. */
@@ -264,108 +466,100 @@ const DEFAULT_CATEGORY_COLORS: Readonly<Record<StateCategory, string>> = {
  * spec and data always give the same source, so a re-render is a no-op.
  */
 export function toWorkItemTreeDiagram(spec: WorkItemTreeSpec, data: WorkItemTreeData): WorkItemTreeDiagram {
-  const { ids, links } = trimTreeToDepth(spec.rootId, data.links, spec.depth);
-  const items = new Map(data.items.map((item) => [item.id, item]));
-  const children = childrenByParent(links);
-  const root = items.get(spec.rootId);
-
-  // An id the reader cannot read hides its whole subtree: its children could
-  // not be drawn in the right place.
-  const visible = new Set<number>();
-  const visit = (id: number) => {
-    if (!items.has(id)) {
-      return;
-    }
-    visible.add(id);
-    for (const child of children.get(id) ?? []) {
-      visit(child);
-    }
-  };
-  visit(spec.rootId);
-  const hidden = ids.length - visible.size;
-
-  if (!root) {
-    return { source: "", shown: 0, matched: 0, hidden, filtered: 0 };
+  const tree = buildDrawnTree(spec, data);
+  const direction = chooseTreeDirection(spec.direction, treeShape(tree));
+  const counts = { shown: tree.shown, matched: tree.matched, hidden: tree.hidden, filtered: tree.filtered };
+  if (!tree.root) {
+    return { source: "", direction, ...counts, tree };
   }
 
-  const wanted = new Set(spec.types.map((type) => type.toLowerCase()));
-  const passes = (item: WorkItemTreeItem) =>
-    (wanted.size === 0 || wanted.has((item.type ?? "").toLowerCase())) &&
-    !(spec.hideDone && DONE_CATEGORIES.has((item.category ?? "").toLowerCase()));
-
-  // Keep an item that passes the filters, or one that leads to such an item,
-  // so a closed Feature with open Stories under it still connects them.
-  const kept = new Set<number>();
-  const keep = (id: number): boolean => {
-    let any = false;
-    for (const child of children.get(id) ?? []) {
-      if (visible.has(child) && keep(child)) {
-        any = true;
-      }
-    }
-    if (any || id === spec.rootId || passes(items.get(id)!)) {
-      kept.add(id);
-      return true;
-    }
-    return false;
-  };
-  keep(spec.rootId);
-  const filtered = visible.size - kept.size;
-
-  // Breadth first, so a cap cuts the deepest levels rather than one branch.
-  const nodeLines: string[] = [];
+  const nodeLines = [nodeLine(tree.root.item, data.project, direction)];
   const edgeLines: string[] = [];
-  const drawn: WorkItemTreeItem[] = [];
   const moreNodes: string[] = [];
-  const queue = [spec.rootId];
-  drawn.push(root);
-  nodeLines.push(nodeLine(root, data.project));
-
-  while (queue.length > 0) {
-    const parent = queue.shift()!;
-    const keptChildren = (children.get(parent) ?? []).filter((child) => kept.has(child));
-    let drawnChildren = 0;
-    for (const child of keptChildren) {
-      if (drawnChildren >= MAX_TREE_CHILDREN || drawn.length >= MAX_TREE_NODES) {
-        break;
-      }
-      const item = items.get(child)!;
-      drawn.push(item);
-      nodeLines.push(nodeLine(item, data.project));
-      edgeLines.push(`    ${treeNodeId(parent)} --> ${treeNodeId(child)}`);
-      queue.push(child);
-      drawnChildren += 1;
+  for (const parent of tree.order) {
+    const parentId = treeNodeId(parent.item.id);
+    for (const child of parent.children) {
+      nodeLines.push(nodeLine(child.item, data.project, direction));
+      edgeLines.push(`    ${parentId} --> ${treeNodeId(child.item.id)}`);
     }
-    const rest = keptChildren.length - drawnChildren;
-    if (rest > 0) {
-      const moreId = `more${parent}`;
+    if (parent.more > 0) {
+      const moreId = `more${parent.item.id}`;
       moreNodes.push(moreId);
-      nodeLines.push(`    ${moreId}(["+${rest} more"])`);
-      edgeLines.push(`    ${treeNodeId(parent)} -.-> ${moreId}`);
+      nodeLines.push(`    ${moreId}(["+${parent.more} more"])`);
+      edgeLines.push(`    ${parentId} -.-> ${moreId}`);
     }
   }
 
-  const lines = ["flowchart TB", ...nodeLines, ...edgeLines, ...classLines(drawn)];
+  const header = direction === "right" ? "flowchart LR" : "flowchart TB";
+  const lines = [header, ...nodeLines, ...edgeLines, ...classLines(tree.order.map((node) => node.item))];
   if (moreNodes.length > 0) {
     lines.push("    classDef pwMore stroke-dasharray:4 3");
     lines.push(`    class ${moreNodes.join(",")} pwMore`);
   }
 
-  return { source: lines.join("\n"), shown: drawn.length, matched: kept.size, hidden, filtered, root };
+  return { source: lines.join("\n"), direction, ...counts, root: tree.root.item, tree };
 }
 
-function nodeLine(item: WorkItemTreeItem, project: string | undefined): string {
-  return `    ${treeNodeId(item.id)}["${nodeLabel(item, project)}"]`;
+function nodeLine(item: WorkItemTreeItem, project: string | undefined, direction: "down" | "right"): string {
+  return `    ${treeNodeId(item.id)}["${nodeLabel(item, project, direction)}"]`;
 }
 
-/** `Type #id` (with the project when it is not the page's), then the clipped title. */
-function nodeLabel(item: WorkItemTreeItem, project: string | undefined): string {
-  const otherProject = item.project && project && item.project.toLowerCase() !== project.toLowerCase()
-    ? ` · ${item.project}`
-    : "";
-  const heading = treeText(`${item.type || "Work item"} #${item.id}${otherProject}`, MAX_HEADING_LENGTH);
-  const title = item.title ? treeText(item.title, MAX_TITLE_LENGTH) : "";
-  return title ? `${heading}<br>${title}` : heading;
+/**
+ * `Type #id` (with the project when it is not the page's), then the title:
+ * clipped to one line top-down, wrapped onto up to three lines left-to-right,
+ * where boxes stack and width is what is scarce.
+ */
+function nodeLabel(item: WorkItemTreeItem, project: string | undefined, direction: "down" | "right"): string {
+  const heading = treeText(treeHeading(item, project), MAX_HEADING_LENGTH);
+  if (!item.title) {
+    return heading;
+  }
+  if (direction === "down") {
+    return `${heading}<br>${treeText(item.title, MAX_TITLE_LENGTH)}`;
+  }
+  const lines = wrapText(mermaidString(item.title, LR_MAX_TITLE_LENGTH), LR_TITLE_LINE);
+  return [heading, ...lines.map((line) => line.replace(/</g, "#lt;").replace(/>/g, "#gt;"))].join("<br>");
+}
+
+/** `Type #id`, with ` · Project` for a work item from another project. */
+export function treeHeading(item: WorkItemTreeItem, project: string | undefined): string {
+  const other = otherProjectName(item, project);
+  return `${item.type || "Work item"} #${item.id}${other ? ` · ${other}` : ""}`;
+}
+
+/** The work item's project when it is not the page's own, otherwise undefined. */
+export function otherProjectName(item: WorkItemTreeItem, project: string | undefined): string | undefined {
+  return item.project && project && item.project.toLowerCase() !== project.toLowerCase() ? item.project : undefined;
+}
+
+/** Word-wraps text at `width` characters; a word longer than a line is split. */
+export function wrapText(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    let rest = word;
+    while (rest.length > width) {
+      if (line) {
+        lines.push(line);
+        line = "";
+      }
+      lines.push(rest.slice(0, width));
+      rest = rest.slice(width);
+    }
+    if (!rest) {
+      continue;
+    }
+    if (line && line.length + 1 + rest.length > width) {
+      lines.push(line);
+      line = rest;
+    } else {
+      line = line ? `${line} ${rest}` : rest;
+    }
+  }
+  if (line) {
+    lines.push(line);
+  }
+  return lines;
 }
 
 /**
@@ -416,6 +610,15 @@ export function toStateCategory(value: string | undefined): StateCategory | unde
   return (Object.keys(CATEGORY_CLASSES) as StateCategory[]).find((category) => category.toLowerCase() === lower);
 }
 
+/**
+ * The colour a work item's state is shown in ("rrggbb"): the state's own, or
+ * Azure Boards' default for its category; undefined when neither is known.
+ */
+export function stateColor(item: WorkItemTreeItem): string | undefined {
+  const category = toStateCategory(item.category);
+  return normalizeColor(item.color) ?? (category ? DEFAULT_CATEGORY_COLORS[category] : undefined);
+}
+
 /** "RRGGBB" in lower case, or undefined for anything that is not a plain hex colour. */
 export function normalizeColor(value: string | undefined): string | undefined {
   const match = /^#?([0-9a-f]{6})$/i.exec((value ?? "").trim());
@@ -423,13 +626,20 @@ export function normalizeColor(value: string | undefined): string | undefined {
 }
 
 /** Plain summary of what the diagram shows, shown under it. */
-export function describeWorkItemTree(spec: WorkItemTreeSpec, diagram: WorkItemTreeDiagram, data: WorkItemTreeData): string {
+export function describeWorkItemTree(
+  spec: WorkItemTreeSpec,
+  diagram: Pick<WorkItemTreeDiagram, "shown" | "matched" | "filtered" | "hidden">,
+  data: WorkItemTreeData,
+  view: TreeLayout = "diagram"
+): string {
   const parts = [
     `${diagram.shown} work item${diagram.shown === 1 ? "" : "s"}, ${spec.depth} level${spec.depth === 1 ? "" : "s"} of children.`,
   ];
   if (diagram.matched > diagram.shown) {
     parts.push(
-      `The tree is larger than one diagram shows: ${diagram.shown} of ${diagram.matched} work items are drawn, at most ${MAX_TREE_CHILDREN} under each item.`
+      view === "list"
+        ? `The tree is larger than one list shows: ${diagram.shown} of ${diagram.matched} work items are listed, at most ${MAX_TREE_CHILDREN} under each item.`
+        : `The tree is larger than one diagram shows: ${diagram.shown} of ${diagram.matched} work items are drawn, at most ${MAX_TREE_CHILDREN} under each item.`
     );
   }
   if (diagram.filtered > 0) {

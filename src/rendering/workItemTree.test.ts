@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AUTO_MAX_CHILDREN,
+  buildDrawnTree,
+  chooseTreeDirection,
   describeWorkItemTree,
+  stateColor,
+  treeShape,
+  wrapText,
   MAX_TREE_CHILDREN,
   MAX_TREE_NODES,
   parseWorkItemTreeArgs,
@@ -77,6 +83,10 @@ describe("parseWorkItemTreeArgs", () => {
     ["5 depth", 'Unexpected "depth"'],
     ["5 hideDone hideDone", "is given twice"],
     ["5 hideDone=yes", "hideDone is a flag"],
+    ["5 direction=up", "direction must be auto, down or right"],
+    ["5 direction", 'Unexpected "direction"'],
+    ["5 layout=grid", "layout must be diagram or list"],
+    ["5 layout=list layout=diagram", "is given twice"],
     ["5 types=", "has no value"],
     ['5 types=","', "at least one work item type"],
     ['5 types="<img>"', "is not a work item type name"],
@@ -85,6 +95,91 @@ describe("parseWorkItemTreeArgs", () => {
     const result = parseWorkItemTreeArgs(text);
     expect(result.ok).toBe(false);
     expect(result.ok ? "" : result.error).toContain(message);
+  });
+});
+
+describe("direction and layout parameters", () => {
+  it("reads them case-insensitively and leaves them out when not given", () => {
+    expect(parseWorkItemTreeArgs("5 direction=RIGHT layout=List")).toEqual({
+      ok: true,
+      spec: { rootId: 5, depth: 2, types: [], hideDone: false, direction: "right", layout: "list" },
+    });
+    const plain = parseWorkItemTreeArgs("5");
+    expect(plain.ok && "direction" in plain.spec).toBe(false);
+    expect(plain.ok && "layout" in plain.spec).toBe(false);
+    expect(parseWorkItemTreeArgs("5 direction=auto layout=diagram")).toMatchObject({
+      ok: true,
+      spec: { direction: "auto", layout: "diagram" },
+    });
+  });
+});
+
+/** A root with `count` children, each with `grandchildren` children. */
+function bush(count: number, grandchildren = 0): WorkItemTreeData {
+  const links: { parent: number; child: number }[] = [];
+  const items = [item(1, "Epic", "InProgress", { color: "007acc" })];
+  for (let index = 0; index < count; index += 1) {
+    const id = 10 + index;
+    links.push({ parent: 1, child: id });
+    items.push(item(id, "Feature", "Proposed"));
+    for (let grandchild = 0; grandchild < grandchildren; grandchild += 1) {
+      const childId = 100 + index * 10 + grandchild;
+      links.push({ parent: id, child: childId });
+      items.push(item(childId, "User Story", "Proposed"));
+    }
+  }
+  return { rootId: 1, project: "PowerWiki", links, items };
+}
+
+describe("chooseTreeDirection", () => {
+  it.each([
+    // [mostChildren, widestLevel, expected]
+    [1, 1, "down"],
+    [AUTO_MAX_CHILDREN, AUTO_MAX_CHILDREN, "down"],
+    [AUTO_MAX_CHILDREN + 1, AUTO_MAX_CHILDREN + 1, "right"],
+    // Four parents of four: no parent is bushy, but 16 boxes in a row are too wide.
+    [4, 16, "right"],
+    [4, 7, "down"],
+    [3, 8, "right"],
+  ] as const)("auto with %i children under one parent and %i in the widest level is %s", (mostChildren, widestLevel, expected) => {
+    expect(chooseTreeDirection(undefined, { mostChildren, widestLevel })).toBe(expected);
+    expect(chooseTreeDirection("auto", { mostChildren, widestLevel })).toBe(expected);
+  });
+
+  it("keeps an explicit direction", () => {
+    expect(chooseTreeDirection("down", { mostChildren: 30, widestLevel: 30 })).toBe("down");
+    expect(chooseTreeDirection("right", { mostChildren: 1, widestLevel: 1 })).toBe("right");
+  });
+
+  it("measures the drawn tree, counting a '+N more' box as one", () => {
+    expect(treeShape(buildDrawnTree(spec(), DATA))).toEqual({ widestLevel: 3, mostChildren: 2 });
+    expect(treeShape(buildDrawnTree(spec(), bush(MAX_TREE_CHILDREN + 4)))).toEqual({
+      widestLevel: MAX_TREE_CHILDREN + 1,
+      mostChildren: MAX_TREE_CHILDREN + 1,
+    });
+    expect(treeShape(buildDrawnTree(spec(), bush(3, 3)))).toEqual({ widestLevel: 9, mostChildren: 3 });
+  });
+
+  it("draws a six-child tree top-down and a seven-child tree left to right", () => {
+    expect(toWorkItemTreeDiagram(spec({ depth: 1 }), bush(6)).source).toMatch(/^flowchart TB\n/);
+    const wide = toWorkItemTreeDiagram(spec({ depth: 1 }), bush(7));
+    expect(wide.direction).toBe("right");
+    expect(wide.source).toMatch(/^flowchart LR\n/);
+    expect(toWorkItemTreeDiagram(spec({ depth: 1, direction: "down" }), bush(7)).source).toMatch(/^flowchart TB\n/);
+    expect(toWorkItemTreeDiagram(spec({ direction: "right" }), DATA).source).toMatch(/^flowchart LR\n/);
+  });
+});
+
+describe("wrapText", () => {
+  it("wraps at word boundaries and splits a word longer than a line", () => {
+    expect(wrapText("Make the work item tree readable on a phone", 16)).toEqual([
+      "Make the work",
+      "item tree",
+      "readable on a",
+      "phone",
+    ]);
+    expect(wrapText("a supercalifragilistic b", 8)).toEqual(["a", "supercal", "ifragili", "stic b"]);
+    expect(wrapText("   ", 8)).toEqual([]);
   });
 });
 
@@ -145,6 +240,35 @@ describe("toWorkItemTreeDiagram", () => {
     );
     expect(diagram).toMatchObject({ shown: 6, matched: 6, hidden: 0, filtered: 0 });
     expect(describeWorkItemTree(spec(), diagram, DATA)).toBe("6 work items, 2 levels of children.");
+  });
+
+  it("generates the left-to-right flowchart with wrapped titles (fixture)", () => {
+    const data: WorkItemTreeData = {
+      ...DATA,
+      items: DATA.items.map((entry) =>
+        entry.id === 2 ? { ...entry, title: "Readable layout for wide work item trees and <phones>" } : entry
+      ),
+    };
+    const diagram = toWorkItemTreeDiagram(spec({ direction: "right" }), data);
+    expect(diagram.source.split("\n").slice(0, 4)).toEqual([
+      "flowchart LR",
+      '    wi1["Epic #1<br>Epic 1"]',
+      '    wi2["Feature #2<br>Readable layout for wide work<br>item trees and #lt;phones#gt;"]',
+      '    wi3["Feature #3<br>Feature 3"]',
+    ]);
+    // The rest (edges and classes) is the same as top-down.
+    expect(diagram.source.split("\n").slice(7)).toEqual(toWorkItemTreeDiagram(spec(), DATA).source.split("\n").slice(7));
+  });
+
+  it("clips a left-to-right title to three lines", () => {
+    const data: WorkItemTreeData = {
+      rootId: 1,
+      links: [],
+      items: [item(1, "Epic", "Proposed", { title: "word ".repeat(60) })],
+    };
+    const label = /wi1\["(.*)"\]/.exec(toWorkItemTreeDiagram(spec({ direction: "right" }), data).source)![1];
+    expect(label.split("<br>").length).toBeLessThanOrEqual(4);
+    expect(label.split("<br>").every((line) => line.length <= 30)).toBe(true);
   });
 
   it("hideDone drops finished items but keeps a done parent of open work", () => {
@@ -266,6 +390,14 @@ describe("toWorkItemTreeDiagram", () => {
 
   it("clips long titles", () => {
     expect(treeText("x".repeat(100), 48)).toBe(`${"x".repeat(47)}…`);
+  });
+});
+
+describe("stateColor", () => {
+  it("uses the state's colour, else the category default, else nothing", () => {
+    expect(stateColor({ id: 1, category: "InProgress", color: "#ABCDEF" })).toBe("abcdef");
+    expect(stateColor({ id: 1, category: "Completed", color: "red" })).toBe("339933");
+    expect(stateColor({ id: 1 })).toBeUndefined();
   });
 });
 

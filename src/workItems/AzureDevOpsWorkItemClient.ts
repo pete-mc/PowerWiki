@@ -323,12 +323,16 @@ export class AzureDevOpsWorkItemClient {
       workItems.push(...batch.filter((workItem): workItem is WorkItem => Boolean(workItem)));
     }
 
-    const styles = await this.resolveStateStyles(
-      workItems.map((workItem) => ({
-        project: fieldValue(workItem, "System.TeamProject") ?? this.projectName,
-        type: fieldValue(workItem, "System.WorkItemType") ?? ""
-      }))
-    );
+    const [styles, typeDefinitions] = await Promise.all([
+      this.resolveStateStyles(
+        workItems.map((workItem) => ({
+          project: fieldValue(workItem, "System.TeamProject") ?? this.projectName,
+          type: fieldValue(workItem, "System.WorkItemType") ?? ""
+        }))
+      ),
+      // Type colours for the list view; the same cached call the title icons use.
+      this.getTypeIconDefinitions()
+    ]);
 
     const items: WorkItemTreeItem[] = workItems.map((workItem) => {
       const project = fieldValue(workItem, "System.TeamProject");
@@ -342,6 +346,7 @@ export class AzureDevOpsWorkItemClient {
         state,
         category: style?.category,
         color: style?.color,
+        typeColor: type ? typeDefinitions.get(type)?.color || undefined : undefined,
         project
       };
     });

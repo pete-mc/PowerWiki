@@ -5,7 +5,9 @@ import { createMarkdownRenderer } from "./createMarkdownRenderer";
 import { sanitizeRenderedHtml } from "./sanitizeRenderedHtml";
 import type { WorkItemTreeData } from "./workItemTree";
 import {
+  chooseTreeView,
   enrichWorkItemTrees,
+  switchWorkItemTreeView,
   loadWorkItemTreesForExport,
   readWorkItemTreeSpec,
   renderWorkItemTree,
@@ -57,6 +59,128 @@ describe("readWorkItemTreeSpec", () => {
       '<div class="powerwiki-workitem-tree" data-powerwiki-workitem-tree="5" data-powerwiki-tree-depth="9"></div>'
     );
     expect(readWorkItemTreeSpec(placeholder(container))).toBeUndefined();
+  });
+});
+
+describe("readWorkItemTreeSpec: direction and layout", () => {
+  it("reads them back, and leaves them out when the directive did", () => {
+    const element = placeholder(render("::: workitem-tree 5 direction=right layout=list :::"));
+    expect(readWorkItemTreeSpec(element)).toMatchObject({ direction: "right", layout: "list" });
+    const plain = readWorkItemTreeSpec(placeholder(render("::: workitem-tree 5 :::")))!;
+    expect("direction" in plain || "layout" in plain).toBe(false);
+  });
+
+  it("rejects planted values the directive would refuse", () => {
+    for (const attribute of ['data-powerwiki-tree-direction="up"', 'data-powerwiki-tree-layout="grid"']) {
+      const container = render(
+        `<div class="powerwiki-workitem-tree" data-powerwiki-workitem-tree="5" data-powerwiki-tree-depth="2" ${attribute}></div>`
+      );
+      expect(readWorkItemTreeSpec(placeholder(container))).toBeUndefined();
+    }
+  });
+});
+
+describe("chooseTreeView", () => {
+  const spec = { rootId: 5, depth: 2, types: [], hideDone: false };
+  it.each([
+    [{}, {}, null, "diagram"],
+    [{}, { narrow: true }, null, "list"],
+    [{ layout: "diagram" as const }, { narrow: true }, null, "diagram"],
+    [{ layout: "list" as const }, {}, null, "list"],
+    [{}, { narrow: true }, "diagram", "diagram"],
+    [{}, {}, "list", "list"],
+    [{}, { narrow: true }, "nonsense", "list"],
+    // Exports print what the author chose, never what a phone would.
+    [{}, { narrow: true, forExport: true }, "list", "diagram"],
+    [{ layout: "list" as const }, { forExport: true }, null, "list"],
+  ])("spec %j, options %j, choice %j → %s", (extra, options, choice, expected) => {
+    expect(chooseTreeView({ ...spec, ...extra }, options, choice)).toBe(expected);
+  });
+});
+
+describe("renderWorkItemTree views", () => {
+  it("draws layout=list as a tree list with no Mermaid and no toggle", () => {
+    const element = placeholder(render("::: workitem-tree 5 layout=list :::"));
+    renderWorkItemTree(element, readWorkItemTreeSpec(element)!, DATA, { narrow: true });
+    expect(element.querySelector("pre")).toBeNull();
+    expect(element.querySelector('[role="tree"]')).not.toBeNull();
+    expect(element.querySelectorAll('[role="treeitem"]')).toHaveLength(3);
+    expect(element.querySelector("button")).toBeNull();
+    expect(element.getAttribute("data-powerwiki-tree-view")).toBe("list");
+  });
+
+  it("shows a phone a list with 'Show diagram', and switches for this render only", () => {
+    const element = placeholder(render("::: workitem-tree 5 :::"));
+    const spec = readWorkItemTreeSpec(element)!;
+    renderWorkItemTree(element, spec, DATA, { narrow: true });
+    const toggle = element.querySelector<HTMLButtonElement>("button.powerwiki-tree-view-toggle")!;
+    expect(toggle.textContent).toBe("Show diagram");
+    expect(element.querySelector('[role="tree"]')).not.toBeNull();
+
+    expect(switchWorkItemTreeView(toggle)).toBe(element);
+    renderWorkItemTree(element, spec, DATA, { narrow: true });
+    expect(element.querySelector("pre.mermaid")).not.toBeNull();
+    expect(element.querySelector('[role="tree"]')).toBeNull();
+    expect(element.querySelector("button")?.textContent).toBe("Show list");
+
+    switchWorkItemTreeView(element.querySelector("button"));
+    renderWorkItemTree(element, spec, DATA, { narrow: true });
+    expect(element.querySelector('[role="tree"]')).not.toBeNull();
+    expect(switchWorkItemTreeView(element.querySelector("strong"))).toBeUndefined();
+  });
+
+  it("offers no toggle on a wide screen, nor when the author chose the layout", () => {
+    const element = placeholder(render("::: workitem-tree 5 :::"));
+    renderWorkItemTree(element, readWorkItemTreeSpec(element)!, DATA);
+    expect(element.querySelector("button")).toBeNull();
+    const chosen = placeholder(render("::: workitem-tree 5 layout=diagram :::"));
+    renderWorkItemTree(chosen, readWorkItemTreeSpec(chosen)!, DATA, { narrow: true });
+    expect(chosen.querySelector("button")).toBeNull();
+    expect(chosen.querySelector("pre.mermaid")).not.toBeNull();
+  });
+
+  it("keeps a list's collapsed levels on a repeat pass", () => {
+    const element = placeholder(render("::: workitem-tree 5 layout=list :::"));
+    const spec = readWorkItemTreeSpec(element)!;
+    renderWorkItemTree(element, spec, DATA);
+    const tree = element.querySelector('[role="tree"]');
+    renderWorkItemTree(element, spec, DATA);
+    expect(element.querySelector('[role="tree"]')).toBe(tree);
+  });
+
+  it("says 'listed' in the note of a capped list", () => {
+    const children = Array.from({ length: 30 }, (_, index) => index + 10);
+    const data: WorkItemTreeData = {
+      rootId: 5,
+      links: children.map((child) => ({ parent: 5, child })),
+      items: [{ id: 5, type: "Epic" }, ...children.map((id) => ({ id, type: "Issue" }))],
+    };
+    const element = placeholder(render("::: workitem-tree 5 layout=list :::"));
+    renderWorkItemTree(element, readWorkItemTreeSpec(element)!, data);
+    expect(element.querySelector(".powerwiki-query-chart-note")?.textContent).toContain("26 of 31 work items are listed");
+    expect(element.querySelector(".powerwiki-tree-list-more")?.textContent).toBe("+5 more");
+  });
+
+  it("notes hidden items in the list as in the diagram", () => {
+    const element = placeholder(render("::: workitem-tree 5 layout=list :::"));
+    renderWorkItemTree(element, readWorkItemTreeSpec(element)!, { ...DATA, items: DATA.items.filter((entry) => entry.id !== 7) });
+    expect(element.querySelector(".powerwiki-query-chart-note")?.textContent).toContain("1 item hidden");
+    expect(element.querySelectorAll('[role="treeitem"]')).toHaveLength(2);
+  });
+});
+
+describe("treeItemIdFromEvent in a list", () => {
+  it("opens the item clicked, and nothing for '+N more'", () => {
+    const children = Array.from({ length: 27 }, (_, index) => index + 10);
+    const data: WorkItemTreeData = {
+      rootId: 5,
+      links: children.map((child) => ({ parent: 5, child })),
+      items: [{ id: 5, type: "Epic" }, ...children.map((id) => ({ id, type: "Issue", title: `Issue ${id}` }))],
+    };
+    const element = placeholder(render("::: workitem-tree 5 layout=list :::"));
+    renderWorkItemTree(element, readWorkItemTreeSpec(element)!, data);
+    expect(treeItemIdFromEvent(element.querySelector('[data-powerwiki-tree-item="12"] .powerwiki-tree-list-title'))).toBe(12);
+    expect(treeItemIdFromEvent(element.querySelector(".powerwiki-tree-list-more .powerwiki-tree-list-row"))).toBeUndefined();
   });
 });
 
@@ -154,6 +278,16 @@ describe("loadWorkItemTreesForExport", () => {
     await loadWorkItemTreesForExport(container, load);
     expect(load).toHaveBeenCalledTimes(1);
     expect(container.querySelectorAll("pre.mermaid")).toHaveLength(2);
+  });
+
+  it("prints layout=list as a plain nested bullet list, and the default as the diagram even on a phone", async () => {
+    const container = render("::: workitem-tree 5 layout=list :::\n\n::: workitem-tree 5 :::");
+    await loadWorkItemTreesForExport(container, async () => DATA);
+    const [list, diagram] = Array.from(container.querySelectorAll<HTMLElement>(".powerwiki-workitem-tree"));
+    expect(list.querySelector("ul.powerwiki-tree-export-list > li > ul > li")?.textContent).toBe("Issue #6 Child one (To Do)");
+    expect(list.querySelector("[role], [tabindex], button, pre")).toBeNull();
+    expect(diagram.querySelector("pre.mermaid")).not.toBeNull();
+    expect(diagram.querySelector("button")).toBeNull();
   });
 
   it("says when there is no loader", async () => {
