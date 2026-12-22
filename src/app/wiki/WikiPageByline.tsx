@@ -44,11 +44,11 @@ export function WikiPageByline({
       <span className="wiki-byline-meta">
         <span className="wiki-byline-item">
           <span className="wiki-byline-label">Author</span>
-          <span>{author}</span>
+          <span className="wiki-byline-value" title={author}>{author}</span>
         </span>
         <span className="wiki-byline-item">
           <span className="wiki-byline-label">Last edited</span>
-          <span>{when}</span>
+          <span className="wiki-byline-value">{when}</span>
         </span>
       </span>
       {onToggleComments ? (

@@ -4347,6 +4347,55 @@ button.wiki-move-option:hover {
   width: 200px;
 }
 
+/* Medium keeps the byline to one row, so the header stays compact (about
+   80px; a second row took it past 100px on the hub at a 1024px window). The
+   author's name gives way first (an ellipsis, the full name in its tooltip),
+   and where the header is narrow (the tree docked beside it) the chips show
+   their icon and count only, keeping their accessible names. */
+.powerwiki-shell[data-layout="medium"] .powerwiki-header {
+  container: powerwiki-header / inline-size;
+}
+
+.powerwiki-shell[data-layout="medium"] .powerwiki-header > .wiki-byline,
+.powerwiki-shell[data-layout="medium"] .wiki-byline-meta {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.powerwiki-shell[data-layout="medium"] .wiki-byline-meta {
+  overflow: hidden;
+}
+
+.powerwiki-shell[data-layout="medium"] .wiki-byline-item {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* The date is short; the name gives way. */
+.powerwiki-shell[data-layout="medium"] .wiki-byline-item + .wiki-byline-item {
+  flex-shrink: 0;
+}
+
+.powerwiki-shell[data-layout="medium"] .wiki-byline-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container powerwiki-header (max-width: 720px) {
+  .powerwiki-shell[data-layout="medium"] .wiki-byline-comments > span:not(.wiki-byline-comment-count) {
+    border: 0;
+    clip: rect(0 0 0 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+}
+
 .powerwiki-shell[data-layout="medium"] .powerwiki-sidecar,
 .powerwiki-shell[data-layout="narrow"] .powerwiki-sidecar {
   bottom: 0;
@@ -4506,6 +4555,24 @@ button.wiki-move-option:hover {
 
 .powerwiki-shell[data-layout="narrow"] .markdown-preview pre code {
   overflow-wrap: normal;
+}
+
+/* A table scrolls inside itself, so its cells keep whole words: breaking
+   anywhere let a wide table squeeze every column to one letter a line. A link
+   (a long URL, typically) may still break anywhere, and a cell never gets
+   narrower than a short word. Query tables size their own cells. */
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table:not(.powerwiki-query-table table) :is(th, td) {
+  min-width: 8ch;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table:not(.powerwiki-query-table table) :is(th, td):has(a) {
+  min-width: 16ch;
+}
+
+.powerwiki-shell[data-layout="narrow"] .markdown-preview table:not(.powerwiki-query-table table) a {
+  overflow-wrap: anywhere;
 }
 
 .powerwiki-shell[data-layout="narrow"] .markdown-preview svg {
