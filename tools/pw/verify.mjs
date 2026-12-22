@@ -1763,6 +1763,76 @@ try {
     }
   }
 
+  // AB#1985: a query table PowerWiki writes must work in the BUILT-IN wiki too.
+  // The built-in wiki reads a query table only with the closing ":::" on its own
+  // line; the one-line form PowerWiki used to write made it fail the query and
+  // drop the rest of the page. The page is written with the two-line form the
+  // slash command inserts, opened in the built-in wiki, and deleted whether or
+  // not this passes. The query is the one the Home page's query table runs.
+  {
+    const api = authenticatedRequestContext.request;
+    const tablePage = `/PW-Smoke-query-table-${Date.now()}`;
+    const marker = `Paragraph after the query table ${Date.now()}`;
+    let pagesUrl;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      const home = await (await api.get(`${pagesUrl}?path=${encodeURIComponent("/Home")}&includeContent=true&api-version=7.1`)).json();
+      const queryId = /query-table\s+([^\s:]+)/i.exec(home.content ?? "")?.[1];
+      check(!!queryId, `built-in query table: found the Home page's query (${queryId})`);
+      if (queryId) {
+        // The slash command's form (src/app/wiki/slashCommands.ts).
+        const content = `# Query table in the built-in wiki\n\n:::query-table ${queryId}\n:::\n\n${marker}\n`;
+        const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(tablePage)}&api-version=7.1`, {
+          headers: { "Content-Type": "application/json" },
+          data: { content },
+        });
+        created = put.ok();
+        check(created, `built-in query table: created the temporary page (${put.status()})`);
+      }
+      if (created) {
+        await page.goto(
+          `${COLLECTION_URL}/${PROJECT}/_wiki/wikis/${encodeURIComponent(wiki.name)}?pagePath=${encodeURIComponent(tablePage)}`,
+          { waitUntil: "domcontentloaded" }
+        );
+        const shown = page.getByText(/Showing \d+ results?/i).first();
+        const failed = page.getByText("Error occurred in fetching query results").first();
+        await Promise.race([
+          shown.waitFor({ timeout: 60000 }),
+          failed.waitFor({ timeout: 60000 }),
+        ]).catch(() => {});
+        const resultsText = (await shown.textContent({ timeout: 1000 }).catch(() => "")) ?? "";
+        check(!!resultsText, `built-in query table: the built-in wiki shows its rows (${JSON.stringify(resultsText)})`);
+        check(!(await failed.isVisible().catch(() => false)), "built-in query table: no \"Error occurred in fetching query results\"");
+        check(
+          await page.getByText(marker).first().isVisible().catch(() => false),
+          "built-in query table: the paragraph after the table is still on the page"
+        );
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07f-builtin-query-table.png") });
+      }
+    } catch (error) {
+      check(false, `built-in query table failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07f-builtin-query-table-error.png") });
+    } finally {
+      try {
+        frame = await openWikiPage(page, "#/Home");
+        await waitForPageTitle(frame, "Home", 30000);
+      } catch {
+        // The next check reports a hub that did not come back.
+      }
+      if (created) {
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(tablePage)}&api-version=7.1`);
+          check(removed.ok(), `built-in query table: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `built-in query table: could not delete ${tablePage} (${error.message})`);
+        }
+      }
+    }
+  }
+
   // A deep link to a page that does not exist says so, keeping the tree and the
   // address, instead of opening the home page as if the link had worked.
   try {
@@ -1912,7 +1982,7 @@ try {
       return models[0] ? models[0].getValue() : "";
     });
     check(
-      slashValue.includes("::: query-table") && !slashValue.includes("/query"),
+      /^:::query-table .*\n:::/m.test(slashValue) && !slashValue.includes("/query"),
       `slash-command palette inserts an element (${JSON.stringify(slashValue.slice(0, 40))})`
     );
     await page.screenshot({ path: path.join(ARTIFACTS_DIR, "11-slash.png") });

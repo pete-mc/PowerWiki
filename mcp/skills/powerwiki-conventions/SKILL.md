@@ -59,7 +59,7 @@ or edit files in a cloned wiki repository.
 | `[[_TOC_]]` on its own line | Table of contents of the page's headings |
 | `[[_TOSP_]]` on its own line | List of the page's subpages |
 | `#123` | Link to work item 123, with its title |
-| `::: query-table <query-guid> :::` | A saved work item query as a table |
+| `:::query-table <query-guid>`, then `:::` on the next line | A saved work item query as a table. The closing `:::` must be on its own line: the built-in wiki cannot read `::: query-table <query-guid> :::` on one line |
 | `::: query-chart <query-guid> type=pie groupBy=System.State :::` | A saved query counted by a field, as a pie or bar (`type=bar`) chart; optional `title="..."` and `top=N` |
 | `::: workitem-tree <id> depth=2 :::` | A work item and its children (parent–child links) as a live diagram; `depth` 1–5, optional `types="Epic,Feature"`, `hideDone`, `direction=auto\|down\|right` and `layout=diagram\|list` |
 | `@<identity-guid>` | A mention of a person |

@@ -12,8 +12,8 @@ import { WikiBrowser } from "./WikiBrowser";
 const WIKI = "sandbox-wiki";
 const CONTENT = "# Plan\n\n- [ ] Write it\n- [x] Test it\n";
 
-function harness(): { host: WikiHost; client: FakeWikiRepositoryClient } {
-  const client = new FakeWikiRepositoryClient([{ path: "/Plan", content: CONTENT }], { latencyMs: 0 });
+function harness(content = CONTENT): { host: WikiHost; client: FakeWikiRepositoryClient } {
+  const client = new FakeWikiRepositoryClient([{ path: "/Plan", content }], { latencyMs: 0 });
   const navigation = {
     getHash: () => Promise.resolve("/Plan"),
     setHash: () => Promise.resolve(),
@@ -108,6 +108,18 @@ describe("ticking a task list item in the page view", () => {
     expect((await client.getPage(WIKI, "/Plan")).content).toBe("# Plan\n\n- [x] Write it\n- [x] Test it\n");
     expect(boxes(element).map((box) => box.checked)).toEqual([true, true]);
     expect(boxes(element).every((box) => !box.disabled)).toBe(true);
+  });
+
+  it("changes only the tick, leaving a one-line query table for the editor's save to convert", async () => {
+    // Saving from the editor converts "::: query-table <id> :::" to the form the
+    // built-in wiki reads (AB#1985); a tick is a one-character change and stays one.
+    const page = "# Plan\r\n\r\n::: query-table abc123 :::\r\n\r\n- [ ] Write it\r\n";
+    const { host, client } = harness(page);
+    const element = await mount(host);
+
+    await tick(boxes(element)[0]);
+
+    expect((await client.getPage(WIKI, "/Plan")).content).toBe(page.replace("- [ ]", "- [x]"));
   });
 
   it("can untick an item", async () => {
