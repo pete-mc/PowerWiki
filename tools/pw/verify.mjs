@@ -894,19 +894,32 @@ try {
         );
 
         // The reply and state are written after the save; give them a moment.
+        // On the canary they have taken more than ten seconds to be listed,
+        // though the requests themselves succeed right after Save.
+        const isApplied = (comment) => comment.parentId === root?.id && comment.text === "Applied";
         let after = [];
-        for (let attempt = 0; attempt < 10; attempt += 1) {
+        for (let attempt = 0; attempt < 30; attempt += 1) {
           // Replies are only returned when asked for ($expand=Children), nested
           // under their parent; flatten them so they can be found by parentId.
           const listed = (await (await api.get(`${listUrl}&$expand=32`)).json()).comments ?? [];
           after = listed.flatMap((comment) => [comment, ...(comment.replies?.comments ?? [])]);
-          if (after.some((comment) => comment.parentId === root?.id && comment.text === "Applied")) break;
+          if (after.some(isApplied)) break;
           await page.waitForTimeout(1000);
         }
-        check(
-          after.some((comment) => comment.parentId === root?.id && comment.text === "Applied"),
-          "suggested edits: the thread is answered \"Applied\""
-        );
+        const answered = after.some(isApplied);
+        check(answered, "suggested edits: the thread is answered \"Applied\"");
+        if (!answered) {
+          // Say what the thread held, so a slow write and a wrong one differ.
+          const thread = after
+            .filter((comment) => comment.id === root?.id || comment.parentId === root?.id)
+            .map((comment) => ({
+              id: comment.id,
+              parentId: comment.parentId,
+              state: comment.state,
+              text: String(comment.text ?? "").slice(0, 80),
+            }));
+          console.log(`INFO: suggested edits: after 30s the thread held ${JSON.stringify(thread)} (${after.length} comments on the page)`);
+        }
         // The reply alone settles it in the panel, whether or not the service
         // resolved it (only the suggestion's author can, AB#1950).
         if (!(await frame.locator(".powerwiki-comments").count())) {
@@ -915,10 +928,22 @@ try {
         const settledInPanel = await frame
           .locator(".powerwiki-comment-group-resolved .powerwiki-comment-thread", { hasText: token })
           .locator(".powerwiki-suggestion-card-outcome", { hasText: "Applied" })
-          .waitFor({ state: "attached", timeout: 30000 })
+          .waitFor({ state: "attached", timeout: 45000 })
           .then(() => true)
           .catch(() => false);
         check(settledInPanel, "suggested edits: the panel shows the thread under Resolved, labelled Applied");
+        if (!settledInPanel) {
+          const panel = await frame
+            .locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: token })
+            .first()
+            .evaluate((thread) => ({
+              inResolved: Boolean(thread.closest(".powerwiki-comment-group-resolved")),
+              outcome: thread.querySelector(".powerwiki-suggestion-card-outcome")?.textContent ?? null,
+              text: thread.textContent.replace(/\s+/g, " ").slice(0, 200),
+            }), undefined, { timeout: 5000 })
+            .catch((error) => `not in the panel (${error.message.split("\n")[0]})`);
+          console.log(`INFO: suggested edits: the panel showed ${JSON.stringify(panel)}`);
+        }
         const state = after.find((comment) => comment.id === root?.id)?.state;
         if (state === "resolved" || state === 1) {
           check(true, "suggested edits: the thread is resolved");
