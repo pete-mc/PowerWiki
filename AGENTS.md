@@ -94,13 +94,13 @@ three-part release version for a Server canary. See `docs/on-prem-verification.m
 
 ## Publishing
 
-Both extensions ship from one version number and one commit; details, PAT scopes and the failed-publish traps are in [`docs/publishing.md`](docs/publishing.md).
+Both extensions and the MCP server ship from one version number and one commit; details, PAT scopes and the failed-publish traps are in [`docs/publishing.md`](docs/publishing.md).
 
-- Bump the version identically in `package.json`, `vss-extension.json` **and** `vscode/package.json`. Patch for fixes/docs/listing; minor for user-visible features; major only for a break in page storage or permissions.
-- Run `npm test`, commit, tag **both** `v<version>` and `vscode-v<version>` (annotated), then `git push origin main --follow-tags`. Tags trigger `release.yml` (hub) and `release-vscode.yml` (VS Code).
-- The tag prefix is load-bearing: `release.yml` matches `v[0-9]*`; do not loosen it to `v*`. A `-pre` suffix on a `vscode-v` tag publishes to the pre-release channel.
+- Bump the version identically in `package.json`, `vss-extension.json`, `vscode/package.json` **and** `mcp/package.json`. Patch for fixes/docs/listing; minor for user-visible features; major only for a break in page storage or permissions.
+- Run `npm test`, commit, tag `v<version>`, `vscode-v<version>` and `mcp-v<version>` (annotated), then `git push origin main --follow-tags`. Tags trigger `release.yml` (hub), `release-vscode.yml` (VS Code) and `release-mcp.yml` (npm package `powerwiki-mcp`).
+- The tag prefix is load-bearing: `release.yml` matches `v[0-9]*`; do not loosen it to `v*`. A `-pre` suffix on a `vscode-v` tag publishes to the pre-release channel; an `mcp/package.json` version with a hyphen (`2.0.0-beta.1`) publishes to npm's `next` dist-tag.
 - **A failed publish does not mean nothing was published.** Do not use the public gallery query to decide a number is free (it lists only validated versions); retry or check the publisher portal.
-- `ADO_MARKETPLACE_PAT` (scope Marketplace → Publish, **All accessible organizations**) lives only in the GitHub Actions `marketplace` environment. Never echo it, and never expose it to a `pull_request` workflow. The board PAT (`ADO_MCP_PAT_B64`) is org-scoped and cannot publish.
+- `ADO_MARKETPLACE_PAT` (scope Marketplace → Publish, **All accessible organizations**) lives only in the GitHub Actions `marketplace` environment. Never echo it, and never expose it to a `pull_request` workflow. The board PAT (`ADO_MCP_PAT_B64`) is org-scoped and cannot publish. npm uses trusted publishing (OIDC) from the `npm` environment; `NPM_TOKEN` there is only a bootstrap for the first release.
 
 ## Verifying in the browser (Playwright)
 

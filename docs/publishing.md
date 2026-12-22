@@ -9,6 +9,7 @@ and they are separate listings with separate version histories:
 | --- | --- | --- |
 | Azure DevOps hub | `dataversepowertools.powerwiki` | a `v*` tag → `release.yml` |
 | VS Code | `dataversepowertools.powerwiki-vscode` | a `vscode-v*` tag → `release-vscode.yml` |
+| MCP server (npm) | `powerwiki-mcp` | an `mcp-v*` tag → `release-mcp.yml` |
 
 **One version number, both extensions, released together.** They are separate
 listings with separate version histories, but they render the same app from the
@@ -53,6 +54,33 @@ way to install it — the channel is worth using from the *second* release on.
 `npm run publish:vscode` is the manual fallback for a maintainer who already
 holds a publisher token; CI is preferred so the token never has to exist on a
 developer machine.
+
+## The MCP server on npm
+
+`mcp/package.json` carries the same version as the other three manifests, and a
+release adds a third tag, `mcp-v<version>`, which starts `release-mcp.yml`. The
+workflow refuses to publish when `mcp/package.json` differs from `package.json`
+or from the tag, or when the version is already on npm (npm never allows a
+version to be reused, even after `npm unpublish`). It then runs `npm test`,
+builds the server, packs it, installs the tarball in an empty folder and runs
+`powerwiki-mcp --version` against it, publishes that exact tarball with
+provenance, and attaches it to a GitHub Release.
+
+- **Pre-releases:** a version with a hyphen (`2.0.0-beta.1`) goes to the `next`
+  dist-tag, so `npx powerwiki-mcp` keeps giving people the latest stable
+  release. Unlike the VS Code extension, the channel has to be in the version,
+  because npm versions must be unique.
+- **Dry run:** run the workflow by hand from any branch (Actions → Release (MCP
+  server) → Run workflow). It does everything except the upload.
+- **Credentials:** the job runs in the `npm` environment with `id-token: write`.
+  The intended setup is **trusted publishing**: on npmjs.com, under the
+  package's settings, add GitHub Actions as a trusted publisher for
+  `pete-mc/PowerWiki`, workflow `release-mcp.yml`, environment `npm`. No token
+  then exists anywhere. npm can only configure that for a package that already
+  exists, so the **first** release needs an `NPM_TOKEN` secret in the `npm`
+  environment: a granular access token with read and write on packages, ideally
+  with a short expiry. Once trusted publishing is set up, delete the secret and
+  set the package to require two-factor authentication and disallow tokens.
 
 ## Publishing
 
