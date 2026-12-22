@@ -125,7 +125,9 @@ clients:
 }
 ```
 
-**VS Code** (`.vscode/mcp.json`):
+**VS Code**: with [ADO PowerWiki for VS Code](https://marketplace.visualstudio.com/items?itemName=dataversepowertools.powerwiki-vscode)
+installed there is nothing to add; it offers the server to agent mode. Otherwise
+add it to `.vscode/mcp.json`:
 
 ```json
 {

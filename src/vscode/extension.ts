@@ -3,6 +3,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 
+import { registerMcpServer } from "./mcpServer";
 import { closeTextTabsFor, openWikiPage } from "./pageEditors";
 import { PowerWikiEditorProvider } from "./PowerWikiEditorProvider";
 import { pagePathToRelativePath } from "../wiki/wikiPathEncoding";
@@ -63,6 +64,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<PowerW
     );
   context.subscriptions.push(workspace.onDidChangeWikis(applyContext));
   applyContext();
+
+  registerMcpServer(context);
 
   return { workspace, provider };
 }

@@ -8,8 +8,7 @@ connection, no sign-in, no PAT — everything comes from the files on disk and
 The Explorer is the page tree. Click a Markdown file that belongs to a wiki and
 it opens as a rendered page instead of raw text.
 
-Requires VS Code 1.97 or later. Earlier releases ignore the request to open a
-page in the reusable preview tab, so browsing would leave a tab per page.
+Requires VS Code 1.101 or later.
 
 > **Working in Azure DevOps too?** [**PowerWiki for Azure DevOps**](https://marketplace.visualstudio.com/items?itemName=dataversepowertools.powerwiki) is
 > the companion extension: the same rendering, editing and export, as a hub next
@@ -106,6 +105,20 @@ lines for you to resolve — the same flow as in Azure DevOps.
 | PowerWiki: Open as Markdown | Show the current page's raw source |
 | PowerWiki: Open Wiki Home | Open the home page of a wiki in the workspace |
 | PowerWiki: Rescan Workspace for Wikis | Re-run discovery after moving folders |
+
+## AI assistants
+
+The extension offers the [PowerWiki MCP server](https://github.com/pete-mc/PowerWiki/tree/main/mcp#readme)
+to VS Code's agent mode, so Copilot and other chat agents can read, search and
+safely edit your Azure DevOps wikis — including ones you have not cloned. It
+needs Node.js, and a connection set up once in a terminal:
+
+```bash
+npx -y powerwiki-mcp auth add https://dev.azure.com/<organization> --project <project>
+```
+
+VS Code asks you to trust the server the first time an agent starts it. Turn it
+off with the `powerwiki.mcpServer.enabled` setting.
 
 ## Building it from source
 
