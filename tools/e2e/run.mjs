@@ -969,6 +969,44 @@ async function runResponsiveSuite(page) {
       });
     }
 
+    // A drawer left open over the page would hide the next page entirely on a
+    // phone (canary 1.20.0.121: the comments sheet from one page covered the
+    // next). Docked beside the page in the wide layout, it stays open.
+    await test("an open comments drawer stays open across pages when wide, and closes when narrow", async () => {
+      await page.setViewportSize({ width: 1366, height: 768 });
+      await page.waitForSelector('.powerwiki-shell[data-layout="wide"]', { timeout: 10_000 });
+      await openPageAnyLayout(page, "Markdown-reference", "/Guides/Markdown-reference");
+      await page.locator('[aria-label="Show comments"]').first().click();
+      await page.locator(".powerwiki-comments").waitFor({ timeout: 10_000 });
+      await openPageAnyLayout(page, "Diagrams", "/Guides/Diagrams");
+      await page.waitForTimeout(300);
+      assert((await page.locator(".powerwiki-comments").count()) === 1, "the docked comments drawer closed on a page change");
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForSelector('.powerwiki-shell[data-layout="narrow"]', { timeout: 10_000 });
+      assert((await page.locator(".powerwiki-comments").count()) === 1, "narrowing the window closed the comments sheet");
+      await page.locator(".powerwiki-comments .powerwiki-sidecar-close").click();
+      await page.locator('[aria-label="Show comments"]').first().click();
+      await page.locator(".powerwiki-comments").waitFor({ timeout: 10_000 });
+      try {
+        // The sheet covers the header, so the page changes the way the hub
+        // changes it under the sheet (a route from outside): the drawer's
+        // button is pressed programmatically, then a page picked in the drawer,
+        // which lies above the sheet.
+        await page.locator(".powerwiki-nav-toggle").dispatchEvent("click");
+        await page.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 10_000 });
+        await openPage(page, "Markdown-reference", "/Guides/Markdown-reference");
+        await page.locator(".powerwiki-comments").waitFor({ state: "detached", timeout: 10_000 });
+        await page.screenshot({ path: path.join(ARTIFACTS, "responsive-390-comments-page-change.png") });
+      } finally {
+        // Never leave the sheet over the page for the tests after this one.
+        await page.screenshot({ path: path.join(ARTIFACTS, "responsive-390-comments-page-change-end.png") });
+        if (await page.locator(".powerwiki-comments").count()) {
+          await page.locator(".powerwiki-comments .powerwiki-sidecar-close").click();
+        }
+      }
+    });
+
     await test("at 390px the page tree is a drawer: it opens, navigates, and closes on Escape", async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForSelector('.powerwiki-shell[data-layout="narrow"]', { timeout: 10_000 });

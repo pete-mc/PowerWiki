@@ -5,6 +5,7 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import { useThemeMode } from "../themeMode";
 import { useCloseOnPageChange } from "../layout/useCloseOnPageChange";
 import { useDrawerFocus } from "../layout/useDrawerFocus";
+import { useLayoutMode } from "../layout/layoutMode";
 import { MarkdownPreview, type WikiSubPage } from "../../rendering/MarkdownPreview";
 import { setTaskListItemChecked } from "../../rendering/taskListPlugin";
 import { buildAttachmentName, fileToBase64, isImageFile, type AttachmentUploadResult } from "../../wiki/attachmentUpload";
@@ -1771,6 +1772,22 @@ export function WikiBrowser({
     setCommentsOpen(true);
     setLinkedWorkItemsOpen(false);
   }, []);
+
+  // Below the wide layout the drawers lie over the page (a full sheet on a
+  // phone), so one left open would hide the next page entirely. Close them when
+  // the page changes there; docked beside the page, they stay open as before.
+  const layoutMode = useLayoutMode();
+  const drawerPagePath = useRef(activePage?.path);
+  useEffect(() => {
+    if (drawerPagePath.current === activePage?.path) {
+      return;
+    }
+    drawerPagePath.current = activePage?.path;
+    if (layoutMode !== "wide") {
+      setCommentsOpen(false);
+      setLinkedWorkItemsOpen(false);
+    }
+  }, [activePage?.path, layoutMode]);
 
   const anchoredComments = useAnchoredComments({
     client: wikiClient,
