@@ -15,7 +15,11 @@ Runs the whole UI against an in-memory wiki (`src/sandbox/`), with no
 organization, no extension install, and no sign-in. Rebuilds on change. Append
 `?theme=dark` to check the dark theme, `?latency=800` to make loading states
 obvious, or `?searchInfoCode=2` to make the fake search service answer the way an
-organization whose index is still building does (see `src/sandbox/fakeWikiSearch.ts`).
+organization whose index is still building does (see `src/sandbox/fakeWikiSearch.ts`). `?fakeBoards=1`
+answers query tables, charts, tiles and pull requests from a small fixed set of
+fake work items and pull requests, and adds a `/Dashboard` page that uses them
+(see `src/sandbox/fakeBoards.ts`); without it the sandbox shows how those
+widgets degrade when the host has no Azure Boards or Azure Repos.
 
 This is the right loop for rendering, the editors, the page tree, export, and
 theming — most of the codebase. It cannot catch REST-contract drift, permission

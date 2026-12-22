@@ -18,7 +18,9 @@ import type {
   QueryTableResult,
   WorkItemBadgeDetails
 } from "../rendering/MarkdownPreview";
+import type { PullRequestList, PullRequestsSpec } from "../rendering/pullRequests";
 import type { QueryChartData } from "../rendering/queryChart";
+import type { QueryCountData } from "../rendering/queryTile";
 import type { QueryTreeData } from "../rendering/queryTree";
 import type { WorkItemTreeData } from "../rendering/workItemTree";
 import type { WikiSummary } from "../wiki/WikiPage";
@@ -40,6 +42,12 @@ export interface WikiHostContext {
   readonly userId?: string;
   /** Full contribution id of the current hub, used to build shareable links. */
   readonly contributionId?: string;
+  /**
+   * Absolute web URL of the current project, ending in "/". Resolves a
+   * relative `/_dashboards/dashboard/<id>` link for a dashboard link card;
+   * absent where there is no project on the web (VS Code, the sandbox).
+   */
+  readonly projectUrl?: string;
 }
 
 /**
@@ -53,6 +61,12 @@ export interface WikiHostCapabilities {
   readonly follow: boolean;
   /** Work-item badge enrichment and Boards query tables. */
   readonly workItems: boolean;
+  /**
+   * A repository's pull requests, for a dashboard's pull requests widget.
+   * Azure DevOps only: a read through the Git REST API under `vso.code`, which
+   * the extension already holds for the wiki repository.
+   */
+  readonly pullRequests: boolean;
   /** `@mention` resolution to a display name. */
   readonly mentions: boolean;
   /** PowerWiki's own page-tree rail. VS Code turns this off: the Explorer is the tree. */
@@ -186,6 +200,12 @@ export interface WorkItemProvider {
    */
   getQueryTree(queryId: string): Promise<QueryTreeData>;
   /**
+   * How many work items a saved query returns, for a query tile. Counts the
+   * ids the query run returns and reads no work items, so it is cheaper than
+   * a table and needs nothing beyond the same work item read access.
+   */
+  getQueryCount(queryId: string): Promise<QueryCountData>;
+  /**
    * The work items linking to a wiki page.
    *
    * Takes the page rather than an artifact URI: the `vstfs:///Wiki/WikiPage/...`
@@ -203,6 +223,15 @@ export interface WorkItemProvider {
 
   /** Opens the work item in whatever UI the host has (a form, a browser tab). */
   openWorkItem(id: number): Promise<void>;
+}
+
+/**
+ * A repository's pull requests, newest first, for a dashboard's pull requests
+ * widget. Read-only, through the Git REST API under `vso.code`; it never
+ * votes, comments or changes a pull request.
+ */
+export interface PullRequestProvider {
+  listPullRequests(spec: PullRequestsSpec): Promise<PullRequestList>;
 }
 
 /**
@@ -273,6 +302,7 @@ export interface WikiHost {
 
   /** Absent where the capability is false. Callers must handle undefined. */
   readonly workItems?: WorkItemProvider;
+  readonly pullRequests?: PullRequestProvider;
   readonly identity?: IdentityProvider;
   readonly follow?: FollowProvider;
   readonly linkedPages?: LinkedPagesProvider;

@@ -18,6 +18,8 @@ import { AzureDevOpsIdentityClient } from "../identity/AzureDevOpsIdentityClient
 import type { QueryTableResult } from "../rendering/MarkdownPreview";
 import type { QueryChartData } from "../rendering/queryChart";
 import type { QueryTreeData } from "../rendering/queryTree";
+import type { QueryCountData } from "../rendering/queryTile";
+import { AzureDevOpsPullRequestClient } from "../pullRequests/AzureDevOpsPullRequestClient";
 import type { WorkItemTreeData } from "../rendering/workItemTree";
 import { AzureDevOpsWorkItemClient } from "../workItems/AzureDevOpsWorkItemClient";
 import { fetchAttachmentDataUrl, fetchAttachmentObjectUrl } from "../wiki/attachmentImage";
@@ -33,6 +35,7 @@ import type {
   FullScreenProvider,
   IdentityProvider,
   LinkedPagesProvider,
+  PullRequestProvider,
   WikiHost,
   WikiHostCapabilities,
   WikiHostContext,
@@ -159,6 +162,7 @@ export class AzureDevOpsWikiHost implements WikiHost {
   public readonly identity: IdentityProvider;
   public readonly wikiClient: WikiRepositoryClient;
   public readonly workItems?: WorkItemProvider;
+  public readonly pullRequests?: PullRequestProvider;
   public readonly linkedPages?: LinkedPagesProvider;
   public readonly fullScreen?: FullScreenProvider;
   public readonly searchContent?: (searchText: string) => Promise<WikiSearchOutcome>;
@@ -174,7 +178,12 @@ export class AzureDevOpsWikiHost implements WikiHost {
   // another hash poll).
   private navigation?: Promise<WikiHostNavigation>;
 
-  public constructor(context: WikiHostContext, surface: AzureDevOpsSurface = "hub") {
+  public constructor(hostContext: WikiHostContext, surface: AzureDevOpsSurface = "hub") {
+    // The project's web URL resolves a relative dashboard link (dashboardLink.ts).
+    const context: WikiHostContext = {
+      ...hostContext,
+      projectUrl: hostContext.projectUrl ?? buildAzureDevOpsHubUrl(hostContext, "")
+    };
     this.context = context;
     const onWorkItem = surface === "workItem";
     this.onWorkItem = onWorkItem;
@@ -182,6 +191,9 @@ export class AzureDevOpsWikiHost implements WikiHost {
       comments: true,
       follow: true,
       workItems: Boolean(context.projectName),
+      // A read of the project's repositories under `vso.code`, which the
+      // extension already holds for the wiki repository.
+      pullRequests: Boolean(context.projectName),
       mentions: true,
       // On a work item the rail lists that item's linked pages instead of the
       // whole wiki: the tree is the wrong navigation when the wiki is being
@@ -224,6 +236,7 @@ export class AzureDevOpsWikiHost implements WikiHost {
     this.follow = new WikiFollowClient();
     this.identity = new AzureDevOpsIdentityClient();
     this.workItems = new AzureDevOpsHostWorkItems(context);
+    this.pullRequests = new AzureDevOpsPullRequestClient(context.projectName);
 
     if (onWorkItem && context.projectId) {
       this.linkedPages = new WorkItemFormLinkedPages(context.projectId);
@@ -509,6 +522,11 @@ class AzureDevOpsHostWorkItems implements WorkItemProvider {
 
   public async getQueryTree(queryId: string): Promise<QueryTreeData> {
     const result = await this.client.getQueryTree(queryId);
+    return { ...result, nativeUrl: this.hubUrl(`_queries/query/${encodeURIComponent(queryId)}/`) };
+  }
+
+  public async getQueryCount(queryId: string): Promise<QueryCountData> {
+    const result = await this.client.getQueryCount(queryId);
     return { ...result, nativeUrl: this.hubUrl(`_queries/query/${encodeURIComponent(queryId)}/`) };
   }
 

@@ -2035,6 +2035,216 @@ try {
     }
   }
 
+  // AB#1987: a wiki page as a dashboard. A grid of a tile, a chart, a table, a
+  // tree, a pull requests widget and a text tile draws in PowerWiki (one column
+  // at 390px), and the BUILT-IN wiki shows the four query tables and the pull
+  // requests link, hides the comments and keeps the paragraph after the grid.
+  // A dashboard link card needs no API call, so its dashboard id is made up.
+  // The page is deleted whether or not this passes.
+  {
+    const api = authenticatedRequestContext.request;
+    const dashboardPage = `/PW-Smoke-dashboard-${Date.now()}`;
+    const marker = `Paragraph after the dashboard ${Date.now()}`;
+    const textTile = `Text tile ${Date.now()}`;
+    const dashboardLink = `${COLLECTION_URL}/${PROJECT}/_dashboards/dashboard/0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0`;
+    let pagesUrl;
+    let created = false;
+    let pullRequestsLink;
+    const queryId = async (queryPath, fallback) => {
+      const response = await api
+        .get(`${COLLECTION_URL}/${PROJECT}/_apis/wit/queries/${queryPath.split("/").map(encodeURIComponent).join("/")}?api-version=7.1`)
+        .catch(() => undefined);
+      const id = response?.ok() ? (await response.json()).id : undefined;
+      return typeof id === "string" ? id : fallback;
+    };
+    try {
+      const flatId = await queryId("Shared Queries/PW fallback flat", "23e3e0e7-ce7f-4999-b313-2009a368c463");
+      const treeId = await queryId("Shared Queries/PW fallback tree", "be2a3b00-0fde-4d56-a66e-cc39ecd9d68f");
+      const repositories = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/git/repositories?api-version=7.1`)).json()).value ?? [];
+      const repository = repositories.find((r) => !r.isDisabled);
+      check(!!repository, `dashboard: found a repository for the pull requests widget (${repository?.name})`);
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      if (repository) {
+        pullRequestsLink = `${COLLECTION_URL}/${PROJECT}/_git/${encodeURIComponent(repository.name)}/pullrequests`;
+        // The slash commands' forms (src/app/wiki/slashCommands.ts).
+        const content = [
+          "# Dashboard smoke test",
+          "",
+          "## Sprint",
+          "",
+          "<!-- powerwiki: dashboard columns=3 -->",
+          '<!-- powerwiki: tile title="Flat query" warn=1000 alert=5000 -->',
+          `:::query-table ${flatId}`,
+          ":::",
+          "",
+          "<!-- powerwiki: chart type=pie groupBy=System.State span=2 -->",
+          `:::query-table ${flatId}`,
+          ":::",
+          "",
+          "<!-- powerwiki: table -->",
+          `:::query-table ${flatId}`,
+          ":::",
+          "",
+          "<!-- powerwiki: tree layout=list -->",
+          `:::query-table ${treeId}`,
+          ":::",
+          "",
+          `<!-- powerwiki: pullrequests repo="${repository.name}" status=active top=5 -->`,
+          `[Pull requests in ${repository.name}](${pullRequestsLink})`,
+          "",
+          textTile,
+          "<!-- powerwiki: end dashboard -->",
+          "",
+          marker,
+          "",
+          dashboardLink,
+          "",
+        ].join("\n");
+        const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(dashboardPage)}&api-version=7.1`, {
+          headers: { "Content-Type": "application/json" },
+          data: { content },
+        });
+        created = put.ok();
+        check(created, `dashboard: created the temporary page (${put.status()})`);
+      }
+
+      if (created) {
+        // In PowerWiki: the grid and every widget.
+        frame = await openWikiPage(page, `#${dashboardPage}`);
+        const grid = '.powerwiki-dashboard[data-powerwiki-dashboard="3"] > .powerwiki-dashboard-grid';
+        const tileCount = ".powerwiki-dashboard [data-powerwiki-query-tile] .powerwiki-query-tile-count";
+        const chartSvg = ".powerwiki-dashboard .powerwiki-query-chart svg";
+        const table = ".powerwiki-dashboard [data-powerwiki-query-id] table";
+        const treeDrawn = ".powerwiki-dashboard [data-powerwiki-query-tree] :is(li, svg)";
+        await frame.waitForSelector(grid, { timeout: 60000 }).catch(() => {});
+        for (const selector of [tileCount, chartSvg, table, treeDrawn]) {
+          await frame.waitForSelector(selector, { timeout: 60000 }).catch(() => {});
+        }
+        await frame
+          .waitForFunction(
+            () => {
+              const widget = document.querySelector("[data-powerwiki-pull-requests]");
+              return Boolean(widget && !/^Loading/.test(widget.querySelector(".powerwiki-pull-requests-body")?.textContent ?? "Loading"));
+            },
+            undefined,
+            { timeout: 60000 }
+          )
+          .catch(() => {});
+        const seen = await frame.evaluate(() => {
+          const dashboard = document.querySelector(".powerwiki-dashboard");
+          const tile = dashboard?.querySelector("[data-powerwiki-query-tile]");
+          const pullRequests = dashboard?.querySelector("[data-powerwiki-pull-requests]");
+          return {
+            tiles: dashboard?.querySelectorAll(":scope > .powerwiki-dashboard-grid > .powerwiki-dashboard-tile").length ?? 0,
+            count: tile?.querySelector(".powerwiki-query-tile-count")?.textContent ?? "",
+            tileHref: tile?.querySelector("a.powerwiki-query-tile-body")?.getAttribute("href") ?? "",
+            pullRequestRows: pullRequests?.querySelectorAll(".powerwiki-pull-request").length ?? 0,
+            pullRequestsText: pullRequests?.querySelector(".powerwiki-pull-requests-body")?.textContent ?? "",
+            pullRequestsError: Boolean(pullRequests?.classList.contains("powerwiki-query-table-error")),
+            card: document.querySelector(".powerwiki-dashboard-card a.powerwiki-dashboard-card-open")?.textContent ?? "",
+            textTileInside: Boolean(
+              Array.from(dashboard?.querySelectorAll(".powerwiki-dashboard-text") ?? []).some((el) => el.textContent?.includes("Text tile"))
+            ),
+            afterOutside: Array.from(document.querySelectorAll(".markdown-preview p")).some(
+              (p) => p.textContent?.startsWith("Paragraph after the dashboard") && !p.closest(".powerwiki-dashboard")
+            ),
+          };
+        });
+        check(!!(await frame.$(grid)), "dashboard: PowerWiki draws a three-column grid");
+        check(seen.tiles === 6, `dashboard: six tiles (five widgets and a text tile) (${seen.tiles})`);
+        check(/^\d[\d,]*\+?$/.test(seen.count.trim()), `dashboard tile: shows the query's count (${JSON.stringify(seen.count)})`);
+        check(seen.tileHref.includes(`_queries/query/${flatId}`), `dashboard tile: links to the query in Boards (${seen.tileHref})`);
+        check((await frame.$$(chartSvg)).length > 0, "dashboard chart: PowerWiki draws the chart");
+        check((await frame.$$(table)).length > 0, "dashboard table: PowerWiki draws the query table");
+        check((await frame.$$(treeDrawn)).length > 0, "dashboard tree: PowerWiki draws the tree query");
+        check(
+          !seen.pullRequestsError && (seen.pullRequestRows > 0 || seen.pullRequestsText.includes("No active pull requests.")),
+          `dashboard pull requests: lists the repository's pull requests (${seen.pullRequestRows} row(s), ${JSON.stringify(seen.pullRequestsText.slice(0, 120))})`
+        );
+        check(seen.textTileInside, "dashboard: the Markdown between widgets is a text tile");
+        check(seen.card === "Open dashboard", `dashboard link: shows as a card with Open dashboard (${JSON.stringify(seen.card)})`);
+        check(seen.afterOutside, "dashboard: the paragraph after the end marker is outside the grid");
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07h-dashboard-powerwiki.png") });
+
+        // A phone: one column.
+        try {
+          await page.setViewportSize({ width: 390, height: 844 });
+          frame = await openWikiPage(page, `#${dashboardPage}`);
+          await frame.waitForSelector(grid, { timeout: 60000 }).catch(() => {});
+          await sleep(1000);
+          const columns = await frame.evaluate(() => {
+            const gridElement = document.querySelector(".powerwiki-dashboard-grid");
+            const tiles = Array.from(gridElement?.querySelectorAll(":scope > .powerwiki-dashboard-tile") ?? []);
+            return {
+              tracks: gridElement ? getComputedStyle(gridElement).gridTemplateColumns.split(" ").filter(Boolean).length : 0,
+              lefts: [...new Set(tiles.map((tile) => Math.round(tile.getBoundingClientRect().left)))].length,
+            };
+          });
+          check(
+            columns.tracks === 1 && columns.lefts === 1,
+            `dashboard: one column at 390px (${columns.tracks} track(s), ${columns.lefts} left edge(s))`
+          );
+          await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07h-dashboard-phone.png") });
+        } finally {
+          await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
+        }
+
+        // In the BUILT-IN wiki: four query tables, no error, no marker text,
+        // the pull requests link and the paragraph after the grid.
+        await page.goto(
+          `${COLLECTION_URL}/${PROJECT}/_wiki/wikis/${encodeURIComponent(wiki.name)}?pagePath=${encodeURIComponent(dashboardPage)}`,
+          { waitUntil: "domcontentloaded" }
+        );
+        const shown = page.getByText(/Showing \d+ results?/i);
+        const failed = page.getByText("Error occurred in fetching query results").first();
+        await Promise.race([
+          shown.nth(3).waitFor({ timeout: 60000 }),
+          failed.waitFor({ timeout: 60000 }),
+        ]).catch(() => {});
+        const tables = await shown.count().catch(() => 0);
+        check(tables >= 4, `dashboard: the built-in wiki shows the four query tables (${tables})`);
+        check(
+          !(await failed.isVisible().catch(() => false)),
+          "dashboard: no \"Error occurred in fetching query results\" in the built-in wiki"
+        );
+        check(
+          !(await page.getByText("powerwiki:").first().isVisible().catch(() => false)),
+          "dashboard: the built-in wiki hides the comments"
+        );
+        check(
+          await page.getByText(marker).first().isVisible().catch(() => false),
+          "dashboard: the paragraph after the dashboard is still on the page in the built-in wiki"
+        );
+        check(
+          await page.locator(`a[href="${pullRequestsLink}"]`).first().isVisible().catch(() => false),
+          "dashboard: the built-in wiki shows the pull requests link"
+        );
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07h-dashboard-builtin.png") });
+      }
+    } catch (error) {
+      check(false, `dashboard failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07h-dashboard-error.png") });
+    } finally {
+      await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
+      try {
+        frame = await openWikiPage(page, "#/Home");
+        await waitForPageTitle(frame, "Home", 30000);
+      } catch {
+        // The next check reports a hub that did not come back.
+      }
+      if (created) {
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(dashboardPage)}&api-version=7.1`);
+          check(removed.ok(), `dashboard: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `dashboard: could not delete ${dashboardPage} (${error.message})`);
+        }
+      }
+    }
+  }
+
   // A deep link to a page that does not exist says so, keeping the tree and the
   // address, instead of opening the home page as if the link had worked.
   try {

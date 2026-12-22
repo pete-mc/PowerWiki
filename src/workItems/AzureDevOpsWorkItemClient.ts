@@ -12,6 +12,7 @@ import {
 } from "azure-devops-extension-api/WorkItemTracking";
 
 import type { QueryChartData } from "../rendering/queryChart";
+import type { QueryCountData } from "../rendering/queryTile";
 import { trimTreeToDepth, type WorkItemTreeData, type WorkItemTreeItem } from "../rendering/workItemTree";
 import type { LinkedWorkItem, LinkedWorkItemsResult } from "./LinkedWorkItem";
 import { workItemIdsForArtifactUri } from "./artifactUriQueryResult";
@@ -74,6 +75,12 @@ const BADGE_FIELDS = [
 ];
 
 const QUERY_TOP = 200;
+
+/**
+ * Most ids a query tile counts. A query run returns ids only, so this costs
+ * one request whatever the number; 20,000 is the most a WIQL run returns.
+ */
+const COUNT_QUERY_TOP = 20_000;
 
 /**
  * Most work items a query chart counts. A chart is a summary, so it reads more
@@ -254,6 +261,25 @@ export class AzureDevOpsWorkItemClient {
    * for a query chart. Tree and one-hop queries count every item they contain
    * (each once); the caller says so under the chart.
    */
+  /**
+   * How many work items a saved query returns: the ids of one query run,
+   * counted once each. No work item is read.
+   */
+  public async getQueryCount(queryId: string): Promise<QueryCountData> {
+    const [queryDefinition, queryResult] = await Promise.all([
+      this.client.getQuery(this.projectName, queryId, QueryExpand.None).catch(() => undefined),
+      this.client.queryById(queryId, this.projectName, undefined, true, COUNT_QUERY_TOP)
+    ]);
+    const relations = queryResult.workItemRelations ?? [];
+    const ids = queryResult.workItems?.length > 0
+      ? queryResult.workItems.map((workItem) => workItem.id)
+      : queryResult.queryType === QueryType.Tree
+        ? relationTargetIds(relations)
+        : queryRelationIds(relations);
+    const count = new Set(ids).size;
+    return { name: queryDefinition?.name, count, truncated: ids.length >= COUNT_QUERY_TOP };
+  }
+
   public async getQueryFieldValues(queryId: string, field: string): Promise<QueryChartData> {
     const [queryDefinition, queryResult] = await Promise.all([
       this.client.getQuery(this.projectName, queryId, QueryExpand.None).catch(() => undefined),

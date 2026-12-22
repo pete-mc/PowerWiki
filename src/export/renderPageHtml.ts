@@ -22,6 +22,9 @@ import { loadQueryChartsForExport, type QueryChartLoader } from "../rendering/qu
 import { loadWorkItemTreesForExport, type WorkItemTreeLoader } from "../rendering/workItemTreeRender";
 import { prepareQueryFallbacksForExport } from "../rendering/queryFallbackRender";
 import { loadQueryTreesForExport, type QueryTreeLoader } from "../rendering/queryTreeRender";
+import { loadQueryTilesForExport, type QueryCountLoader } from "../rendering/queryTileRender";
+import { loadPullRequestsForExport, type PullRequestsLoader } from "../rendering/pullRequestsRender";
+import { prepareDashboardsForExport } from "../rendering/dashboardRender";
 import { sanitizeRenderedHtml } from "../rendering/sanitizeRenderedHtml";
 import type { ThemeMode } from "../app/themeMode";
 
@@ -33,6 +36,10 @@ export interface RenderPageOptions {
   readonly loadQueryChart?: QueryChartLoader;
   readonly loadWorkItemTree?: WorkItemTreeLoader;
   readonly loadQueryTree?: QueryTreeLoader;
+  readonly loadQueryCount?: QueryCountLoader;
+  readonly loadPullRequests?: PullRequestsLoader;
+  /** The project's web URL, ending in "/", for a relative dashboard link card. */
+  readonly dashboardProjectUrl?: string;
   readonly loadWorkItemBadge?: (id: number) => Promise<WorkItemBadgeDetails>;
   readonly loadMention?: (id: string) => Promise<MentionIdentity>;
 }
@@ -52,7 +59,11 @@ export async function renderPageToElement(markdown: string, options: RenderPageO
   // and PDF cannot hold a frame, so an embeddable link becomes a labelled
   // "Open original on <service>" link instead.
   let html = sanitizeRenderedHtml(
-    renderer.render(markdown, { docId: `export${++exportDocumentId}`, linkEmbeds: "links" })
+    renderer.render(markdown, {
+      docId: `export${++exportDocumentId}`,
+      linkEmbeds: "links",
+      dashboardProjectUrl: options.dashboardProjectUrl,
+    })
   );
   if (options.resolveImageSrc) {
     html = rewriteImageSources(html, options.currentPath, options.resolveImageSrc);
@@ -71,6 +82,10 @@ export async function renderPageToElement(markdown: string, options: RenderPageO
   await loadQueryChartsForExport(container, options.loadQueryChart);
   await loadWorkItemTreesForExport(container, options.loadWorkItemTree);
   await loadQueryTreesForExport(container, options.loadQueryTree);
+  await loadQueryTilesForExport(container, options.loadQueryCount);
+  await loadPullRequestsForExport(container, options.loadPullRequests);
+  // A dashboard prints its tiles in order, one block each.
+  prepareDashboardsForExport(container);
   // A query table drawn as a chart or tree prints as that, without its table
   // (unless a tree marker sat on a query that is not a tree query).
   prepareQueryFallbacksForExport(container);

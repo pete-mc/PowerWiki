@@ -8,6 +8,7 @@ import { useDrawerFocus } from "../layout/useDrawerFocus";
 import { useLayoutMode } from "../layout/layoutMode";
 import { MarkdownPreview, type WikiSubPage } from "../../rendering/MarkdownPreview";
 import { setTaskListItemChecked } from "../../rendering/taskListPlugin";
+import type { PullRequestsSpec } from "../../rendering/pullRequests";
 import { buildAttachmentName, fileToBase64, isImageFile, type AttachmentUploadResult } from "../../wiki/attachmentUpload";
 import { DrawioEditorDialog, type DrawioEditorTarget } from "../../drawio/DrawioEditorDialog";
 import {
@@ -2988,6 +2989,22 @@ export function WikiBrowser({
     },
     [workItemClient]
   );
+  const loadQueryCountImpl = useCallback(
+    async (queryId: string) => {
+      if (!workItemClient) {
+        throw new Error("Azure Boards query counts are unavailable in this host.");
+      }
+
+      return workItemClient.getQueryCount(queryId);
+    },
+    [workItemClient]
+  );
+  const pullRequestClient = capabilities.pullRequests ? host.pullRequests : undefined;
+  const loadPullRequests = useMemo(
+    () => (pullRequestClient ? (spec: PullRequestsSpec) => pullRequestClient.listPullRequests(spec) : undefined),
+    [pullRequestClient]
+  );
+  const dashboardProjectUrl = host.context.projectUrl;
   const loadWorkItemBadgeImpl = useCallback(
     async (id: number) => {
       if (!workItemClient) {
@@ -3005,6 +3022,7 @@ export function WikiBrowser({
   const loadQueryChart = workItemClient ? loadQueryChartImpl : undefined;
   const loadWorkItemTree = workItemClient ? loadWorkItemTreeImpl : undefined;
   const loadQueryTree = workItemClient ? loadQueryTreeImpl : undefined;
+  const loadQueryCount = workItemClient ? loadQueryCountImpl : undefined;
   const loadWorkItemBadge = workItemClient ? loadWorkItemBadgeImpl : undefined;
   const loadMention = useMemo(
     () => (identityClient ? (id: string) => identityClient.getMentionIdentity(id) : undefined),
@@ -3387,6 +3405,9 @@ export function WikiBrowser({
                     onLoadQueryChart={loadQueryChart}
                     onLoadWorkItemTree={loadWorkItemTree}
                     onLoadQueryTree={loadQueryTree}
+                    onLoadQueryCount={loadQueryCount}
+                    onLoadPullRequests={loadPullRequests}
+                    dashboardProjectUrl={dashboardProjectUrl}
                     onLoadWorkItemBadge={loadWorkItemBadge}
                     onLoadMention={loadMention}
                     onNavigate={(path) => {
@@ -3454,6 +3475,9 @@ export function WikiBrowser({
               onLoadQueryChart={loadQueryChart}
               onLoadWorkItemTree={loadWorkItemTree}
               onLoadQueryTree={loadQueryTree}
+                    onLoadQueryCount={loadQueryCount}
+                    onLoadPullRequests={loadPullRequests}
+                    dashboardProjectUrl={dashboardProjectUrl}
               onLoadWorkItemBadge={loadWorkItemBadge}
               onLoadMention={loadMention}
               onNavigate={(path) => {
@@ -3622,6 +3646,9 @@ export function WikiBrowser({
             loadQueryChart,
             loadWorkItemTree,
             loadQueryTree,
+            loadQueryCount,
+            loadPullRequests,
+            dashboardProjectUrl,
             loadWorkItemBadge,
             loadMention,
           }}

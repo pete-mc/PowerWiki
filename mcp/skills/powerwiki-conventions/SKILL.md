@@ -62,6 +62,10 @@ or edit files in a cloned wiki repository.
 | `:::query-table <query-guid>`, then `:::` on the next line | A saved work item query as a table. The closing `:::` must be on its own line: the built-in wiki cannot read `::: query-table <query-guid> :::` on one line |
 | `<!-- powerwiki: chart type=pie groupBy=System.State -->` on the line directly above a two-line query table | In PowerWiki, the query counted by a field as a pie or bar (`type=bar`) chart, with a Show table switch; optional `title="..."` and `top=N`. The built-in wiki hides the comment and shows the table |
 | `<!-- powerwiki: tree -->` on the line directly above a two-line query table of a saved **tree** query | In PowerWiki, the query's work items as a tree diagram or list; optional `types="Epic,Feature"`, `hideDone`, `direction=auto\|down\|right` and `layout=diagram\|list` (depth comes from the query). The built-in wiki shows the query as a tree grid |
+| `<!-- powerwiki: tile title="Open bugs" warn=5 alert=10 -->` on the line directly above a two-line query table | In PowerWiki, the number of work items the query returns as one figure, edged amber at `warn` and red at `alert`, linking to the query in Boards. The built-in wiki shows the table |
+| `<!-- powerwiki: dashboard columns=3 -->` … `<!-- powerwiki: end dashboard -->` | In PowerWiki, a grid of tiles (1–4 columns; one on a phone). Query tables, with or without a chart, tree, tile or `<!-- powerwiki: table -->` comment, become widgets; Markdown between them becomes text tiles; `span=2` on a widget's comment covers two columns. Without the end comment it runs to the next heading of the same or a higher level. The built-in wiki shows the tables and text |
+| `<!-- powerwiki: pullrequests repo="Name" status=active top=10 -->`, then a link to the repository's pull requests page on the next line | In PowerWiki, the repository's pull requests (title, author, age, draft or review state). The built-in wiki shows the link |
+| A link alone on its line to `https://dev.azure.com/<org>/<project>/_dashboards/dashboard/<id>` | In PowerWiki, a card with **Open dashboard**; the built-in wiki shows the link. Dashboards cannot be embedded |
 | `::: query-chart <query-guid> type=pie groupBy=System.State :::` | PowerWiki only (plain text in the built-in wiki): the same chart without a fallback |
 | `::: workitem-tree <id> depth=2 :::` | PowerWiki only (plain text in the built-in wiki): a work item and its children (parent–child links) as a live diagram; `depth` 1–5, the same options as the tree comment |
 | `@<identity-guid>` | A mention of a person |
@@ -75,6 +79,10 @@ or edit files in a cloned wiki repository.
   built-in wiki then cannot read the query id. A tree needs a saved tree query
   (Boards: Queries, New query, Tree of work items); you cannot create one, so
   ask for its id.
+- For a dashboard, put every widget's comment directly above its query table
+  or link, start the grid at the top level of the page (not in a list), and
+  close it with `<!-- powerwiki: end dashboard -->`. Write dashboard links
+  absolute: the built-in wiki takes a link starting with `/` for a wiki page.
 - Never invent a mention GUID or a query GUID. If you don't know it, write the
   person's name in plain text or ask for the query.
 - HTML is limited; prefer Markdown.

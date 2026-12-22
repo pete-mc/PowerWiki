@@ -25,6 +25,9 @@ export const VS_CODE_CAPABILITIES: WikiHostCapabilities = {
   // own fallback leaves them inert, exactly as written.
   workItems: false,
   mentions: false,
+  // A clone has no pull requests: they are Azure Repos service state. A
+  // dashboard's pull requests widget says so and keeps its link.
+  pullRequests: false,
   // The VS Code Explorer is the page tree. A second tree beside it would be a
   // duplicate that could disagree.
   pageTree: false,

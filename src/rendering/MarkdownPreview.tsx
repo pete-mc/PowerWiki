@@ -36,6 +36,10 @@ import {
 } from "./queryFallbackRender";
 import type { QueryTreeData } from "./queryTree";
 import { enrichQueryTrees, type QueryTreeLoader } from "./queryTreeRender";
+import type { QueryCountData } from "./queryTile";
+import { enrichQueryTiles, type QueryCountLoader } from "./queryTileRender";
+import type { PullRequestList } from "./pullRequests";
+import { enrichPullRequests, type PullRequestsLoader } from "./pullRequestsRender";
 import { toSafeImageUrl } from "./safeImageUrl";
 import { sanitizeRenderedHtml } from "./sanitizeRenderedHtml";
 import { TASK_CHECKBOX_CLASS, TASK_LINE_ATTR } from "./taskListPlugin";
@@ -112,6 +116,15 @@ interface MarkdownPreviewProps {
   readonly onLoadWorkItemTree?: WorkItemTreeLoader;
   /** Loads a saved tree query's work items, for a query table drawn as a tree. */
   readonly onLoadQueryTree?: QueryTreeLoader;
+  /** Counts a saved query's work items, for a query tile. */
+  readonly onLoadQueryCount?: QueryCountLoader;
+  /** Lists a repository's pull requests, for a pull requests widget. */
+  readonly onLoadPullRequests?: PullRequestsLoader;
+  /**
+   * The current project's absolute web URL, ending in "/", which resolves a
+   * relative `/_dashboards/dashboard/<id>` link for a dashboard link card.
+   */
+  readonly dashboardProjectUrl?: string;
   /** Called when an internal wiki link is clicked, with the resolved wiki path. */
   readonly onNavigate?: (path: string) => void;
   /** Opens the native Azure DevOps work item UI. */
@@ -303,6 +316,9 @@ export function MarkdownPreview({
   onLoadQueryChart,
   onLoadWorkItemTree,
   onLoadQueryTree,
+  onLoadQueryCount,
+  onLoadPullRequests,
+  dashboardProjectUrl,
   onLoadWorkItemBadge,
   onNavigate,
   onOpenWorkItem,
@@ -335,6 +351,12 @@ export function MarkdownPreview({
   const queryTreeCacheRef = useRef(new Map<string, QueryTreeData>());
   const queryTreeErrorCacheRef = useRef(new Map<string, string>());
   const queryTreeInFlightRef = useRef(new Set<string>());
+  const tileCacheRef = useRef(new Map<string, QueryCountData>());
+  const tileErrorCacheRef = useRef(new Map<string, string>());
+  const tileInFlightRef = useRef(new Set<string>());
+  const pullRequestsCacheRef = useRef(new Map<string, PullRequestList>());
+  const pullRequestsErrorCacheRef = useRef(new Map<string, string>());
+  const pullRequestsInFlightRef = useRef(new Set<string>());
   const workItemCacheRef = useRef(new Map<number, WorkItemBadgeDetails>());
   const workItemInFlightRef = useRef(new Set<number>());
   const workItemFailedRef = useRef(new Set<number>());
@@ -374,11 +396,11 @@ export function MarkdownPreview({
     }
   }, []);
   const html = useMemo(() => {
-    const sanitizedHtml = sanitizeRenderedHtml(markdownRenderer.render(markdown, { linkEmbeds }));
+    const sanitizedHtml = sanitizeRenderedHtml(markdownRenderer.render(markdown, { linkEmbeds, dashboardProjectUrl }));
     return currentPath && onResolveImageSrc
       ? resolveImageSources(sanitizedHtml, currentPath, onResolveImageSrc)
       : sanitizedHtml;
-  }, [currentPath, linkEmbeds, markdown, onResolveImageSrc]);
+  }, [currentPath, dashboardProjectUrl, linkEmbeds, markdown, onResolveImageSrc]);
 
   // PowerWiki owns the preview container's DOM directly rather than handing it
   // to React through dangerouslySetInnerHTML. React only ever sees an empty
@@ -430,6 +452,20 @@ export function MarkdownPreview({
       onSettled: bumpEnrichment,
       narrow,
     });
+    enrichQueryTiles(container, {
+      cache: tileCacheRef.current,
+      errorCache: tileErrorCacheRef.current,
+      inFlight: tileInFlightRef.current,
+      onLoadQueryCount,
+      onSettled: bumpEnrichment,
+    });
+    enrichPullRequests(container, {
+      cache: pullRequestsCacheRef.current,
+      errorCache: pullRequestsErrorCacheRef.current,
+      inFlight: pullRequestsInFlightRef.current,
+      onLoadPullRequests,
+      onSettled: bumpEnrichment,
+    });
     // After the chart and tree passes (a tree on a query that is not a tree
     // query shows its table too) and before the table pass, so a table the
     // reader asked for starts loading now.
@@ -474,7 +510,7 @@ export function MarkdownPreview({
     }
     void highlightCodeBlocks(container);
     void renderMath(container);
-  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryChart, onLoadQueryTable, onLoadQueryTree, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, subPages, narrow]);
+  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadPullRequests, onLoadQueryChart, onLoadQueryCount, onLoadQueryTable, onLoadQueryTree, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, subPages, narrow]);
 
   // Release the attachment object URLs this preview created when it unmounts.
   useEffect(() => {

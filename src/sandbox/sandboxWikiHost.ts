@@ -5,18 +5,38 @@
 // exercise the real UI rather than a mock of it.
 
 import { browserDialogs, downloadInBrowser } from "../host/browserDialogs";
-import type { WikiHost, WikiHostCapabilities, WikiHostContext, WikiHostNavigation } from "../host/WikiHost";
+import type {
+  PullRequestProvider,
+  WikiHost,
+  WikiHostCapabilities,
+  WikiHostContext,
+  WikiHostNavigation,
+  WorkItemProvider
+} from "../host/WikiHost";
 import type { WikiSummary } from "../wiki/WikiPage";
 import type { WikiRepositoryClient } from "../wiki/WikiRepositoryClient";
 import { searchWiki, type SearchTransport, type WikiSearchOutcome } from "../wiki/wikiSearch";
+import { FakePullRequests, FakeWorkItems } from "./fakeBoards";
+
+export interface SandboxHostOptions {
+  /** `?fakeBoards=1`: answer query tables, tiles and pull requests from fixed fake data (fakeBoards.ts). */
+  readonly fakeBoards?: boolean;
+  readonly latencyMs?: number;
+}
 
 export class SandboxWikiHost implements WikiHost {
   public readonly dialogs = browserDialogs;
 
-  public readonly capabilities: WikiHostCapabilities = {
+  public readonly capabilities: WikiHostCapabilities;
+  public readonly workItems?: WorkItemProvider;
+  public readonly pullRequests?: PullRequestProvider;
+
+  private static readonly baseCapabilities: WikiHostCapabilities = {
     comments: true,
     follow: false,
+    // No work item or Git service unless `?fakeBoards=1` supplies fakes.
     workItems: false,
+    pullRequests: false,
     mentions: false,
     pageTree: true,
     // Only the work item form lists linked pages instead of the tree.
@@ -36,8 +56,15 @@ export class SandboxWikiHost implements WikiHost {
   public constructor(
     public readonly context: WikiHostContext,
     public readonly wikiClient: WikiRepositoryClient,
-    searchTransport: SearchTransport
+    searchTransport: SearchTransport,
+    options: SandboxHostOptions = {}
   ) {
+    const fakeBoards = options.fakeBoards === true;
+    this.capabilities = { ...SandboxWikiHost.baseCapabilities, workItems: fakeBoards, pullRequests: fakeBoards };
+    if (fakeBoards) {
+      this.workItems = new FakeWorkItems(options.latencyMs ?? 120);
+      this.pullRequests = new FakePullRequests(options.latencyMs ?? 120);
+    }
     const { organizationName = "sandbox", projectName = "Sandbox" } = context;
     this.searchContent = (searchText: string) =>
       searchWiki({ organizationName, projectName, searchText }, searchTransport);

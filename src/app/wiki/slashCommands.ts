@@ -102,6 +102,40 @@ const BASE_COMMANDS: readonly SlashCommand[] = [
     asSnippet: true,
   },
   {
+    label: "Insert dashboard",
+    detail:
+      "A grid of PowerWiki widgets, ending at the end comment; the built-in wiki shows the widgets' query tables and links",
+    keywords: "dashboard grid tiles widgets board overview kpi",
+    // Every widget is a comment above content the built-in wiki can read
+    // (dashboardPlugin.ts, queryFallbackMarker.ts).
+    insertText:
+      "<!-- powerwiki: dashboard columns=${1:3} -->\n" +
+      '<!-- powerwiki: tile title="${2:Open bugs}" warn=${3:5} alert=${4:10} -->\n' +
+      ":::query-table ${5:query-id}\n:::\n\n" +
+      "${6:Notes for the team become a text tile.}\n\n" +
+      "<!-- powerwiki: chart type=pie groupBy=System.State span=2 -->\n" +
+      ":::query-table ${5:query-id}\n:::\n" +
+      "<!-- powerwiki: end dashboard -->",
+    asSnippet: true,
+  },
+  {
+    label: "Query tile (shows a table in the built-in wiki)",
+    detail: "The number of work items a saved query returns, coloured at warn and alert thresholds; the built-in wiki shows the table",
+    keywords: "board query count number kpi tile dashboard widget fallback",
+    insertText:
+      '<!-- powerwiki: tile title="${2:Title}" warn=${3:5} alert=${4:10} -->\n:::query-table ${1:query-id}\n:::',
+    asSnippet: true,
+  },
+  {
+    label: "Pull requests (shows a link in the built-in wiki)",
+    detail: "A repository's pull requests; the built-in wiki shows the link to its pull requests page",
+    keywords: "git repos repository pull requests pr review dashboard widget fallback",
+    insertText:
+      '<!-- powerwiki: pullrequests repo="${1:Repository}" status=${2:active} top=${3:10} -->\n' +
+      "[Pull requests in ${1:Repository}](${4:https://dev.azure.com/organization/project/_git/repository/pullrequests})",
+    asSnippet: true,
+  },
+  {
     label: "Query chart (PowerWiki only)",
     detail: "Chart an Azure Boards query; the built-in wiki shows the directive as text",
     keywords: "board query work items pie bar chart graph",
