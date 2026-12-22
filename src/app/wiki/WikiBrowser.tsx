@@ -32,6 +32,8 @@ import { WikiLinkUpdateDialog, type InboundLinkUpdate } from "./WikiLinkUpdateDi
 import { toExportImage } from "../../export/imageMeta";
 import type { ExportImage } from "../../export/types";
 import { splitHashAnchor, withHashAnchor } from "./wikiHeadingLink";
+import { decodeRoutePath, encodeRoutePath } from "./routePath";
+import { resolveWithinTimeout } from "./hostServiceTimeout";
 import { StatusMessage } from "./StatusMessage";
 import { WikiLinkedPagesPlaceholder } from "./WikiLinkedPagesPlaceholder";
 import { WikiPageNotFound } from "./WikiPageNotFound";
@@ -168,6 +170,16 @@ function formatDraftTime(savedAt: number): string {
   }
 }
 
+/** A page path from a route hash (see `decodeRoutePath`), with its leading slash. */
+function routePagePath(raw: string): string {
+  const decoded = decodeRoutePath(raw);
+  if (!decoded || decoded === "/") {
+    return "/";
+  }
+
+  return decoded.startsWith("/") ? decoded : `/${decoded}`;
+}
+
 function parseNavigationHash(hash: string): NavigationTarget | undefined {
   const { pageHash, anchor } = splitHashAnchor(normalizeHash(hash));
   const normalized = pageHash.trim();
@@ -185,7 +197,7 @@ function parseNavigationHash(hash: string): NavigationTarget | undefined {
 
     return {
       anchor,
-      pagePath: normalizePagePath(remainder.slice(slashIndex)),
+      pagePath: routePagePath(remainder.slice(slashIndex)),
       wikiName: safeDecode(remainder.slice(0, slashIndex))
     };
   }
@@ -194,19 +206,34 @@ function parseNavigationHash(hash: string): NavigationTarget | undefined {
   if (colonIndex > 0 && !normalized.startsWith("/")) {
     const wikiId = normalized.slice(0, colonIndex);
     const rawPath = normalized.slice(colonIndex + 1);
-    return { anchor, wikiId, pagePath: normalizePagePath(rawPath) };
+    return { anchor, wikiId, pagePath: routePagePath(rawPath) };
   }
 
-  return { anchor, pagePath: normalizePagePath(normalized) };
+  return { anchor, pagePath: routePagePath(normalized) };
 }
 
 function buildNavigationHash(wiki: WikiSummary | undefined, pagePath: string, wikis: readonly WikiSummary[]): string {
-  const encodedPath = encodeURI(normalizePagePath(pagePath));
+  const encodedPath = encodeRoutePath(normalizePagePath(pagePath));
   if (!wiki || wikis.length <= 1 || wikis[0]?.id === wiki.id) {
     return encodedPath;
   }
 
   return `/wikis/${encodeURIComponent(wiki.name)}${encodedPath}`;
+}
+
+/**
+ * How long to wait for the host to say what its current hash is. A rejected or
+ * unanswered read used to leave "Loading wiki" on screen for good; now the wiki
+ * loads without a route instead.
+ */
+const HOST_HASH_READ_TIMEOUT_MS = 10000;
+
+async function readHostHash(navService: WikiHostNavigation): Promise<string> {
+  try {
+    return (await resolveWithinTimeout(navService.getHash(), HOST_HASH_READ_TIMEOUT_MS)) ?? "";
+  } catch {
+    return "";
+  }
 }
 
 function setNavigationHash(navService: WikiHostNavigation | undefined, hash: string): void {
@@ -451,6 +478,12 @@ export function WikiBrowser({
   // The last page path we navigated to. Used to ignore onHashChanged events that
   // are echoes of our own setHash() calls, preventing navigation loops.
   const lastNavigatedPathRef = useRef<string | undefined>(undefined);
+  // Bumped whenever the user goes to another page or wiki, so a navigation
+  // service that turns up late can tell whether its route would undo that.
+  const navigationCountRef = useRef(0);
+  // A navigation service that arrived after the wiki loaded without one, with
+  // the hash it held then; applied once the wiki is ready (see below).
+  const [lateNavigation, setLateNavigation] = useState<{ readonly hash: string; readonly navigationCount: number }>();
 
   const wikiClient = host.wikiClient;
   const dialogs = host.dialogs;
@@ -1101,6 +1134,7 @@ export function WikiBrowser({
         return false;
       }
 
+      navigationCountRef.current += 1;
       setLoadState("loading");
       setError(undefined);
 
@@ -1115,10 +1149,8 @@ export function WikiBrowser({
           setLoadState("ready");
           lastNavigatedPathRef.current = page.path;
           if (updateHash) {
-            setNavigationHash(
-              navigationServiceRef.current,
-              buildNavigationHash(activeWiki, page.path, wikis)
-            );
+            const pageHash = buildNavigationHash(activeWiki, page.path, wikis);
+            setNavigationHash(navigationServiceRef.current, anchor ? withHashAnchor(pageHash, anchor) : pageHash);
           }
           return true;
         } catch {
@@ -1193,9 +1225,10 @@ export function WikiBrowser({
   );
 
   // Absolute, shareable Azure DevOps URL for a page a link in the preview points
-  // at, given the path as resolved from the link (still percent-encoded).
+  // at, given the path as resolved from the link (still percent-encoded) and
+  // the heading the link names, if any.
   const buildPageLinkUrl = useCallback(
-    (linkPath: string): string | undefined => {
+    (linkPath: string, anchor?: string): string | undefined => {
       if (!capabilities.permalinks) {
         return undefined;
       }
@@ -1205,7 +1238,7 @@ export function WikiBrowser({
       // the link to the wrong page. Escape the escape so it survives, the same
       // way a click hands the encoded path to pagePathCandidates.
       const routePath = linkPath.replace(/%2D/gi, "%252D");
-      return host.buildPageUrl(buildNavigationHash(activeWiki, routePath, wikis));
+      return host.buildPageUrl(buildNavigationHash(activeWiki, routePath, wikis), anchor);
     },
     [activeWiki, capabilities.permalinks, host, wikis]
   );
@@ -1268,23 +1301,90 @@ export function WikiBrowser({
   };
 
   useEffect(() => {
+    let cancelled = false;
+
+    const listen = (navService: WikiHostNavigation) => {
+      navService.onHashChanged((changedHash) => {
+        hashChangeHandlerRef.current(changedHash);
+      });
+    };
+
     async function initNavigation() {
-      const navService = await host.getNavigation();
-      navigationServiceRef.current = navService;
       const fallbackHash = window.location.hash;
+      const navService = await host.getNavigation().catch(() => undefined);
+      if (cancelled) return;
       if (navService) {
-        const hash = await navService.getHash();
+        const hash = await readHostHash(navService);
+        if (cancelled) return;
+        navigationServiceRef.current = navService;
         savedNavigation.current = parseNavigationHash(hash) ?? parseNavigationHash(fallbackHash) ?? null;
-        navService.onHashChanged((changedHash) => {
-          hashChangeHandlerRef.current(changedHash);
-        });
-      } else {
-        savedNavigation.current = parseNavigationHash(fallbackHash) ?? null;
+        listen(navService);
+        setNavigationReady(true);
+        return;
       }
+
+      savedNavigation.current = parseNavigationHash(fallbackHash) ?? null;
       setNavigationReady(true);
+
+      // The host may still deliver its navigation service, only later than it
+      // was waited for (a slow cold load). Ask once more; a host that has none
+      // answers straight away. If it arrives, take it over, so routes and Back
+      // work for the rest of the session, and apply the route it holds unless
+      // the user has already gone somewhere.
+      const navigationCount = navigationCountRef.current;
+      const lateService = await host.getNavigation().catch(() => undefined);
+      if (cancelled || !lateService) return;
+      const hash = await readHostHash(lateService);
+      if (cancelled) return;
+      navigationServiceRef.current = lateService;
+      listen(lateService);
+      setLateNavigation({ hash, navigationCount });
     }
     void initNavigation();
+    return () => {
+      cancelled = true;
+    };
   }, [host]);
+
+  // Applies the route of a navigation service that arrived late, once the wiki
+  // it names has loaded.
+  useEffect(() => {
+    if (!lateNavigation || loadState !== "ready" || !activeWikiId) {
+      return;
+    }
+    setLateNavigation(undefined);
+
+    const navService = navigationServiceRef.current;
+    const parsed = parseNavigationHash(lateNavigation.hash);
+    const userMoved = navigationCountRef.current !== lateNavigation.navigationCount || isEditing;
+    if (parsed && !userMoved && parsed.pagePath !== lastNavigatedPathRef.current) {
+      const targetWikiId = findNavigationWikiId(parsed, wikis) ?? activeWikiId;
+      if (targetWikiId !== activeWikiId) {
+        savedNavigation.current = parsed;
+        setActiveWikiId(targetWikiId);
+      } else {
+        void loadPageByPath(parsed.pagePath, true, parsed.anchor);
+      }
+      return;
+    }
+
+    const anchor = parsed && !userMoved && parsed.pagePath === lastNavigatedPathRef.current ? parsed.anchor : undefined;
+    if (anchor) {
+      setActiveAnchor(anchor);
+    }
+
+    // Otherwise the page on screen stays, and the address is brought into line
+    // with it now that there is a host to write it to.
+    if (activePage) {
+      const pageHash = buildNavigationHash(activeWiki, activePage.path, wikis);
+      setNavigationHash(navService, anchor ? withHashAnchor(pageHash, anchor) : pageHash);
+      try {
+        navService?.setDocumentTitle(pageTitleFromPath(activePage.path));
+      } catch {
+        // Non-fatal: leave the host-managed title unchanged.
+      }
+    }
+  }, [activePage, activeWiki, activeWikiId, isEditing, lateNavigation, loadPageByPath, loadState, wikis]);
 
   // Reflect the active page's name in the host browser tab. The extension runs
   // in a cross-origin iframe, so setting document.title here has no effect on
@@ -1447,10 +1547,10 @@ export function WikiBrowser({
 
         if (initialPage) {
           lastNavigatedPathRef.current = initialPage.path;
-          setNavigationHash(
-            navigationServiceRef.current,
-            buildNavigationHash(activeWiki, initialPage.path, wikis)
-          );
+          // Keep a deep link's heading in the address, so the URL copied from
+          // it still opens at that heading.
+          const pageHash = buildNavigationHash(activeWiki, initialPage.path, wikis);
+          setNavigationHash(navigationServiceRef.current, savedAnchor ? withHashAnchor(pageHash, savedAnchor) : pageHash);
         } else if (missingPath) {
           // Written back so the address carries the route in its sign-in-safe
           // form too; the hash itself is unchanged.
@@ -1735,6 +1835,7 @@ export function WikiBrowser({
       const targetWikiId = wikiName ? wikis.find((wiki) => wiki.name === wikiName)?.id : undefined;
       if (targetWikiId && targetWikiId !== activeWikiId) {
         savedNavigation.current = { pagePath: path, wikiId: targetWikiId, wikiName };
+        navigationCountRef.current += 1;
         setActiveWikiId(targetWikiId);
         return;
       }
@@ -2478,6 +2579,7 @@ export function WikiBrowser({
                   }
 
                   savedNavigation.current = null;
+                  navigationCountRef.current += 1;
                   setActiveWikiId(wikiId);
                 })();
               }}
