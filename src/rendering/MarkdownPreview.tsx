@@ -191,9 +191,6 @@ const ATTACHMENT_IMAGE_ATTR = "data-powerwiki-image";
 // string it has to find and rewrite when a new revision is saved.
 const ATTACHMENT_SOURCE_ATTR = "data-powerwiki-image-src";
 
-// An attachment image that could not be fetched (see enrichImages).
-const IMAGE_FAILED_ATTR = "data-powerwiki-image-failed";
-
 // A page link's href as authored, kept when the href itself is replaced by an
 // absolute Azure DevOps URL (see rewritePageLinks). Clicks resolve from this.
 const PAGE_LINK_HREF_ATTR = "data-powerwiki-href";
@@ -248,12 +245,7 @@ function enrichImages(container: HTMLElement, ctx: ImageEnrichmentContext): void
       continue;
     }
 
-    if (ctx.failed.has(target)) {
-      // Stops the stylesheet keeping room for an image that is not coming.
-      image.setAttribute(IMAGE_FAILED_ATTR, "");
-      continue;
-    }
-    if (ctx.inFlight.has(target)) {
+    if (ctx.failed.has(target) || ctx.inFlight.has(target)) {
       continue;
     }
     ctx.inFlight.add(target);

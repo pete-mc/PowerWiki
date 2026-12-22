@@ -22,7 +22,6 @@ import {
   type PullRequestsSpec,
   type PullRequestStatusFilter,
 } from "./pullRequests";
-import { setWidgetBusy } from "./widgetLoading";
 
 export type PullRequestsLoader = (spec: PullRequestsSpec) => Promise<PullRequestList>;
 
@@ -177,7 +176,6 @@ export function enrichPullRequests(container: HTMLElement, ctx: PullRequestsEnri
       renderPullRequestsMessage(element, INVALID_PLACEHOLDER);
       continue;
     }
-    setWidgetBusy(element, false);
     const key = pullRequestsKey(spec);
     const cached = ctx.cache.get(key);
     if (cached) {
@@ -197,7 +195,6 @@ export function enrichPullRequests(container: HTMLElement, ctx: PullRequestsEnri
     }
 
     renderPullRequestsMessage(element, `Loading pull requests in ${spec.repo}.`, false);
-    setWidgetBusy(element, true);
     if (ctx.inFlight.has(key)) {
       continue;
     }

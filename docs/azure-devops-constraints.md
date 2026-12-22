@@ -318,21 +318,6 @@ showed its compact top bar with a menu button and no left navigation.
   4. `pages?path=<target>`
   5. One `pages?path=<ancestor>` for each ancestor level, one after another.
 
-  Where the 1.1–1.4 s before the first wiki call goes (measured on 1.20.0.126,
-  throttled and warm, from the messages the host sends the frame): the SDK
-  handshake answers about 350 ms after the frame's document loads; the REST
-  clients' location-service lookups take another 350 ms, and their resource
-  area lookups 300 ms more; the first access token then took 450 ms. The
-  navigation service and its hash had both answered long before the token, so
-  waiting for the route was never the slow part, but the wiki list was only
-  asked for after it. Since AB#1983 the hub asks for the navigation service,
-  the wiki list and a token as soon as the SDK is ready; the wiki list no
-  longer waits for the clone URL; the root list, the page, its ancestors'
-  lists and the clone URL go out together; and a return visit starts from the
-  wiki list and page tree kept in the frame's localStorage (names and paths
-  only, never page content).
-  The budget that follows from this is in `docs/testing-layers.md`.
-
 *Unmeasured:* WebKit and iOS Safari, since the signed-in profile is Chromium
 only. Also unmeasured: a real on-screen keyboard (`interactive-widget`, whether
 the frame is resized or overlaid), the camera behind `capture`, haptics, Edge
