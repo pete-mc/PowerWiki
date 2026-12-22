@@ -103,6 +103,14 @@ overrides the folder). Restart the server in your assistant after changing them.
 claude mcp add powerwiki -- npx -y powerwiki-mcp
 ```
 
+**OpenAI Codex** (the CLI, the IDE extension and the desktop app share
+`~/.codex/config.toml`):
+
+```bash
+codex mcp add powerwiki -- npx -y powerwiki-mcp
+npx powerwiki-mcp install-skills --for codex
+```
+
 **Claude Desktop** (`claude_desktop_config.json`), **Cursor** and most other
 clients:
 
@@ -125,7 +133,9 @@ clients:
 ```
 
 Web-only assistants (claude.ai in a browser, ChatGPT on the web) cannot start
-a server on your machine.
+a server on your machine. ChatGPT on the web connects only to remote MCP
+servers and takes skills only as uploads on Business, Enterprise and Edu plans;
+use Codex instead.
 
 ## Tools
 
@@ -173,9 +183,13 @@ Creating or changing draw.io diagrams needs the free
 which renders the diagram on your machine; set `POWERWIKI_DRAWIO_PATH` if it is
 not in the usual place. (diagrams.net's hosted editor refuses headless
 browsers, so it cannot be used for this.) Reading a diagram's XML needs
-nothing.
+nothing. If the app is missing, the draw.io tools are still offered and answer
+with the install command for your system (`winget install --id JGraph.Draw -e`
+on Windows, `brew install --cask drawio` on macOS, `snap install drawio` on
+Linux), so your assistant can offer to install it; it should ask you first. The
+server looks for the app each time, so there is no restart after installing.
 
-A tool whose requirement is missing is not offered. Exports are written to your
+Otherwise a tool whose requirement is missing is not offered. Exports are written to your
 Downloads folder unless the call names a path or `POWERWIKI_MCP_EXPORT_DIR` is
 set.
 
@@ -193,12 +207,14 @@ the ability to do it.
 | `powerwiki-reorganise` | Moves and renames with the link preview, keeping order and subpages |
 | `powerwiki-export` | Word and PDF export of a page or section |
 
-- **Clients with skills** (Claude Code, Claude apps, Copilot and others that
+- **Clients with skills** (Claude Code, OpenAI Codex, Copilot and others that
   read `SKILL.md` folders): `npx powerwiki-mcp install-skills` copies them to
-  `~/.claude/skills`; `--project <folder>` puts them in that repository's
-  `.claude/skills`, and `--dest <folder>` anywhere else. The conventions skill
+  `~/.claude/skills` for Claude Code; `--for codex` copies them to
+  `~/.agents/skills` for Codex, and `--for all` to both. `--project <folder>`
+  puts them in that repository's `.claude/skills` or `.agents/skills`, and
+  `--dest <folder>` anywhere else. The conventions skill
   is useful on its own when you edit a cloned wiki without the server.
-- **Other clients** (ChatGPT and others) get each skill as an MCP **prompt** of
+- **Other clients** get each skill as an MCP **prompt** of
   the same name, and the core conventions in the server's instructions.
 
 ### Claude Code plugin

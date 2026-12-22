@@ -55,6 +55,14 @@ const HOST_PAGE_LAYOUT_SERVICE_ID = "ms.vss-features.host-page-layout-service";
 // stalled host degrades to hash-based navigation rather than hanging.
 const HOST_NAVIGATION_TIMEOUT_MS = 3000;
 
+// How long the hub waits for the navigation service before loading without it.
+// Longer than HOST_NAVIGATION_TIMEOUT_MS because the route is in that service:
+// a cold load on a slow connection or a busy machine took more than three
+// seconds to deliver it, and giving up then opened the home page instead of the
+// page the link was for (the iframe's own hash never holds the route). The app
+// shows "Loading wiki" meanwhile, and a healthy host answers long before this.
+const HOST_NAVIGATION_WAIT_MS = 20000;
+
 export async function createAzureDevOpsWikiHost(surface: AzureDevOpsSurface = "hub"): Promise<WikiHost> {
   await SDK.init({ loaded: false });
   await SDK.ready();
@@ -160,6 +168,10 @@ export class AzureDevOpsWikiHost implements WikiHost {
   // capability set rather than a scheme/origin allowlist: author Markdown must
   // never get to select where the reader's bearer token is sent.
   private readonly trustedAttachmentUrls = new Set<string>();
+  // Asked for once and kept, so a second getNavigation() after a timeout picks
+  // up a service that arrives late rather than starting another request (and
+  // another hash poll).
+  private navigation?: Promise<WikiHostNavigation>;
 
   public constructor(context: WikiHostContext, surface: AzureDevOpsSurface = "hub") {
     this.context = context;
@@ -273,10 +285,8 @@ export class AzureDevOpsWikiHost implements WikiHost {
       return Promise.resolve(undefined);
     }
 
-    return resolveWithinTimeout(
-      SDK.getService<IHostNavigationService>(HOST_NAVIGATION_SERVICE_ID).then(withQueryRoute),
-      HOST_NAVIGATION_TIMEOUT_MS
-    );
+    this.navigation ??= SDK.getService<IHostNavigationService>(HOST_NAVIGATION_SERVICE_ID).then(withQueryRoute);
+    return resolveWithinTimeout(this.navigation, HOST_NAVIGATION_WAIT_MS);
   }
 
   public async loadImageObjectUrl(url: string): Promise<string> {
@@ -443,9 +453,27 @@ function writeQueryRoute(service: IHostNavigationService, hash: string): void {
   }
 }
 
+/**
+ * Whether two hashes name the same route, however each is escaped.
+ *
+ * The host does not hand a hash back exactly as it was set: it may decode it,
+ * and it reads a raw `+` as a space. Compared as strings, the poll took the
+ * host's spelling of the page on screen for a navigation, went to the path it
+ * spelled (for "C++ tips", a page that does not exist) and rewrote `?route=` to
+ * match. So both sides are decoded, and `+` is treated as the space the host
+ * makes of it, before comparing.
+ */
 function sameHash(a: string | undefined, b: string | undefined): boolean {
-  const strip = (value: string | undefined) => (value ?? "").replace(/^#/, "");
-  return strip(a) === strip(b);
+  return routeKey(a) === routeKey(b);
+}
+
+function routeKey(value: string | undefined): string {
+  const raw = (value ?? "").replace(/^#/, "").replace(/\+/g, " ");
+  try {
+    return decodeURIComponent(raw).replace(/\+/g, " ");
+  } catch {
+    return raw;
+  }
 }
 
 /** A PowerWiki route (`/Page`, `/wikis/...`), not empty or sign-in's `ctx=...`. */

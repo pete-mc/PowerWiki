@@ -1,6 +1,8 @@
-// Diagram and export tools, registered when the render worker (and, for
-// creating draw.io diagrams, the draw.io desktop app) is available. A host that
-// cannot do something does not offer it.
+// Diagram and export tools, registered when the render worker is available. A
+// host that cannot do something does not offer it, with one exception: the
+// draw.io tools are offered even before the draw.io desktop app is installed,
+// and say how to install it, because an assistant cannot explain a tool it
+// cannot see and installing the app needs no restart.
 
 import { existsSync, promises as fs } from "node:fs";
 import * as os from "node:os";
@@ -25,7 +27,7 @@ import type { LoadBytes, RenderPage, RenderWorker } from "./renderWorker";
 export interface RenderToolDependencies {
   /** Absent when no browser could be started. */
   readonly worker?: RenderWorker;
-  /** Absent when the draw.io desktop app is not installed. */
+  /** Absent in a host that cannot render draw.io at all. */
   readonly drawio?: DrawioExporter;
   /** Where exports go when the call names no path. */
   readonly exportDir?: string;
@@ -260,6 +262,7 @@ export function renderToolsExtension(deps: RenderToolDependencies) {
             annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
           },
           guarded(async (args) => {
+            await drawio.ensureAvailable?.();
             const problem = validateDrawioXml(args.xml);
             if (problem) {
               throw new Error(problem);
@@ -302,6 +305,7 @@ export function renderToolsExtension(deps: RenderToolDependencies) {
             annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
           },
           guarded(async (args) => {
+            await drawio.ensureAvailable?.();
             const problem = validateDrawioXml(args.xml);
             if (problem) {
               throw new Error(problem);

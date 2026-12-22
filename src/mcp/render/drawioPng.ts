@@ -3,7 +3,9 @@
 // Reading the XML back needs nothing but the PNG. Producing a new PNG needs a
 // draw.io renderer: the server uses the draw.io desktop app's command-line
 // export when it is installed. (diagrams.net's hosted editor refuses headless
-// browsers, so it is not used for this.)
+// browsers, so it is not used for this.) The app is looked for when a diagram
+// is drawn, not only at start-up, so installing it mid-session just works; when
+// it is missing, the tool says how to install it and leaves that to the user.
 
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
@@ -120,8 +122,66 @@ export async function findDrawio(env: NodeJS.ProcessEnv = process.env): Promise<
 }
 
 export interface DrawioExporter {
+  /** Throws DrawioMissingError when there is nothing to render with. */
+  ensureAvailable?(): Promise<void>;
   /** Renders diagram XML to a PNG with the XML embedded. */
   exportPng(xml: string): Promise<Buffer>;
+}
+
+export class DrawioMissingError extends Error {
+  constructor(message = drawioInstallHint()) {
+    super(message);
+    this.name = "DrawioMissingError";
+  }
+}
+
+const DRAWIO_RELEASES = "https://github.com/jgraph/drawio-desktop/releases";
+
+/** What to tell an assistant when the draw.io desktop app is missing. */
+export function drawioInstallHint(platform: NodeJS.Platform = process.platform): string {
+  const command =
+    platform === "win32"
+      ? "On Windows: winget install --id JGraph.Draw -e"
+      : platform === "darwin"
+        ? "On macOS: brew install --cask drawio"
+        : "On Linux: sudo snap install drawio (or the .deb, .rpm or AppImage from the releases page)";
+  return [
+    "Creating or changing draw.io diagrams needs the free draw.io desktop app, which is not installed on this computer.",
+    "Ask the user whether to install it; do not install it without their agreement.",
+    `${command}`,
+    `Or download it from ${DRAWIO_RELEASES}.`,
+    "Once it is installed, call this tool again: no restart is needed. If it is installed somewhere unusual, set POWERWIKI_DRAWIO_PATH to the executable and restart the server."
+  ].join("\n");
+}
+
+/**
+ * Finds the draw.io desktop app when a diagram is drawn and remembers it once
+ * found, so an install made during the session is picked up.
+ */
+export function installedDrawioExporter(
+  env: NodeJS.ProcessEnv = process.env,
+  find: (env: NodeJS.ProcessEnv) => Promise<string | undefined> = findDrawio,
+  exporterFor: (executable: string) => DrawioExporter = drawioCliExporter
+): DrawioExporter {
+  let exporter: DrawioExporter | undefined;
+  const resolve = async (): Promise<DrawioExporter> => {
+    if (!exporter) {
+      const executable = await find(env);
+      if (!executable) {
+        throw new DrawioMissingError();
+      }
+      exporter = exporterFor(executable);
+    }
+    return exporter;
+  };
+  return {
+    async ensureAvailable() {
+      await resolve();
+    },
+    async exportPng(xml) {
+      return (await resolve()).exportPng(xml);
+    }
+  };
 }
 
 /** Exports through the draw.io desktop app's CLI (`-x -f png -e`). */
