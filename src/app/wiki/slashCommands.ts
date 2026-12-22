@@ -89,6 +89,13 @@ const BASE_COMMANDS: readonly SlashCommand[] = [
     insertText: "::: query-chart ${1:query-id} type=${2:pie} groupBy=${3:System.State} :::",
     asSnippet: true,
   },
+  {
+    label: "Work item tree",
+    detail: "Draw a work item and its children as a live diagram",
+    keywords: "board work items hierarchy parent child epic feature backlog diagram",
+    insertText: "::: workitem-tree ${1:work-item-id} depth=${2:2} :::",
+    asSnippet: true,
+  },
 ];
 
 const MERMAID_COMMANDS: readonly SlashCommand[] = MERMAID_SNIPPETS.map((snippet) => ({

@@ -19,6 +19,7 @@ import type {
   WorkItemBadgeDetails
 } from "../rendering/MarkdownPreview";
 import type { QueryChartData } from "../rendering/queryChart";
+import type { WorkItemTreeData } from "../rendering/workItemTree";
 import type { WikiSummary } from "../wiki/WikiPage";
 import type { WikiRepositoryClient } from "../wiki/WikiRepositoryClient";
 import type { WikiSearchOutcome } from "../wiki/wikiSearch";
@@ -171,6 +172,12 @@ export interface WorkItemProvider {
    * so it needs nothing beyond the work item read access query tables use.
    */
   getQueryChartData(queryId: string, field: string): Promise<QueryChartData>;
+  /**
+   * A work item and its descendants over parent–child links, `depth` levels
+   * down, for a work item tree. Read-only, like query tables: it needs nothing
+   * beyond the work item read access they use.
+   */
+  getWorkItemTree(rootId: number, depth: number): Promise<WorkItemTreeData>;
   /**
    * The work items linking to a wiki page.
    *

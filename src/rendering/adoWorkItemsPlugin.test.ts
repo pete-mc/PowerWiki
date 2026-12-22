@@ -68,3 +68,44 @@ describe("query-chart directive", () => {
     expect(md.render(`::: query-table ${id} :::`)).not.toContain("data-powerwiki-query-chart");
   });
 });
+
+describe("workitem-tree directive", () => {
+  it("renders an inline placeholder carrying the validated parameters", () => {
+    const ok = md.render('::: workitem-tree #5 depth=3 types="User Story,Bug" hideDone :::');
+    expect(ok).toContain('data-powerwiki-workitem-tree="5"');
+    expect(ok).toContain('data-powerwiki-tree-depth="3"');
+    expect(ok).toContain('data-powerwiki-tree-types="User Story,Bug"');
+    expect(ok).toContain('data-powerwiki-tree-hide-done="true"');
+  });
+
+  it("uses the defaults and omits absent parameters", () => {
+    const html = md.render("::: workitem-tree 5 :::");
+    expect(html).toContain('data-powerwiki-tree-depth="2"');
+    expect(html).not.toContain("data-powerwiki-tree-types");
+    expect(html).not.toContain("data-powerwiki-tree-hide-done");
+  });
+
+  it("consumes a block form up to its closing :::", () => {
+    const html = md.render("::: workitem-tree 5 depth=1\n:::\n\nAfter");
+    expect(html).toContain('data-powerwiki-tree-depth="1"');
+    expect(html).not.toContain(":::");
+    expect(html).toMatch(/<p[^>]*>After<\/p>/);
+  });
+
+  it("shows an invalid directive as an inline error, escaped", () => {
+    const html = md.render("::: workitem-tree 5 depth=<img> :::");
+    expect(html).toContain("Work item tree: depth must be a whole number from 1 to 5.");
+    expect(html).not.toContain("<img>");
+    expect(html).not.toContain("data-powerwiki-workitem-tree");
+  });
+
+  it("refuses a type name with markup in it, escaped", () => {
+    const html = md.render('::: workitem-tree 5 types="User Story,<b>" :::');
+    expect(html).toContain("powerwiki-query-table-error");
+    expect(html).toContain("&quot;&lt;b&gt;&quot; is not a work item type name");
+  });
+
+  it("reports a missing id", () => {
+    expect(md.render("::: workitem-tree :::")).toContain("Add the work item");
+  });
+});

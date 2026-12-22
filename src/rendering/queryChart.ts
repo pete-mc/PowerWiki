@@ -67,7 +67,7 @@ export function isQueryId(value: string): boolean {
  * parameters are reported rather than ignored, so a typo shows up on the page.
  */
 export function parseQueryChartArgs(text: string): QueryChartParseResult {
-  const tokens = tokenize(text.trim());
+  const tokens = tokenizeDirectiveArgs(text.trim());
   if (!tokens.ok) {
     return tokens;
   }
@@ -131,12 +131,17 @@ export function parseQueryChartArgs(text: string): QueryChartParseResult {
   return { ok: true, spec: { queryId: first.value, type, groupBy, title, top } };
 }
 
-interface ArgToken {
+export interface ArgToken {
   readonly key?: string;
   readonly value: string;
 }
 
-function tokenize(text: string): { ok: true; values: ArgToken[] } | { ok: false; error: string } {
+/**
+ * Splits a directive's argument text into bare words and `key=value` /
+ * `key="quoted value"` pairs. Shared by the `::: query-chart :::` and
+ * `::: workitem-tree :::` directives.
+ */
+export function tokenizeDirectiveArgs(text: string): { ok: true; values: ArgToken[] } | { ok: false; error: string } {
   const values: ArgToken[] = [];
   let index = 0;
 

@@ -6,14 +6,17 @@ import {
   WorkItemErrorPolicy,
   WorkItemTrackingRestClient,
   type WorkItem,
+  type WorkItemBatchGetRequest,
   type WorkItemFieldReference,
   type WorkItemLink
 } from "azure-devops-extension-api/WorkItemTracking";
 
 import type { QueryChartData } from "../rendering/queryChart";
+import { trimTreeToDepth, type WorkItemTreeData, type WorkItemTreeItem } from "../rendering/workItemTree";
 import type { LinkedWorkItem, LinkedWorkItemsResult } from "./LinkedWorkItem";
 import { workItemIdsForArtifactUri } from "./artifactUriQueryResult";
 import { orderLinkedWorkItems } from "./linkedWorkItemOrder";
+import { treeLinksFromRelations, workItemTreeWiql } from "./workItemTreeQuery";
 
 export interface QueryTableColumn {
   readonly name: string;
@@ -78,6 +81,24 @@ const QUERY_TOP = 200;
 const CHART_QUERY_TOP = 1000;
 const WORK_ITEMS_BATCH = 200;
 
+/**
+ * Most work items a work item tree reads. The diagram draws far fewer (see
+ * MAX_TREE_NODES); reading more lets `types` and `hideDone` filter a large
+ * tree before it is capped.
+ */
+const TREE_ITEMS_TOP = 1000;
+const TREE_FIELDS = [
+  "System.WorkItemType",
+  "System.Title",
+  "System.State",
+  "System.TeamProject"
+];
+
+interface StateStyle {
+  readonly category: string;
+  readonly color: string;
+}
+
 const LINKED_WORK_ITEM_FIELDS = [
   "System.WorkItemType",
   "System.Title",
@@ -91,6 +112,7 @@ export class AzureDevOpsWorkItemClient {
   private typeIconsPromise?: Promise<ReadonlyMap<string, { icon: string; color: string }>>;
   private readonly iconSvgCache = new Map<string, Promise<string | undefined>>();
   private readonly stateCategoryCache = new Map<string, Promise<ReadonlyMap<string, string>>>();
+  private readonly stateStyleCache = new Map<string, Promise<ReadonlyMap<string, StateStyle>>>();
 
   public constructor(private readonly projectName: string) {}
 
@@ -273,6 +295,88 @@ export class AzureDevOpsWorkItemClient {
       truncated: ids.length >= CHART_QUERY_TOP,
       values
     };
+  }
+
+  /**
+   * A work item and its descendants over parent–child links, for a work item
+   * tree: one recursive WIQL link query, trimmed to `depth` here so only the
+   * items drawn are read, then the items in batches of 200. Work items in
+   * other projects are read too (the batch call is not scoped to a project),
+   * and anything the reader cannot see is omitted rather than failing the tree.
+   */
+  public async getWorkItemTree(rootId: number, depth: number): Promise<WorkItemTreeData> {
+    const result = await this.client.queryByWiql({ query: workItemTreeWiql(rootId) }, this.projectName);
+    const trimmed = trimTreeToDepth(rootId, treeLinksFromRelations(result.workItemRelations ?? []), depth);
+    const ids = trimmed.ids.slice(0, TREE_ITEMS_TOP);
+    const read = new Set(ids);
+    // Breadth-first ids, so the kept ones are a connected top of the tree.
+    const links = trimmed.links.filter((link) => read.has(link.child));
+
+    const workItems: WorkItem[] = [];
+    for (let start = 0; start < ids.length; start += WORK_ITEMS_BATCH) {
+      const batch = await this.client.getWorkItemsBatch({
+        ids: ids.slice(start, start + WORK_ITEMS_BATCH),
+        fields: TREE_FIELDS,
+        errorPolicy: WorkItemErrorPolicy.Omit
+      } as WorkItemBatchGetRequest);
+      // Omitted (deleted or unreadable) items come back as null.
+      workItems.push(...batch.filter((workItem): workItem is WorkItem => Boolean(workItem)));
+    }
+
+    const styles = await this.resolveStateStyles(
+      workItems.map((workItem) => ({
+        project: fieldValue(workItem, "System.TeamProject") ?? this.projectName,
+        type: fieldValue(workItem, "System.WorkItemType") ?? ""
+      }))
+    );
+
+    const items: WorkItemTreeItem[] = workItems.map((workItem) => {
+      const project = fieldValue(workItem, "System.TeamProject");
+      const type = fieldValue(workItem, "System.WorkItemType");
+      const state = fieldValue(workItem, "System.State");
+      const style = type && state ? styles.get(`${project ?? this.projectName}|${type}|${state}`) : undefined;
+      return {
+        id: workItem.id,
+        type,
+        title: fieldValue(workItem, "System.Title"),
+        state,
+        category: style?.category,
+        color: style?.color,
+        project
+      };
+    });
+
+    return { rootId, links, items, project: this.projectName, truncated: trimmed.ids.length > TREE_ITEMS_TOP };
+  }
+
+  /**
+   * State category and colour keyed by `<project>|<type>|<state>`, each type's
+   * states read once per session. Best-effort: without them the node is drawn
+   * in the theme's default style.
+   */
+  private async resolveStateStyles(
+    types: readonly { readonly project: string; readonly type: string }[]
+  ): Promise<ReadonlyMap<string, StateStyle>> {
+    const styles = new Map<string, StateStyle>();
+    const unique = new Map(types.filter((entry) => entry.type).map((entry) => [`${entry.project}|${entry.type}`, entry]));
+
+    await Promise.all(
+      [...unique].map(async ([key, entry]) => {
+        let states = this.stateStyleCache.get(key);
+        if (!states) {
+          states = this.client
+            .getWorkItemTypeStates(entry.project, entry.type)
+            .then((values) => new Map(values.map((value) => [value.name, { category: value.category, color: value.color }])))
+            .catch(() => new Map<string, StateStyle>());
+          this.stateStyleCache.set(key, states);
+        }
+        for (const [state, style] of await states) {
+          styles.set(`${key}|${state}`, style);
+        }
+      })
+    );
+
+    return styles;
   }
 
   /**

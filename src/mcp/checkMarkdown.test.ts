@@ -48,5 +48,6 @@ describe("checkMarkdown", () => {
   it("accepts closed ::: blocks and single-line query tables", () => {
     expect(messages("::: mermaid\nflowchart LR\n:::\n::: query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 :::")).toEqual([]);
     expect(messages('::: query-chart 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 type=bar title="By state" :::')).toEqual([]);
+    expect(messages('::: workitem-tree 5 depth=3 types="Epic,User Story" hideDone :::')).toEqual([]);
   });
 });

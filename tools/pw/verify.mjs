@@ -616,6 +616,74 @@ try {
     }
   }
 
+  // Work item tree (AB#1951): a temporary page drawing the Power Wiki epic
+  // (#5, which has many child Issues) one level deep must render a Mermaid
+  // flowchart with more than one node, each work item node wired to open its
+  // form (a tab stop and the work item id). Nothing is clicked: opening the
+  // form is the same host call the #1234 badges make. The page goes in and out
+  // through the wiki pages REST API and is deleted whether or not this passes.
+  {
+    const api = authenticatedRequestContext.request;
+    const treePage = `/PW-Smoke-Tree-${Date.now()}`;
+    let pagesUrl;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(treePage)}&api-version=7.1`, {
+        headers: { "Content-Type": "application/json" },
+        data: { content: "# Work item tree smoke\n\n::: workitem-tree 5 depth=1 :::\n" },
+      });
+      created = put.ok();
+      check(created, `work item tree: created the temporary page (${put.status()})`);
+      if (created) {
+        frame = await openWikiPage(page, `#${treePage}`);
+        await frame
+          .waitForSelector(".powerwiki-workitem-tree pre.mermaid-rendered svg [data-powerwiki-tree-item]", { timeout: 60000 })
+          .catch(() => {});
+        const tree = await frame.evaluate(() => {
+          const root = document.querySelector(".powerwiki-workitem-tree");
+          const svg = root?.querySelector("pre.mermaid-rendered svg");
+          const wired = [...(svg?.querySelectorAll("[data-powerwiki-tree-item]") ?? [])];
+          return {
+            flowchart: svg?.getAttribute("aria-roledescription") ?? "",
+            nodes: svg?.querySelectorAll("g.node").length ?? 0,
+            wired: wired.length,
+            focusable: wired.filter((node) => node.getAttribute("tabindex") === "0" && node.getAttribute("role") === "link").length,
+            rootWired: Boolean(svg?.querySelector('[data-powerwiki-tree-item="5"]')),
+            toolbar: Boolean(root?.querySelector(".powerwiki-mermaid-tools")),
+            text: (root?.textContent ?? "").slice(0, 200),
+          };
+        });
+        check(
+          tree.flowchart.includes("flowchart") && tree.nodes > 1,
+          `work item tree: SVG flowchart rendered with ${tree.nodes} node(s) (${tree.text})`
+        );
+        check(
+          tree.rootWired && tree.wired > 1 && tree.focusable === tree.wired,
+          `work item tree: ${tree.wired} node(s) open their work item, ${tree.focusable} keyboard-focusable`
+        );
+        check(tree.toolbar, "work item tree: the diagram toolbar (zoom, SVG) is offered");
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-workitem-tree.png") });
+      }
+    } catch (error) {
+      check(false, `work item tree failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-workitem-tree-error.png") });
+    } finally {
+      if (created) {
+        frame = await returnHome(page, frame);
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(treePage)}&api-version=7.1`);
+          check(removed.ok(), `work item tree: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `work item tree: could not delete ${treePage} (${error.message})`);
+        }
+        frame = await returnHome(page, frame);
+      }
+    }
+  }
+
   // Rendering features (callouts, heading anchors, copy-code, syntax
   // highlighting) via the split editor's live preview — set the Monaco model
   // directly so bracket auto-closing can't corrupt the [!NOTE] marker.
