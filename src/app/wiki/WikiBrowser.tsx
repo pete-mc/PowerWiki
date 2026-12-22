@@ -85,10 +85,18 @@ import {
 import { useSplitScrollSync } from "./useSplitScrollSync";
 import { WikiPageTree, type WikiPageTreeActions } from "./WikiPageTree";
 import { WikiSearchResults } from "./WikiSearchResults";
+import { applySettledThread, settleThreadWithReply } from "./anchoredComments/threadActions";
+import { ReviewQueuePanel } from "./review/ReviewQueuePanel";
+import { reviewCandidatePaths, type ReviewEntry } from "./review/reviewQueue";
+import { useReviewQueue } from "./review/useReviewQueue";
+import { browserShareEnvironment, chooseShareMethod, shareMenuLabel, sharePageLink } from "./sharePage";
 import { organizationUrl } from "./aiSetup/aiSetupContent";
 import { filterWikiPageTree } from "./wikiTreeFilter";
-import { CloseIcon, CollapsePanelIcon, ExpandPanelIcon, PlusIcon, SearchIcon } from "./WikiPageIcons";
+import { CloseIcon, CollapsePanelIcon, CommentIcon, ExpandPanelIcon, PlusIcon, SearchIcon } from "./WikiPageIcons";
 import { WikiSelector } from "./WikiSelector";
+import { SectionEditor } from "./sectionEditing/SectionEditor";
+import { findPageSections, findSectionAtLine, matchLineEndings, sectionText, spliceSection } from "./sectionEditing/pageSections";
+import { sectionEditingAvailable, useCoarsePointer } from "./sectionEditing/sectionEditAvailability";
 
 /** Stable empty result, so clearing between pages is not a new object each time. */
 const NO_LINKED_WORK_ITEMS: LinkedWorkItemsResult = { items: [] };
@@ -448,6 +456,9 @@ export function pagePathCandidates(rawPath: string): string[] {
   return candidates;
 }
 
+/** How long an Apply from Needs your review waits for its page to open. */
+const REVIEW_APPLY_WAIT_MS = 60_000;
+
 export function WikiBrowser({
   host,
   navDrawer,
@@ -483,6 +494,17 @@ export function WikiBrowser({
   // The "Use with AI assistants" page takes over the content area until the
   // reader goes back or opens another page.
   const [aiSetupOpen, setAiSetupOpen] = useState(false);
+  // "Needs your review" (AB#1981) takes over the content area the same way.
+  const [reviewOpen, setReviewOpen] = useState(false);
+  // A suggestion applied from that list: its page opens, and once its comments
+  // have loaded the page's own Apply runs on it.
+  const [pendingReviewApply, setPendingReviewApply] = useState<{
+    readonly pageId: number;
+    readonly threadId: number;
+    readonly requestedAt: number;
+  }>();
+  // A short note after Share or Copy link.
+  const [shareNotice, setShareNotice] = useState<string>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   // Follow state for the active page: undefined = unknown/loading, null = not
@@ -529,6 +551,13 @@ export function WikiBrowser({
   // The suggestion being applied: once the page saves, its thread is answered
   // "Applied" and resolved.
   const [applyingSuggestion, setApplyingSuggestion] = useState<CommentThread | undefined>(undefined);
+  // Editing one section in a plain textarea (AB#1982). The draft is still the
+  // whole page - the section spliced into the text the edit started from - so
+  // saving, suggesting, drafts and merging all work as for any edit. Offsets
+  // are into editBase's content; `text` is the textarea's value as typed.
+  const [sectionEdit, setSectionEdit] = useState<
+    { readonly start: number; readonly end: number; readonly heading: string; readonly text: string } | undefined
+  >(undefined);
   const [error, setError] = useState<string>();
   const [editMode, setEditMode] = useState<EditMode>("code");
   const [isEditing, setIsEditing] = useState(false);
@@ -845,12 +874,55 @@ export function WikiBrowser({
     },
     [activePage]
   );
+  // Opens one section, by its heading's source line, in the section editor.
+  const startSectionEditing = useCallback(
+    (line: number) => {
+      if (!activePage) {
+        return;
+      }
+      const section = findSectionAtLine(activePage.content, line);
+      if (!section) {
+        return;
+      }
+
+      setDraftContent(activePage.content);
+      setEditBase({ content: activePage.content, version: activePage.version });
+      setMergeConflictsPending(false);
+      setEditMode("code");
+      setSaveError(undefined);
+      setSaveState("idle");
+      setSuggesting(undefined);
+      setSuggestionSummary("");
+      setSectionEdit({
+        start: section.start,
+        end: section.end,
+        heading: section.title,
+        // As a textarea reports it, so offsets into the value match the
+        // selection; the section's own line breaks go back on when it is spliced.
+        text: sectionText(activePage.content, section).replace(/\r\n?/g, "\n"),
+      });
+      setIsEditing(true);
+    },
+    [activePage]
+  );
+  const changeSectionText = useCallback(
+    (text: string) => {
+      if (!sectionEdit || !editBase) {
+        return;
+      }
+      setSectionEdit({ ...sectionEdit, text });
+      const original = editBase.content.slice(sectionEdit.start, sectionEdit.end);
+      setDraftContent(spliceSection(editBase.content, sectionEdit, matchLineEndings(text, original)));
+    },
+    [editBase, sectionEdit]
+  );
   // Leaving the editor, however it happens, ends suggestion mode and any apply.
   useEffect(() => {
     if (!isEditing) {
       setSuggesting(undefined);
       setSuggestionSummary("");
       setApplyingSuggestion(undefined);
+      setSectionEdit(undefined);
     }
   }, [isEditing]);
   const cancelEditing = useCallback(async () => {
@@ -960,6 +1032,7 @@ export function WikiBrowser({
     setSaveError(undefined);
     setSaveState("idle");
     setAiSetupOpen(false);
+    setReviewOpen(false);
   }, [activePage?.path]);
 
   // Runs after the reset effect above (declaration order matters): if this page
@@ -1253,6 +1326,42 @@ export function WikiBrowser({
   }, [navWidth]);
 
   const bookmarksAvailable = bookmarks.available;
+  // Needs your review reads comments, and the pages to look at come from Recent
+  // and Favourites: both are needed.
+  const reviewAvailable = capabilities.comments && bookmarksAvailable;
+
+  /**
+   * Shares the page on screen (AB#1981): the share sheet where the frame
+   * allows one, otherwise Copy link, always with the `?route=` link that
+   * survives sign-in. Runs straight from the tap, so the browser still counts
+   * it as one when it shares or copies.
+   */
+  const sharePageLinkUrl = useCallback(
+    (path: string) =>
+      capabilities.permalinks ? host.buildPageUrl(buildNavigationHash(activeWiki, path, wikis)) : undefined,
+    [activeWiki, capabilities.permalinks, host, wikis]
+  );
+  const shareActivePage = useCallback(async () => {
+    const url = activePage ? sharePageLinkUrl(activePage.path) : undefined;
+    if (!activePage || !url) {
+      return;
+    }
+    const outcome = await sharePageLink({ title: pageTitleFromPath(activePage.path), url });
+    if (outcome === "copied") {
+      setShareNotice("Link copied");
+    } else if (outcome === "failed") {
+      // Nothing could reach the clipboard: offer the link to copy by hand.
+      await dialogs.prompt("Copy this link to the page:", url);
+    }
+  }, [activePage, dialogs, sharePageLinkUrl]);
+
+  useEffect(() => {
+    if (!shareNotice) {
+      return;
+    }
+    const timer = window.setTimeout(() => setShareNotice(undefined), 3000);
+    return () => window.clearTimeout(timer);
+  }, [shareNotice]);
   const activeIsFavourite = activePage ? bookmarks.isFavourite(activePage.path) : false;
   const toggleFavourite = bookmarks.toggleFavourite;
 
@@ -1262,6 +1371,7 @@ export function WikiBrowser({
       return;
     }
 
+    const shareUrl = sharePageLinkUrl(activePage.path);
     const actions: HeaderMenuAction[] = [
       {
         id: isEditing ? "cancel-edit" : "edit-page",
@@ -1284,6 +1394,15 @@ export function WikiBrowser({
         disabled: isEditing,
         onClick: () => renamePageRef.current(activePage.path),
       },
+      ...(shareUrl
+        ? [
+            {
+              id: "share",
+              label: shareMenuLabel(chooseShareMethod(browserShareEnvironment(), { title: pageTitleFromPath(activePage.path), url: shareUrl })),
+              onClick: () => void shareActivePage(),
+            },
+          ]
+        : []),
       {
         id: "history",
         label: "History",
@@ -1317,6 +1436,17 @@ export function WikiBrowser({
         id: "favourite",
         label: activeIsFavourite ? "Remove from favourites" : "Add to favourites",
         onClick: () => toggleFavourite(activePage.path),
+      });
+    }
+
+    // Open suggestions and unanswered threads on the pages read lately. On a
+    // phone this menu is also the bottom bar's More, and the Pages sheet has it.
+    if (reviewAvailable) {
+      actions.splice(actions.findIndex((action) => action.id === "rename"), 0, {
+        id: "review",
+        label: "Needs your review",
+        disabled: isEditing,
+        onClick: () => setReviewOpen(true),
       });
     }
 
@@ -1358,7 +1488,7 @@ export function WikiBrowser({
     return () => {
       onHeaderMenuActionsChange?.([]);
     };
-  }, [activeIsFavourite, activePage, bookmarksAvailable, cancelEditing, capabilities.comments, capabilities.follow, capabilities.vsCodeHandoff, cloneUrl, followBusy, followSubscriptionId, host, isEditing, onHeaderMenuActionsChange, pageMeta?.id, startEditing, startSuggesting, toggleFavourite, toggleFollow]);
+  }, [activeIsFavourite, activePage, bookmarksAvailable, cancelEditing, capabilities.comments, capabilities.follow, capabilities.vsCodeHandoff, cloneUrl, followBusy, followSubscriptionId, host, isEditing, onHeaderMenuActionsChange, pageMeta?.id, reviewAvailable, shareActivePage, sharePageLinkUrl, startEditing, startSuggesting, toggleFavourite, toggleFollow]);
 
   // Resolve the clone URL once per wiki, not per menu open.
   useEffect(() => {
@@ -1971,6 +2101,16 @@ export function WikiBrowser({
   // phone), so one left open would hide the next page entirely. Close them when
   // the page changes there; docked beside the page, they stay open as before.
   const layoutMode = useLayoutMode();
+  // Phones get an edit button on each heading (AB#1982); see sectionEditAvailability.
+  const coarsePointer = useCoarsePointer();
+  const canEditSections = sectionEditingAvailable(layoutMode, coarsePointer) && Boolean(wikiClient && activeWikiId);
+  const sectionEditing = useMemo(
+    () =>
+      canEditSections && activePage && !isEditing
+        ? { lines: new Set(findPageSections(activePage.content).map((section) => section.line)), onEdit: startSectionEditing }
+        : undefined,
+    [activePage, canEditSections, isEditing, startSectionEditing]
+  );
   const drawerPagePath = useRef(activePage?.path);
   useEffect(() => {
     if (drawerPagePath.current === activePage?.path) {
@@ -1994,6 +2134,115 @@ export function WikiBrowser({
     setError: setCommentsError,
     wikiId: activeWikiId,
   });
+
+  // Needs your review (AB#1981): Recent and Favourites, bounded, read only
+  // while the list is open.
+  const reviewPaths = useMemo(
+    () => reviewCandidatePaths(bookmarks.bookmarks.recent, bookmarks.bookmarks.favourites),
+    [bookmarks.bookmarks.favourites, bookmarks.bookmarks.recent]
+  );
+  const reviewUser = useMemo(
+    () => ({ displayName: host.context.userDisplayName, id: userId }),
+    [host.context.userDisplayName, userId]
+  );
+  const reviewQueue = useReviewQueue({
+    client: wikiClient,
+    open: reviewOpen && reviewAvailable,
+    paths: reviewPaths,
+    user: reviewUser,
+    wikiId: activeWikiId,
+  });
+
+  /**
+   * Apply from the list goes through the page's own Apply, so the merge review
+   * and the conditional (ETag) save are exactly those of the comments panel:
+   * open the page if it is not on screen, then apply once its comments are in.
+   */
+  // A plain function of this render: handlePageSelected is declared further down.
+  const applyFromReview = async (entry: ReviewEntry) => {
+    setReviewOpen(false);
+    setPendingReviewApply({ pageId: entry.pageId, requestedAt: Date.now(), threadId: entry.thread.root.id });
+    if (pageMeta?.id !== entry.pageId) {
+      await handlePageSelected(entry.pagePath);
+    }
+  };
+
+  const pendingApplyThreads = anchoredComments.openThreads;
+  useEffect(() => {
+    if (!pendingReviewApply) {
+      return;
+    }
+    // A page that never opened (refused, gone, or left for another) must not
+    // start an Apply the next time it is visited.
+    if (Date.now() - pendingReviewApply.requestedAt > REVIEW_APPLY_WAIT_MS) {
+      setPendingReviewApply(undefined);
+      return;
+    }
+    if (commentsLoading || pageMeta?.id !== pendingReviewApply.pageId || isEditing) {
+      return;
+    }
+    const thread = pendingApplyThreads.find((candidate) => candidate.root.id === pendingReviewApply.threadId);
+    setPendingReviewApply(undefined);
+    if (thread?.suggestion) {
+      void handleApplySuggestion(thread);
+    } else {
+      setCommentsError("That suggestion is no longer open: someone has applied or dismissed it.");
+      showComments();
+    }
+    // handleApplySuggestion is a plain function of this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commentsLoading, isEditing, pageMeta?.id, pendingApplyThreads, pendingReviewApply, showComments]);
+
+  /** Dismisses a suggestion from the list, the way the panel does: an optional reason, then a settling reply. */
+  const dismissFromReview = useCallback(
+    async (entry: ReviewEntry): Promise<boolean> => {
+      if (!wikiClient || !activeWikiId) {
+        return false;
+      }
+      const reason = await dialogs.prompt("Dismiss this suggestion? Give a reason (optional).", "");
+      if (reason === undefined) {
+        return false;
+      }
+      const trimmed = reason.trim();
+      try {
+        const settled = await settleThreadWithReply(
+          wikiClient,
+          activeWikiId,
+          entry.pageId,
+          entry.thread,
+          trimmed ? `Dismissed: ${trimmed}` : "Dismissed",
+          userId
+        );
+        if (pageMeta?.id === entry.pageId) {
+          setComments((previous) => applySettledThread(previous, settled));
+        }
+        return true;
+      } catch (failure: unknown) {
+        await dialogs.alert(`The suggestion could not be dismissed: ${formatError(failure)}`);
+        return false;
+      }
+    },
+    [activeWikiId, dialogs, pageMeta?.id, userId, wikiClient]
+  );
+
+  const replyFromReview = useCallback(
+    async (entry: ReviewEntry, text: string): Promise<boolean> => {
+      if (!wikiClient || !activeWikiId) {
+        return false;
+      }
+      try {
+        const created = await wikiClient.addComment(activeWikiId, entry.pageId, text, entry.thread.root.id);
+        if (pageMeta?.id === entry.pageId) {
+          setComments((previous) => [...previous, created]);
+        }
+        return true;
+      } catch (failure: unknown) {
+        await dialogs.alert(`The reply could not be posted: ${formatError(failure)}`);
+        return false;
+      }
+    },
+    [activeWikiId, dialogs, pageMeta?.id, wikiClient]
+  );
 
   useEffect(() => {
     if (!activePage || isEditing) {
@@ -2788,6 +3037,9 @@ export function WikiBrowser({
     }
     const latest = await wikiClient.getPage(wikiId, path);
     const merged = threeWayMerge(base.content, ours, latest.content);
+    // The section's offsets were into the text the edit started from; the
+    // merged page goes to the full editor, which is where conflicts are marked.
+    setSectionEdit(undefined);
 
     setActivePage((current) => (current?.path === path ? latest : current));
     setEditBase({ content: latest.content, version: latest.version });
@@ -3440,6 +3692,19 @@ export function WikiBrowser({
                   <span>Search all pages for “{sheetQuery}”</span>
                 </button>
               ) : null}
+              {!sheetQuery && reviewAvailable ? (
+                <button
+                  className="powerwiki-sheet-review"
+                  onClick={() => {
+                    closeNavDrawer();
+                    setReviewOpen(true);
+                  }}
+                  type="button"
+                >
+                  <CommentIcon />
+                  <span>Needs your review</span>
+                </button>
+              ) : null}
               {!sheetQuery && bookmarks.available ? (
                 <PageBookmarkLists
                   activePath={activePage?.path}
@@ -3532,6 +3797,21 @@ export function WikiBrowser({
             pages={pageLinks}
             query={searchQuery}
           />
+        ) : reviewOpen && reviewAvailable && !isEditing ? (
+          <ReviewQueuePanel
+            loading={reviewQueue.loading}
+            onApply={applyFromReview}
+            onClose={() => setReviewOpen(false)}
+            onDismiss={dismissFromReview}
+            onOpenPage={(path) => {
+              setReviewOpen(false);
+              void handlePageSelected(path);
+            }}
+            onRefresh={reviewQueue.refresh}
+            onReply={replyFromReview}
+            pageCount={reviewPaths.length}
+            queue={reviewQueue.queue}
+          />
         ) : aiSetupOpen && activePage && !isEditing ? (
           <WikiAiSetupPage
             onClose={() => setAiSetupOpen(false)}
@@ -3544,6 +3824,35 @@ export function WikiBrowser({
                 : undefined,
               pageTitle: pageTitle(activePage.path),
             }}
+          />
+        ) : activePage && isEditing && sectionEdit ? (
+          <SectionEditor
+            changed={hasUnsavedChanges}
+            error={saveState === "failed" ? saveError : undefined}
+            heading={sectionEdit.heading}
+            onCancel={cancelEditing}
+            onChange={changeSectionText}
+            onOpenFullEditor={() => setSectionEdit(undefined)}
+            onSave={() => void (suggesting ? handleSubmitSuggestion() : handleSavePage())}
+            onUploadAttachment={wikiClient && activeWikiId ? uploadAttachment : undefined}
+            pageTitle={pageTitle(activePage.path)}
+            saving={saveState === "saving"}
+            suggest={
+              capabilities.comments && pageMeta?.id
+                ? {
+                    enabled: Boolean(suggesting),
+                    onToggle: (enabled) => {
+                      setSuggesting(enabled ? {} : undefined);
+                      setSuggestionSummary("");
+                      setSaveError(undefined);
+                      setSaveState("idle");
+                    },
+                    summary: suggestionSummary,
+                    onSummaryChange: setSuggestionSummary,
+                  }
+                : undefined
+            }
+            value={sectionEdit.text}
           />
         ) : activePage && isEditing ? (
           <section className="wiki-editor-shell" aria-label={`Editing ${pageTitle(activePage.path)}`}>
@@ -3791,6 +4100,7 @@ export function WikiBrowser({
               onEditDiagram={handleEditDiagram}
               onToggleTask={handleToggleTask}
               linkEmbeds={capabilities.embeds ? "frames" : undefined}
+              sectionEditing={sectionEditing}
               onThisPage
             />
             </AnchoredCommentsLayer>
@@ -3828,6 +4138,7 @@ export function WikiBrowser({
           onReply={anchoredComments.reply}
           onSelectThread={anchoredComments.selectThread}
           onSetResolved={anchoredComments.setResolved}
+          onReact={anchoredComments.react}
           canResolve={anchoredComments.canResolve}
           // Applying and dismissing go with editing, which every host with
           // comments offers; the service's own permissions decide the save.
@@ -3883,6 +4194,12 @@ export function WikiBrowser({
       {diagramStatus ? (
         <div className="powerwiki-diagram-toast" role="status">
           {diagramStatus}
+        </div>
+      ) : null}
+
+      {shareNotice ? (
+        <div className="powerwiki-diagram-toast powerwiki-share-toast" role="status">
+          {shareNotice}
         </div>
       ) : null}
 

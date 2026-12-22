@@ -5,6 +5,7 @@ import type { HeaderMenuAction } from "./HeaderMenuAction";
 import { HeaderSearch } from "./HeaderSearch";
 import { BottomBar, type BottomBarProps } from "./layout/BottomBar";
 import { LayoutModeContext, useElementLayoutMode } from "./layout/layoutMode";
+import { useKeyboardInset } from "./layout/keyboardInset";
 import { useBottomBarVisibility } from "./layout/useBottomBarVisibility";
 import { PageBreadcrumb } from "./navigation/PageBreadcrumb";
 import { WikiPageByline, type WikiPageBylineProps } from "./wiki/WikiPageByline";
@@ -112,6 +113,8 @@ export function App({ error, host, logoUrl = "../media/logo_new.png", status }: 
   const editing = headerMenuActions.some((action) => action.id === "cancel-edit");
   const showBottomBar = narrow && status === "ready" && Boolean(host) && !editing;
   const bottomBarVisible = useBottomBarVisibility(shellRef, showBottomBar);
+  // What is docked to the bottom on a phone stays above an on-screen keyboard.
+  useKeyboardInset(shellRef, narrow);
   const capabilities = host?.capabilities;
   // The pages sheet: the tree where the host has one, and Recent and
   // Favourites wherever it keeps them - but not on the work item form, whose

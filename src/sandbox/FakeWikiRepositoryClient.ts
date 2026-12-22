@@ -1,5 +1,7 @@
 import type {
   WikiComment,
+  WikiCommentReaction,
+  WikiCommentReactionType,
   WikiCommentState,
   WikiPageChange,
   WikiPageMeta,
@@ -90,12 +92,17 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
     return comment;
   }
 
+  /** Every attachment uploaded so far, newest last: what the e2e suite checks an upload against. */
+  public readonly uploadedAttachments: { readonly name: string; readonly bytes: number }[] = [];
+
   async createAttachment(
     _wikiId: string,
     name: string,
-    _base64Content: string
+    base64Content: string
   ): Promise<WikiAttachment> {
     await this.tick();
+    const padding = base64Content.endsWith("==") ? 2 : base64Content.endsWith("=") ? 1 : 0;
+    this.uploadedAttachments.push({ name, bytes: (base64Content.length * 3) / 4 - padding });
     // The upload is accepted and referenced so the editor's insert-markdown path
     // is exercised, but the bytes are dropped: resolving an attachment back to an
     // image goes through the host, so an uploaded image renders broken here. That
@@ -248,6 +255,28 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
     const updated: WikiComment = { ...stored, state };
     this.comments.set(pageId, existing.map((candidate) => (candidate.id === comment.id ? updated : candidate)));
     return updated;
+  }
+
+  /** Reactions as Azure DevOps keeps them: a count per kind, and whether one is ours. */
+  async setCommentReaction(
+    _wikiId: string,
+    pageId: number,
+    commentId: number,
+    type: WikiCommentReactionType,
+    engaged: boolean
+  ): Promise<WikiCommentReaction> {
+    await this.tick();
+    const existing = this.comments.get(pageId) ?? [];
+    const stored = existing.find((candidate) => candidate.id === commentId);
+    if (!stored) {
+      throw new Error(`Comment ${commentId} not found.`);
+    }
+    const current = stored.reactions?.[type] ?? { count: 0, mine: false };
+    const next: WikiCommentReaction =
+      current.mine === engaged ? current : { count: Math.max(0, current.count + (engaged ? 1 : -1)), mine: engaged };
+    const updated: WikiComment = { ...stored, reactions: { ...stored.reactions, [type]: next } };
+    this.comments.set(pageId, existing.map((candidate) => (candidate.id === commentId ? updated : candidate)));
+    return next;
   }
 
   async listAttachments(): Promise<WikiAttachment[]> {

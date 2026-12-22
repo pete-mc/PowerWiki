@@ -1,5 +1,7 @@
 import type {
   WikiComment,
+  WikiCommentReaction,
+  WikiCommentReactionType,
   WikiCommentState,
   WikiPageChange,
   WikiPageMeta,
@@ -83,6 +85,19 @@ export interface WikiRepositoryClient {
     comment: WikiComment,
     state: WikiCommentState
   ): Promise<WikiComment>;
+  /**
+   * Adds (`engaged` true) or removes the current user's reaction to a comment
+   * and returns the reaction's new count. Absent where the host has no comment
+   * reactions; the UI then offers none. Azure DevOps answers it under the
+   * `vso.wiki_write` scope the extension already holds.
+   */
+  setCommentReaction?(
+    wikiId: string,
+    pageId: number,
+    commentId: number,
+    type: WikiCommentReactionType,
+    engaged: boolean
+  ): Promise<WikiCommentReaction>;
   /**
    * Moves the page at path to newPath and/or repositions it within its parent.
    * Used by both the "Move page" action and drag-and-drop reordering.

@@ -95,6 +95,8 @@ async function main() {
     await runReadingSuite(page);
     await runDashboardSuite(context);
     await runPhoneNavigationSuite(page);
+    await runReviewShareSuite(page);
+    await runPhoneEditingSuite(context);
 
     // Reloads the sandbox, slowly. On the Azure DevOps hub the header (and the
     // drawer's button) is ready seconds before the first page; a drawer opened
@@ -1603,6 +1605,521 @@ async function runPhoneNavigationSuite(page) {
   } finally {
     await clearBookmarks().catch(() => {});
     await page.setViewportSize({ width: 1400, height: 900 });
+  }
+}
+
+/**
+ * AB#1981: reviewing and sharing from a phone, at 390x844. Needs your review
+ * (from the Pages sheet) lists a seeded suggestion and an unanswered thread on
+ * recent pages; Reply, Dismiss and Apply work from the list, Apply through the
+ * page's own merge review and save. The comments sheet is the whole frame and
+ * has reactions; Share falls back to Copy link with a `?route=` URL; task
+ * boxes are 40px targets; the selection's Comment sits in a tray above the bar.
+ */
+async function runReviewShareSuite(page) {
+  const bar = page.locator(".powerwiki-bottom-bar");
+  const suggestionText = (summary, firstLine) =>
+    [
+      `**Suggested edit:** ${summary}`,
+      "",
+      "```diff",
+      "@@ -1,1 +1,1 @@",
+      `-${firstLine}`,
+      `+${firstLine} (reviewed on a phone)`,
+      "```",
+      "",
+      '[pw-suggestion]: # "eyJ2IjoxfQ"',
+    ].join("\n");
+  const openReview = async () => {
+    await bar.locator(".powerwiki-bar-pages").click();
+    await page.waitForSelector(".powerwiki-pages-sheet.open", { timeout: 10_000 });
+    await page.locator(".powerwiki-pages-sheet .powerwiki-sheet-review").click();
+    await page.waitForSelector(".powerwiki-review", { timeout: 10_000 });
+    await page.waitForSelector(".powerwiki-review-list, .powerwiki-review-status", { timeout: 20_000 });
+  };
+  const entry = (text) => page.locator(".powerwiki-review-entry", { hasText: text });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await page.waitForSelector('.powerwiki-shell[data-layout="narrow"]', { timeout: 10_000 });
+    await page.evaluate(async () => {
+      const sandbox = window.powerWikiSandbox;
+      const first = async (path) => (await sandbox.pageContent(path)).split(/\r?\n/)[0];
+      window.__pwFirstLines = { guides: await first("/Guides"), release: await first("/Release-process") };
+    });
+    const firstLines = await page.evaluate(() => window.__pwFirstLines);
+    await page.evaluate(
+      async ({ apply, dismiss }) => {
+        const sandbox = window.powerWikiSandbox;
+        await sandbox.commentAsSomeoneElse("/Guides", "Review queue: a question from someone else");
+        await sandbox.commentAsSomeoneElse("/Guides", dismiss);
+        await sandbox.commentAsSomeoneElse("/Release-process", apply);
+        await sandbox.commentAsSomeoneElse("/Release-process", "Review queue: a comment to like");
+      },
+      {
+        apply: suggestionText("Review queue: apply me", firstLines.release),
+        dismiss: suggestionText("Review queue: dismiss me", firstLines.guides),
+      }
+    );
+    // Both pages into Recent.
+    await openPageAnyLayout(page, "Release-process", "/Release-process");
+    await openPageAnyLayout(page, "Guides", "/Guides");
+
+    await test("at 390px Needs your review lists a suggestion and an unanswered thread from recent pages", async () => {
+      await openReview();
+      await entry("Review queue: apply me").waitFor({ timeout: 20_000 });
+      assert((await entry("Review queue: apply me").getAttribute("data-review-kind")) === "suggestion", "the suggestion is not listed as one");
+      assert(
+        (await entry("Review queue: a question from someone else").getAttribute("data-review-kind")) === "unanswered",
+        "the unanswered thread is missing"
+      );
+      await assertNoSidewaysScroll(page);
+      await page.screenshot({ path: path.join(ARTIFACTS, "phone-review-queue.png") });
+    });
+
+    await test("at 390px Reply from the list answers the thread, which then leaves the list", async () => {
+      const question = entry("Review queue: a question from someone else");
+      await question.locator(".powerwiki-review-reply").click();
+      await question.locator('textarea[aria-label="Reply"]').fill("Answered from the review list");
+      await question.locator(".powerwiki-comments-submit", { hasText: "Reply" }).click();
+      await question.waitFor({ state: "detached", timeout: 15_000 });
+      await page.locator(".powerwiki-review-back", { hasText: "Refresh" }).click();
+      await entry("Review queue: apply me").waitFor({ timeout: 20_000 });
+      assert((await entry("Review queue: a question from someone else").count()) === 0, "the answered thread is still listed");
+    });
+
+    await test("at 390px Dismiss from the list settles the suggestion", async () => {
+      const dismiss = entry("Review queue: dismiss me");
+      await dismiss.waitFor({ timeout: 10_000 });
+      page.once("dialog", (dialog) => void dialog.accept(""));
+      await dismiss.locator(".powerwiki-suggestion-card button", { hasText: "Dismiss" }).click();
+      await dismiss.waitFor({ state: "detached", timeout: 15_000 });
+      await page.locator(".powerwiki-review-back", { hasText: "Refresh" }).click();
+      await entry("Review queue: apply me").waitFor({ timeout: 20_000 });
+      assert((await entry("Review queue: dismiss me").count()) === 0, "the dismissed suggestion is still listed");
+    });
+
+    await test("at 390px Apply from the list goes through the merge review, saves, and marks the thread Applied", async () => {
+      const apply = entry("Review queue: apply me");
+      await apply.locator(".powerwiki-suggestion-card button", { hasText: "Apply" }).click();
+      await page.waitForFunction(
+        () => document.querySelector(".powerwiki-content")?.getAttribute("data-powerwiki-page-path") === "/Release-process",
+        undefined,
+        { timeout: 20_000 }
+      );
+      const review = page.locator(".wiki-merge-review-dialog");
+      await review.waitFor({ timeout: 30_000 });
+      assert((await review.innerText()).includes("Apply suggestion"), "the review is not titled for a suggestion");
+      await review.locator(".monaco-diff-editor").first().waitFor({ timeout: 30_000 });
+      await review.locator("button", { hasText: "Save page" }).click();
+      await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 30_000 });
+      const saved = await page.evaluate(() => window.powerWikiSandbox.pageContent("/Release-process"));
+      assert(saved.split(/\r?\n/)[0].endsWith("(reviewed on a phone)"), `the page was not saved with the suggestion: ${saved.slice(0, 80)}`);
+
+      await bar.locator(".powerwiki-bar-comments").click();
+      const resolved = page.locator(".powerwiki-comment-group-resolved .powerwiki-comment-thread", { hasText: "Review queue: apply me" });
+      await resolved.waitFor({ state: "attached", timeout: 15_000 });
+      const replies = await resolved.locator(".powerwiki-comment-reply").allTextContents();
+      assert(replies.some((reply) => reply.includes("Applied")), `no "Applied" reply: ${replies.join(" | ")}`);
+    });
+
+    await test("at 390px the comments sheet is the whole frame, and a comment can be liked", async () => {
+      const sheet = page.locator(".powerwiki-comments");
+      try {
+        if (!(await sheet.count())) {
+          await bar.locator(".powerwiki-bar-comments").click();
+        }
+        await sheet.waitFor({ timeout: 10_000 });
+        await page.waitForTimeout(300);
+        const box = await sheet.boundingBox();
+        assert(
+          Math.round(box.x) === 0 && Math.round(box.y) === 0 && Math.round(box.width) === 390 && Math.round(box.height) === 844,
+          `the sheet is ${JSON.stringify(box)}`
+        );
+        const like = sheet.locator('.powerwiki-comment-reaction[data-reaction="like"]:visible').first();
+        await like.waitFor({ timeout: 10_000 });
+        const likeBox = await like.boundingBox();
+        assert(likeBox.height >= 36 && likeBox.width >= 44, `the Like button is ${likeBox.width}x${likeBox.height}`);
+        const count = async () => Number((await like.innerText()).replace(/\D/g, "") || 0);
+        const pressed = (value) =>
+          page.waitForFunction(
+            (expected) =>
+              [...document.querySelectorAll('.powerwiki-comments .powerwiki-comment-reaction[data-reaction="like"]')].find(
+                (button) => button.offsetParent !== null
+              )?.getAttribute("aria-pressed") === expected,
+            value,
+            { timeout: 10_000 }
+          );
+        const before = await count();
+        await like.click();
+        await pressed("true");
+        const after = await count();
+        assert(after === before + 1, `the like count went from ${before} to ${after}`);
+        await page.screenshot({ path: path.join(ARTIFACTS, "phone-comments-sheet.png") });
+        // Take it back, so a rerun starts the same.
+        await like.click();
+        await pressed("false");
+      } catch (error) {
+        await page.screenshot({ path: path.join(ARTIFACTS, "phone-comments-sheet-failed.png") });
+        throw error;
+      } finally {
+        if (await sheet.count()) {
+          await sheet.locator(".powerwiki-sidecar-close").click();
+        }
+      }
+    });
+
+    await test("at 390px Share falls back to Copy link, which copies a ?route= link", async () => {
+      // Like the hub frame: no share sheet, and the async clipboard refused,
+      // so the copy goes through execCommand. Catch what it copies.
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "share", { configurable: true, value: undefined });
+        if (navigator.clipboard) {
+          Object.defineProperty(navigator.clipboard, "writeText", {
+            configurable: true,
+            value: () => Promise.reject(new DOMException("Blocked by permissions policy", "NotAllowedError")),
+          });
+        }
+        window.__pwCopied = undefined;
+        document.addEventListener("copy", (event) => {
+          window.__pwCopied = event.target?.value ?? document.getSelection()?.toString();
+        }, true);
+      });
+      // A page change rebuilds the ⋮ menu with what the browser offers now.
+      await openPageAnyLayout(page, "Guides", "/Guides");
+      await clickMenuItem(page, "Copy link");
+      await page.locator(".powerwiki-share-toast", { hasText: "Link copied" }).waitFor({ timeout: 10_000 });
+      const copied = await page.evaluate(() => window.__pwCopied);
+      assert(typeof copied === "string" && copied.length > 0, "nothing was copied");
+      const url = new URL(copied);
+      assert(url.searchParams.get("route") === "/Guides", `the copied link's route is ${url.searchParams.get("route")}: ${copied}`);
+      assert(decodeURIComponent(url.hash) === "#/Guides", `the copied link's hash is ${url.hash}`);
+    });
+
+    await test("at 390px task boxes are 40px targets, ticked from their edge", async () => {
+      await openPageAnyLayout(page, "Markdown-reference", "/Guides/Markdown-reference");
+      const box = () =>
+        page.locator(".markdown-preview li.task-list-item", { hasText: "Ship the canary pipeline" }).locator("input");
+      await box().waitFor({ timeout: 20_000 });
+      const sizes = await page
+        .locator(".markdown-preview li.task-list-item input.powerwiki-task-interactive")
+        .evaluateAll((inputs) => inputs.map((input) => input.getBoundingClientRect().toJSON()));
+      assert(sizes.length >= 2, `${sizes.length} interactive task boxes`);
+      for (const size of sizes) {
+        assert(size.width >= 40 && size.height >= 40, `a task box is ${size.width}x${size.height}`);
+      }
+      for (let index = 1; index < sizes.length; index += 1) {
+        assert(sizes[index].top >= sizes[index - 1].bottom - 0.5, "two task targets overlap");
+      }
+      // In view and clear of the bottom bar, so the point is really on screen.
+      await box().evaluate((input) => input.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(300);
+      const target = await box().boundingBox();
+      const wasChecked = await box().isChecked();
+      const edge = { x: target.x + 3, y: target.y + 3 };
+      const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className ?? "", edge);
+      assert(String(hit).includes("task-list-item-checkbox"), `the edge of the target is ${hit}`);
+      const settled = (checked) =>
+        page.waitForFunction(
+          (expected) => {
+            const input = [...document.querySelectorAll(".markdown-preview li.task-list-item")]
+              .find((li) => (li.textContent ?? "").includes("Ship the canary pipeline"))
+              ?.querySelector("input");
+            return Boolean(input && input.checked === expected && !input.disabled);
+          },
+          checked,
+          { timeout: 20_000 }
+        );
+      await page.mouse.click(edge.x, edge.y);
+      await settled(!wasChecked);
+      const stored = await page.evaluate(() => window.powerWikiSandbox.pageContent("/Guides/Markdown-reference"));
+      assert(stored.includes(`- [${wasChecked ? " " : "x"}] Ship the canary pipeline`), "the tick was not saved");
+      await page.screenshot({ path: path.join(ARTIFACTS, "phone-task-targets.png") });
+      // Leave the fixture as it was.
+      const again = await box().boundingBox();
+      await page.mouse.click(again.x + again.width / 2, again.y + again.height / 2);
+      await settled(wasChecked);
+    });
+
+    await test("at 390px the selection's Comment sits in a tray above the bar, and above a keyboard", async () => {
+      const offer = page.locator(".powerwiki-anchored-tray .powerwiki-anchored-offer");
+      // The last tick's save can still re-render the page, which drops a
+      // selection made a moment before it: select again if nothing is offered.
+      for (let attempt = 1; ; attempt += 1) {
+        await selectInPreview(page, "Ship the canary pipeline");
+        const offered = await offer
+          .waitFor({ timeout: 5_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (offered) {
+          break;
+        }
+        assert(attempt < 3, "selecting text offered no Comment in the tray");
+      }
+      const barTop = (await bar.boundingBox()).y;
+      const offerBox = await offer.boundingBox();
+      assert(offerBox.y + offerBox.height <= barTop, `the Comment button (${offerBox.y + offerBox.height}px) is under the bar (${barTop}px)`);
+      assert(offerBox.height >= 44, `the Comment button is ${offerBox.height}px tall`);
+      // What useKeyboardInset publishes when a keyboard covers 300px.
+      await page.evaluate(() => document.querySelector(".powerwiki-shell").style.setProperty("--pw-keyboard-inset", "300px"));
+      const raised = await offer.boundingBox();
+      assert(raised.y + raised.height <= 844 - 300, `the Comment button (${raised.y + raised.height}px) is under the keyboard`);
+      await page.evaluate(() => {
+        document.querySelector(".powerwiki-shell").style.removeProperty("--pw-keyboard-inset");
+        window.getSelection().removeAllRanges();
+      });
+      await offer.waitFor({ state: "detached", timeout: 10_000 });
+    });
+  } finally {
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.setViewportSize({ width: 1400, height: 900 });
+  }
+}
+
+// AB#1982: editing one section on a phone. A fresh tab, so the in-memory wiki
+// is its own; the page is seeded with CRLF line breaks, a fence holding a `##`
+// and two headings with the same text, which is where splitting goes wrong.
+const SECTION_PAGE = "/Guides/Editing";
+const SECTION_SEED = [
+  "# Editing",
+  "",
+  "Intro paragraph.",
+  "",
+  "## Steps",
+  "",
+  "Old step text.",
+  "",
+  "```",
+  "## not a heading",
+  "```",
+  "",
+  "## Notes",
+  "",
+  "First notes.",
+  "",
+  "## Notes",
+  "",
+  "Second notes.",
+  "",
+].join("\r\n");
+
+async function runPhoneEditingSuite(context) {
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const stored = () => page.evaluate((target) => window.powerWikiSandbox.pageContent(target), SECTION_PAGE);
+  const seed = async () => {
+    await page.evaluate(
+      ([target, content]) => window.powerWikiSandbox.saveAsSomeoneElse(target, content),
+      [SECTION_PAGE, SECTION_SEED]
+    );
+    // Away and back, so the page on screen is the seeded one. Through the
+    // drawer, which a chosen page puts away (attached, not visible, once shut).
+    for (const [label, target] of [["Guides", "/Guides"], ["Editing", SECTION_PAGE]]) {
+      await page.locator(".powerwiki-bottom-bar .powerwiki-bar-pages, .powerwiki-nav-toggle").first().click();
+      await page.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 10_000 });
+      await openPage(page, label, target);
+      await page.waitForSelector(".powerwiki-nav.drawer:not(.open)", { state: "attached", timeout: 10_000 });
+    }
+    await page.waitForFunction(
+      () => (document.querySelector(".markdown-preview")?.textContent ?? "").includes("Second notes."),
+      undefined,
+      { timeout: 20_000 }
+    );
+  };
+  const sectionButton = (heading, index = 0) =>
+    page.locator(`.markdown-preview .powerwiki-section-edit[aria-label="Edit section: ${heading}"]`).nth(index);
+  const leaveSectionEditor = async () => {
+    if (await page.locator(".wiki-section-editor").count()) {
+      page.once("dialog", (dialog) => void dialog.accept());
+      await page.locator(".wiki-section-editor-actions button", { hasText: "Cancel" }).click();
+      await page.waitForSelector(".wiki-section-editor", { state: "detached", timeout: 10_000 });
+    }
+  };
+
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${BASE}/dist/sandbox.html?latency=40`, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector('.powerwiki-shell[data-layout="narrow"] .markdown-preview', { timeout: 30_000 });
+
+    await test("at 390px each heading has an edit button, but not a # inside a code fence", async () => {
+      await seed();
+      const labels = await page.locator(".markdown-preview .powerwiki-section-edit").evaluateAll((buttons) =>
+        buttons.map((button) => button.getAttribute("aria-label"))
+      );
+      assert(
+        JSON.stringify(labels) ===
+          JSON.stringify(["Edit section: Editing", "Edit section: Steps", "Edit section: Notes", "Edit section: Notes"]),
+        `the buttons are ${JSON.stringify(labels)}`
+      );
+      await page.screenshot({ path: path.join(ARTIFACTS, "phone-section-buttons.png") });
+    });
+
+    await test("at 390px one section is edited and saved; the stored page differs only in that section", async () => {
+      await sectionButton("Notes", 1).click();
+      const textarea = page.locator(".wiki-section-editor-text");
+      await textarea.waitFor({ timeout: 10_000 });
+      try {
+        const value = await textarea.inputValue();
+        assert(value === "## Notes\n\nSecond notes.\n", `the editor holds ${JSON.stringify(value)}`);
+        const toolbar = await page.locator(".wiki-section-editor-toolbar").boundingBox();
+        assert(toolbar && toolbar.y + toolbar.height <= 844 && toolbar.width <= 390, `the toolbar is off screen: ${JSON.stringify(toolbar)}`);
+        await assertNoSidewaysScroll(page);
+
+        await textarea.fill("## Notes\n\nSecond notes, edited on a phone.\n");
+        // Bold from the toolbar, on a selection: the textarea keeps its focus.
+        await textarea.evaluate((element) => {
+          const start = element.value.indexOf("phone");
+          element.focus();
+          element.setSelectionRange(start, start + "phone".length);
+        });
+        await page.locator(".wiki-section-toolbar-bold").click();
+        await page.waitForFunction(
+          () => document.querySelector(".wiki-section-editor-text")?.value.includes("**phone**"),
+          undefined,
+          { timeout: 5_000 }
+        );
+        await page.screenshot({ path: path.join(ARTIFACTS, "phone-section-editor.png") });
+        await page.locator(".wiki-section-editor-primary", { hasText: "Save" }).click();
+        await page.waitForSelector(".wiki-section-editor", { state: "detached", timeout: 20_000 });
+      } finally {
+        await leaveSectionEditor();
+      }
+
+      const expected = SECTION_SEED.replace("Second notes.", "Second notes, edited on a **phone**.");
+      const saved = await stored();
+      assert(saved === expected, `the stored page is ${JSON.stringify(saved)}`);
+      await page.waitForFunction(
+        () => (document.querySelector(".markdown-preview")?.textContent ?? "").includes("edited on a phone"),
+        undefined,
+        { timeout: 20_000 }
+      );
+    });
+
+    await test("at 390px Add photo uploads a resized photo and inserts its link at the cursor", async () => {
+      const before = (await page.evaluate(() => window.powerWikiSandbox.uploadedAttachments())).length;
+      await sectionButton("Steps").click();
+      const textarea = page.locator(".wiki-section-editor-text");
+      await textarea.waitFor({ timeout: 10_000 });
+      try {
+        // A 3000x2000 PNG: over the 2048px edge, so it is redrawn as a JPEG.
+        const png = Buffer.from(
+          await page.evaluate(() => {
+            const canvas = document.createElement("canvas");
+            canvas.width = 3000;
+            canvas.height = 2000;
+            const context = canvas.getContext("2d");
+            context.fillStyle = "#3a7";
+            context.fillRect(0, 0, 3000, 2000);
+            return canvas.toDataURL("image/png").split(",")[1];
+          }),
+          "base64"
+        );
+        await textarea.evaluate((element) => {
+          const at = element.value.indexOf("Old step text.");
+          element.focus();
+          element.setSelectionRange(at, at);
+        });
+        // The button opens a file chooser (a camera on a phone); the photo is chosen there.
+        const chooser = page.waitForEvent("filechooser", { timeout: 10_000 });
+        await page.locator(".wiki-section-toolbar-photo").click();
+        await (await chooser).setFiles({ name: "IMG_0001.png", mimeType: "image/png", buffer: png });
+        await page
+          .waitForFunction(
+            () => /!\[[^\]]*\]\(\/\.attachments\/IMG_0001-[a-z0-9]+\.jpg\)\nOld step text\./.test(
+              document.querySelector(".wiki-section-editor-text")?.value ?? ""
+            ),
+            undefined,
+            { timeout: 20_000 }
+          )
+          .catch(async () => {
+            const status = await page.locator(".wiki-section-editor-photo-status").allInnerTexts();
+            throw new Error(`no photo link: ${JSON.stringify(await textarea.inputValue())} ${status.join(" | ")}`);
+          });
+        const uploads = await page.evaluate(() => window.powerWikiSandbox.uploadedAttachments());
+        assert(uploads.length === before + 1, `${uploads.length - before} uploads`);
+        assert(/^IMG_0001-[a-z0-9]+\.jpg$/.test(uploads.at(-1).name), `uploaded as ${uploads.at(-1).name}`);
+      } finally {
+        await leaveSectionEditor();
+      }
+    });
+
+    await test("at 390px a section change posted as a suggestion shows as a suggestion, and the page is unchanged", async () => {
+      const pageBefore = await stored();
+      await sectionButton("Steps").click();
+      const textarea = page.locator(".wiki-section-editor-text");
+      await textarea.waitFor({ timeout: 10_000 });
+      try {
+        await page.locator(".wiki-section-editor-suggest input[type=checkbox]").check();
+        await textarea.fill("## Steps\n\nA step suggested from a phone.\n\n```\n## not a heading\n```\n\n");
+        await page.locator('.wiki-section-editor-suggest input[aria-label="Summary of the suggestion"]').fill("Phone suggestion");
+        await page.locator(".wiki-section-editor-primary", { hasText: "Suggest" }).click();
+        await page.waitForSelector(".wiki-section-editor", { state: "detached", timeout: 20_000 });
+      } finally {
+        await leaveSectionEditor();
+      }
+      assert((await stored()) === pageBefore, "suggesting changed the page");
+
+      // Posting may already have opened the comments; open them if not.
+      await page.waitForTimeout(500);
+      if (!(await page.locator(".powerwiki-comments").count())) {
+        const barComments = page.locator(".powerwiki-bottom-bar .powerwiki-bar-comments");
+        await ((await barComments.count()) ? barComments : page.locator('[aria-label="Show comments"]').first()).click();
+      }
+      const card = page
+        .locator(".powerwiki-comments .powerwiki-comment-thread", { hasText: "Phone suggestion" })
+        .locator(".powerwiki-suggestion-card");
+      try {
+        await card.waitFor({ timeout: 15_000 });
+        await card.locator(".powerwiki-compact-diff ins").first().waitFor({ timeout: 15_000 });
+      } finally {
+        if (await page.locator(".powerwiki-comments").count()) {
+          await page.locator(".powerwiki-comments .powerwiki-sidecar-close").click();
+        }
+      }
+    });
+
+    await test("at 390px a section save that collides with someone else's merges both after review", async () => {
+      await sectionButton("Steps").click();
+      const textarea = page.locator(".wiki-section-editor-text");
+      await textarea.waitFor({ timeout: 10_000 });
+      try {
+        await textarea.fill("## Steps\n\nMine: a step changed on a phone.\n\n```\n## not a heading\n```\n\n");
+        await page.evaluate(async (target) => {
+          const current = await window.powerWikiSandbox.pageContent(target);
+          await window.powerWikiSandbox.saveAsSomeoneElse(target, current.replace("Intro paragraph.", "Theirs: intro changed elsewhere."));
+        }, SECTION_PAGE);
+        await page.locator(".wiki-section-editor-primary", { hasText: "Save" }).click();
+        const review = page.locator(".wiki-merge-review-dialog");
+        await review.waitFor({ timeout: 20_000 });
+        await review.locator("button", { hasText: "Save merged" }).click();
+        await page.waitForSelector(".wiki-editor-shell, .wiki-section-editor", { state: "detached", timeout: 30_000 });
+      } finally {
+        if (await page.locator(".wiki-editor-shell").count()) {
+          page.once("dialog", (dialog) => void dialog.accept());
+          await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Cancel" }).click();
+        }
+        await leaveSectionEditor();
+      }
+      const saved = await stored();
+      assert(
+        saved.includes("Mine: a step changed on a phone.") && saved.includes("Theirs: intro changed elsewhere."),
+        `the stored page does not hold both changes: ${JSON.stringify(saved.slice(0, 200))}`
+      );
+    });
+
+    await test("at 1400px headings have no edit button", async () => {
+      await page.setViewportSize({ width: 1400, height: 900 });
+      await page.waitForSelector('.powerwiki-shell[data-layout="wide"]', { timeout: 10_000 });
+      await page.waitForTimeout(200);
+      assert((await page.locator(".markdown-preview .powerwiki-section-edit").count()) === 0, "a wide layout shows section buttons");
+    });
+
+    await test("the phone editing tab threw no errors", async () => {
+      assert(errors.length === 0, errors.slice(0, 3).join(" | "));
+    });
+  } finally {
+    await page.close();
   }
 }
 

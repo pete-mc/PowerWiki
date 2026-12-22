@@ -6,6 +6,7 @@
 
 import type { IHostNavigationService } from "azure-devops-extension-api";
 
+import { HUB_ROUTE_PARAM, withHashAnchor } from "../app/wiki/wikiHeadingLink";
 import { browserDialogs, downloadInBrowser } from "../host/browserDialogs";
 import { withQueryRoute } from "../host/queryRoute";
 import type {
@@ -64,7 +65,9 @@ export class SandboxWikiHost implements WikiHost {
     linkedWorkItems: false,
     wikiSelector: true,
     search: true,
-    permalinks: false,
+    // Links back into the sandbox itself, in the hub's form: the route in
+    // `?route=` as well as the hash (see buildPageUrl below).
+    permalinks: true,
     printToPdf: true,
     embeds: true,
     vsCodeHandoff: true
@@ -123,8 +126,16 @@ export class SandboxWikiHost implements WikiHost {
     return downloadInBrowser(fileName, blob);
   }
 
-  public buildPageUrl(): string | undefined {
-    return undefined;
+  /**
+   * A link to the page in this sandbox, shaped as the hub builds one: the
+   * route in `?route=` (which survives sign-in there) and in the hash, which is
+   * what the sandbox reads. Share and Copy link use it (AB#1981).
+   */
+  public buildPageUrl(pageHash: string, anchor?: string): string | undefined {
+    const hash = anchor ? withHashAnchor(pageHash, anchor) : pageHash;
+    const normalized = hash.startsWith("/") ? hash : `/${hash}`;
+    const query = encodeURIComponent(normalized).replace(/%2F/g, "/");
+    return `${window.location.origin}${window.location.pathname}?${HUB_ROUTE_PARAM}=${query}#${normalized}`;
   }
 
   public buildAttachmentUrl(_wiki: WikiSummary, wikiPath: string): string | undefined {
