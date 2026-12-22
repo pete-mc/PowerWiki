@@ -25,6 +25,8 @@ export const WORK_ITEM_TREE_ATTR = "data-powerwiki-workitem-tree";
 export const WORK_ITEM_TREE_DEPTH_ATTR = "data-powerwiki-tree-depth";
 export const WORK_ITEM_TREE_TYPES_ATTR = "data-powerwiki-tree-types";
 export const WORK_ITEM_TREE_HIDE_DONE_ATTR = "data-powerwiki-tree-hide-done";
+export const WORK_ITEM_TREE_DIRECTION_ATTR = "data-powerwiki-tree-direction";
+export const WORK_ITEM_TREE_LAYOUT_ATTR = "data-powerwiki-tree-layout";
 export const WORK_ITEM_ATTR = "data-powerwiki-work-item-id";
 export const WORK_ITEM_SELECTOR = `[${WORK_ITEM_ATTR}]`;
 
@@ -157,6 +159,8 @@ export function adoWorkItemsPlugin(md: MarkdownIt): void {
         ` ${WORK_ITEM_TREE_DEPTH_ATTR}="${spec.depth}"` +
         (spec.types.length > 0 ? ` ${WORK_ITEM_TREE_TYPES_ATTR}="${escape(spec.types.join(","))}"` : "") +
         (spec.hideDone ? ` ${WORK_ITEM_TREE_HIDE_DONE_ATTR}="true"` : "") +
+        (spec.direction ? ` ${WORK_ITEM_TREE_DIRECTION_ATTR}="${spec.direction}"` : "") +
+        (spec.layout ? ` ${WORK_ITEM_TREE_LAYOUT_ATTR}="${spec.layout}"` : "") +
         ">Loading work item tree.</div>\n";
     } else {
       token.content =

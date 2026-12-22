@@ -7,26 +7,36 @@
 import {
   WORK_ITEM_TREE_ATTR,
   WORK_ITEM_TREE_DEPTH_ATTR,
+  WORK_ITEM_TREE_DIRECTION_ATTR,
   WORK_ITEM_TREE_HIDE_DONE_ATTR,
+  WORK_ITEM_TREE_LAYOUT_ATTR,
   WORK_ITEM_TREE_TYPES_ATTR,
 } from "./adoWorkItemsPlugin";
 import {
   describeWorkItemTree,
   MAX_TREE_DEPTH,
   MIN_TREE_DEPTH,
+  parseTreeDirection,
+  parseTreeLayout,
   parseTypeList,
   parseWorkItemId,
   toWorkItemTreeDiagram,
   workItemIdFromNodeId,
+  type TreeLayout,
   type WorkItemTreeData,
   type WorkItemTreeSpec,
 } from "./workItemTree";
+import { createExportTreeList, createTreeList, TREE_ITEM_ATTR, TREE_ITEM_SELECTOR } from "./workItemTreeList";
+
+export { TREE_ITEM_ATTR, TREE_ITEM_SELECTOR };
 
 /** What the container currently shows, so a repeat enrichment pass leaves a drawn tree alone. */
 const RENDERED_ATTR = "data-powerwiki-tree-rendered";
-/** Set on each drawn work item node once it opens the work item form. */
-export const TREE_ITEM_ATTR = "data-powerwiki-tree-item";
-export const TREE_ITEM_SELECTOR = `[${TREE_ITEM_ATTR}]`;
+/** The view the reader switched to with the header's toggle; forgotten when the page re-renders. */
+const VIEW_CHOICE_ATTR = "data-powerwiki-tree-choice";
+/** On the header's "Show list" / "Show diagram" button: the view it switches to. */
+export const TREE_VIEW_TOGGLE_ATTR = "data-powerwiki-tree-view-toggle";
+const TREE_VIEW_TOGGLE_SELECTOR = `[${TREE_VIEW_TOGGLE_ATTR}]`;
 
 /**
  * Reads a tree placeholder's parameters back from the DOM. The renderer wrote
@@ -39,12 +49,31 @@ export function readWorkItemTreeSpec(element: HTMLElement): WorkItemTreeSpec | u
   const depth = Number(depthText);
   const typesText = element.getAttribute(WORK_ITEM_TREE_TYPES_ATTR);
   const types = typesText === null ? { ok: true as const, types: [] } : parseTypeList(typesText);
+  const directionText = element.getAttribute(WORK_ITEM_TREE_DIRECTION_ATTR);
+  const direction = directionText === null ? undefined : parseTreeDirection(directionText);
+  const layoutText = element.getAttribute(WORK_ITEM_TREE_LAYOUT_ATTR);
+  const layout = layoutText === null ? undefined : parseTreeLayout(layoutText);
 
-  if (rootId === undefined || !/^\d$/.test(depthText) || depth < MIN_TREE_DEPTH || depth > MAX_TREE_DEPTH || !types.ok) {
+  if (
+    rootId === undefined ||
+    !/^\d$/.test(depthText) ||
+    depth < MIN_TREE_DEPTH ||
+    depth > MAX_TREE_DEPTH ||
+    !types.ok ||
+    (directionText !== null && !direction) ||
+    (layoutText !== null && !layout)
+  ) {
     return undefined;
   }
 
-  return { rootId, depth, types: types.types, hideDone: element.getAttribute(WORK_ITEM_TREE_HIDE_DONE_ATTR) === "true" };
+  return {
+    rootId,
+    depth,
+    types: types.types,
+    hideDone: element.getAttribute(WORK_ITEM_TREE_HIDE_DONE_ATTR) === "true",
+    ...(direction ? { direction } : {}),
+    ...(layout ? { layout } : {}),
+  };
 }
 
 /** Cache key for a tree's data: filters are applied in the browser, so only the depth matters. */
@@ -67,12 +96,37 @@ export function renderWorkItemTreeMessage(container: HTMLElement, message: strin
   container.appendChild(paragraph);
 }
 
+export interface WorkItemTreeRenderOptions {
+  /** The app is in its narrow (phone) layout: a tree without `layout=` shows as a list. */
+  readonly narrow?: boolean;
+  /** Painting for Word or PDF: no toggle, and a plain bullet list for `layout=list`. */
+  readonly forExport?: boolean;
+}
+
+/**
+ * The view a tree shows: the one the reader switched to, else the directive's
+ * `layout`, else a list in the narrow layout and a diagram everywhere else.
+ * Exports print the directive's layout, or the diagram.
+ */
+export function chooseTreeView(spec: WorkItemTreeSpec, options: WorkItemTreeRenderOptions, choice?: string | null): TreeLayout {
+  if (options.forExport) {
+    return spec.layout ?? "diagram";
+  }
+  return parseTreeLayout(choice ?? "") ?? spec.layout ?? (options.narrow ? "list" : "diagram");
+}
+
 /**
  * Draws the tree for loaded data. Idempotent: when the container already shows
  * this exact tree (drawn or still waiting for Mermaid) it is left as is, so
- * re-running enrichment never throws away a rendered SVG.
+ * re-running enrichment never throws away a rendered SVG or a list's
+ * expanded and collapsed levels.
  */
-export function renderWorkItemTree(container: HTMLElement, spec: WorkItemTreeSpec, data: WorkItemTreeData): void {
+export function renderWorkItemTree(
+  container: HTMLElement,
+  spec: WorkItemTreeSpec,
+  data: WorkItemTreeData,
+  options: WorkItemTreeRenderOptions = {}
+): void {
   const diagram = toWorkItemTreeDiagram(spec, data);
   if (!diagram.root) {
     renderWorkItemTreeMessage(
@@ -82,11 +136,19 @@ export function renderWorkItemTree(container: HTMLElement, spec: WorkItemTreeSpe
     return;
   }
 
-  const state = `tree:${diagram.source}`;
+  const view = chooseTreeView(spec, options, container.getAttribute(VIEW_CHOICE_ATTR));
+  // The toggle is offered where the screen chose the view, not the author.
+  const toggle = !options.forExport && spec.layout === undefined && (options.narrow || container.hasAttribute(VIEW_CHOICE_ATTR));
+  const content =
+    view === "diagram"
+      ? diagram.source
+      : JSON.stringify(diagram.tree.order.map(({ item, more }) => [item.id, item.type, item.title, item.state, item.color, item.typeColor, more]));
+  const state = `tree:${view}:${toggle ? "toggle" : ""}:${options.forExport ? "export" : ""}:${content}`;
   if (container.getAttribute(RENDERED_ATTR) === state) {
     return;
   }
   container.setAttribute(RENDERED_ATTR, state);
+  container.setAttribute("data-powerwiki-tree-view", view);
   container.replaceChildren();
   container.classList.remove("powerwiki-query-table-error");
 
@@ -95,23 +157,58 @@ export function renderWorkItemTree(container: HTMLElement, spec: WorkItemTreeSpe
 
   const title = document.createElement("strong");
   const root = diagram.root;
-  title.textContent = `${root.type ?? "Work item"} ${root.id}${root.title ? `: ${root.title}` : ""}`;
+  const titleText = `${root.type ?? "Work item"} ${root.id}${root.title ? `: ${root.title}` : ""}`;
+  title.textContent = titleText;
   header.appendChild(title);
 
   const count = document.createElement("span");
   count.textContent = `${diagram.shown} item${diagram.shown === 1 ? "" : "s"}`;
   header.appendChild(count);
+
+  if (toggle) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "powerwiki-tree-view-toggle";
+    const other: TreeLayout = view === "list" ? "diagram" : "list";
+    button.setAttribute(TREE_VIEW_TOGGLE_ATTR, other);
+    button.textContent = other === "list" ? "Show list" : "Show diagram";
+    header.appendChild(button);
+  }
   container.appendChild(header);
 
-  const chart = document.createElement("pre");
-  chart.className = "mermaid";
-  chart.textContent = diagram.source;
-  container.appendChild(chart);
+  if (view === "list") {
+    container.appendChild(
+      options.forExport
+        ? createExportTreeList(diagram.tree, data.project)
+        : createTreeList(diagram.tree, data.project, `Work item tree: ${titleText}`)
+    );
+  } else {
+    const chart = document.createElement("pre");
+    chart.className = "mermaid";
+    chart.textContent = diagram.source;
+    container.appendChild(chart);
+  }
 
   const note = document.createElement("p");
   note.className = "powerwiki-query-chart-note";
-  note.textContent = describeWorkItemTree(spec, diagram, data);
+  note.textContent = describeWorkItemTree(spec, diagram, data, view);
   container.appendChild(note);
+}
+
+/**
+ * The header's "Show list" / "Show diagram" button: records the reader's
+ * choice on the tree (for this render of the page only) and returns the tree,
+ * which the caller then repaints. Undefined when the target is not a toggle.
+ */
+export function switchWorkItemTreeView(target: EventTarget | null): HTMLElement | undefined {
+  const button = target instanceof Element ? target.closest<HTMLElement>(TREE_VIEW_TOGGLE_SELECTOR) : null;
+  const tree = button?.closest<HTMLElement>(`[${WORK_ITEM_TREE_ATTR}]`);
+  const view = parseTreeLayout(button?.getAttribute(TREE_VIEW_TOGGLE_ATTR) ?? "");
+  if (!tree || !view) {
+    return undefined;
+  }
+  tree.setAttribute(VIEW_CHOICE_ATTR, view);
+  return tree;
 }
 
 /**
@@ -142,7 +239,9 @@ export function wireWorkItemTreeNodes(container: HTMLElement): void {
 
 /** The work item a click or key press on a tree node should open, if any. */
 export function treeItemIdFromEvent(target: EventTarget | null): number | undefined {
-  const element = target instanceof Element ? target.closest(TREE_ITEM_SELECTOR) : null;
+  // The nearest list item, so "+N more" (an item that is not a work item)
+  // never opens the work item it is listed under.
+  const element = target instanceof Element ? target.closest(`${TREE_ITEM_SELECTOR}, [role="treeitem"]`) : null;
   return element ? parseWorkItemId(element.getAttribute(TREE_ITEM_ATTR) ?? "") : undefined;
 }
 
@@ -157,6 +256,8 @@ export interface WorkItemTreeEnrichmentContext {
   readonly inFlight: Set<string>;
   readonly onLoadWorkItemTree?: WorkItemTreeLoader;
   readonly onSettled: () => void;
+  /** The app is in its narrow (phone) layout. */
+  readonly narrow?: boolean;
 }
 
 /**
@@ -174,7 +275,7 @@ export function enrichWorkItemTrees(container: HTMLElement, ctx: WorkItemTreeEnr
     const key = workItemTreeKey(spec);
     const cached = ctx.cache.get(key);
     if (cached) {
-      renderWorkItemTree(element, spec, cached);
+      renderWorkItemTree(element, spec, cached, { narrow: ctx.narrow });
       continue;
     }
     const cachedError = ctx.errorCache.get(key);
@@ -233,7 +334,7 @@ export async function loadWorkItemTreesForExport(
       loaded.set(key, data);
     }
     try {
-      renderWorkItemTree(element, spec, await data);
+      renderWorkItemTree(element, spec, await data, { forExport: true });
     } catch (error: unknown) {
       renderWorkItemTreeMessage(element, formatTreeError(error));
     }

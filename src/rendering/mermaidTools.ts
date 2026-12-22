@@ -43,3 +43,46 @@ function triggerDownload(url: string, filename: string): void {
   anchor.click();
   anchor.remove();
 }
+
+/**
+ * The smallest a diagram is shrunk to fit the page, as a share of its natural
+ * size: Mermaid's 16 px labels stay about 11 px. Below that the diagram keeps
+ * this size and scrolls sideways inside its own frame instead.
+ */
+export const MIN_DIAGRAM_SCALE = 0.7;
+
+/**
+ * The narrowest a diagram of `naturalWidth` CSS pixels may be drawn, or
+ * undefined when the width is unknown.
+ */
+export function minimumDiagramWidth(naturalWidth: number, scale = MIN_DIAGRAM_SCALE): number | undefined {
+  return Number.isFinite(naturalWidth) && naturalWidth > 0 ? Math.round(naturalWidth * scale) : undefined;
+}
+
+/**
+ * The width Mermaid drew a diagram at: the `max-width` it puts on a diagram it
+ * scales to fit, else the viewBox.
+ */
+export function naturalDiagramWidth(svg: SVGSVGElement): number {
+  const maxWidth = Number.parseFloat(svg.style.maxWidth);
+  if (Number.isFinite(maxWidth) && maxWidth > 0) {
+    return maxWidth;
+  }
+  const viewBox = (svg.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
+  return viewBox.length === 4 ? viewBox[2] : NaN;
+}
+
+/**
+ * Stops every rendered diagram in the container shrinking below
+ * {@link MIN_DIAGRAM_SCALE}: a `min-width` beats the `max-width: 100%` that
+ * fits a diagram to the page, and the diagram's frame scrolls sideways
+ * (`overflow-x: auto`), never the page. Run after each Mermaid pass.
+ */
+export function keepDiagramsReadable(container: HTMLElement): void {
+  for (const svg of Array.from(container.querySelectorAll<SVGSVGElement>("pre.mermaid-rendered > svg"))) {
+    const width = minimumDiagramWidth(naturalDiagramWidth(svg));
+    if (width !== undefined) {
+      svg.style.minWidth = `${width}px`;
+    }
+  }
+}

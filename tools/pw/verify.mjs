@@ -944,12 +944,18 @@ try {
     }
   }
 
-  // Work item tree (AB#1951): a temporary page drawing the Power Wiki epic
-  // (#5, which has many child Issues) one level deep must render a Mermaid
-  // flowchart with more than one node, each work item node wired to open its
-  // form (a tab stop and the work item id). Nothing is clicked: opening the
-  // form is the same host call the #1234 badges make. The page goes in and out
-  // through the wiki pages REST API and is deleted whether or not this passes.
+  // Work item tree (AB#1951, AB#1984): a temporary page drawing the Power Wiki
+  // epic (#5, which has many child Issues) three ways. One level deep must
+  // render a Mermaid flowchart with more than one node, each work item node
+  // wired to open its form (a tab stop and the work item id). Two levels deep
+  // is too wide to read top-down, so `auto` must draw it left to right with
+  // boxes still readable at 1600x1000. `layout=list` must render the outline,
+  // with state chips and each item wired to open its work item. Then, at a
+  // phone's 390x844, the trees without a layout must show as lists with no
+  // sideways page scroll, and "Show diagram" must switch to the diagram.
+  // Nothing is clicked open: opening the form is the same host call the #1234
+  // badges make. The page goes in and out through the wiki pages REST API and
+  // is deleted whether or not this passes.
   {
     const api = authenticatedRequestContext.request;
     const treePage = `/PW-Smoke-Tree-${Date.now()}`;
@@ -959,9 +965,19 @@ try {
       const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
       const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
       pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      const content = [
+        "# Work item tree smoke",
+        "",
+        "::: workitem-tree 5 depth=1 :::",
+        "",
+        "::: workitem-tree 5 depth=2 :::",
+        "",
+        "::: workitem-tree 5 depth=1 layout=list :::",
+        "",
+      ].join("\n");
       const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(treePage)}&api-version=7.1`, {
         headers: { "Content-Type": "application/json" },
-        data: { content: "# Work item tree smoke\n\n::: workitem-tree 5 depth=1 :::\n" },
+        data: { content },
       });
       created = put.ok();
       check(created, `work item tree: created the temporary page (${put.status()})`);
@@ -970,10 +986,23 @@ try {
         await frame
           .waitForSelector(".powerwiki-workitem-tree pre.mermaid-rendered svg [data-powerwiki-tree-item]", { timeout: 60000 })
           .catch(() => {});
+        await frame
+          .waitForFunction(
+            () => Boolean(document.querySelectorAll(".powerwiki-workitem-tree")[1]?.querySelector("pre.mermaid-rendered svg [data-powerwiki-tree-item]")),
+            undefined,
+            { timeout: 60000 }
+          )
+          .catch(() => {});
+        await frame.waitForSelector('.powerwiki-workitem-tree [role="tree"] [role="treeitem"]', { timeout: 60000 }).catch(() => {});
         const tree = await frame.evaluate(() => {
-          const root = document.querySelector(".powerwiki-workitem-tree");
+          const trees = [...document.querySelectorAll(".powerwiki-workitem-tree")];
+          const [root, deep, listTree] = trees;
           const svg = root?.querySelector("pre.mermaid-rendered svg");
           const wired = [...(svg?.querySelectorAll("[data-powerwiki-tree-item]") ?? [])];
+          const deepSvg = deep?.querySelector("pre.mermaid-rendered svg");
+          const deepNodes = [...(deepSvg?.querySelectorAll("g.node[data-powerwiki-tree-item]") ?? [])];
+          const widths = deepNodes.map((node) => node.getBoundingClientRect().width).filter((width) => width > 0);
+          const items = [...(listTree?.querySelectorAll('[role="treeitem"][data-powerwiki-tree-item]') ?? [])];
           return {
             flowchart: svg?.getAttribute("aria-roledescription") ?? "",
             nodes: svg?.querySelectorAll("g.node").length ?? 0,
@@ -982,6 +1011,15 @@ try {
             rootWired: Boolean(svg?.querySelector('[data-powerwiki-tree-item="5"]')),
             toolbar: Boolean(root?.querySelector(".powerwiki-mermaid-tools")),
             text: (root?.textContent ?? "").slice(0, 200),
+            deepSource: deep?.querySelector("pre.mermaid-rendered")?.getAttribute("data-mermaid-source")?.split("\n")[0] ?? "",
+            deepNodes: deepNodes.length,
+            narrowestBox: widths.length > 0 ? Math.min(...widths) : 0,
+            listRole: listTree?.querySelector(":scope > ul")?.getAttribute("role") ?? "",
+            listItems: items.length,
+            listRootWired: Boolean(listTree?.querySelector('[role="treeitem"][data-powerwiki-tree-item="5"][tabindex="0"]')),
+            listChips: listTree?.querySelectorAll(".powerwiki-tree-list-state").length ?? 0,
+            listToggle: Boolean(listTree?.querySelector(".powerwiki-tree-view-toggle")),
+            pageScroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           };
         });
         check(
@@ -993,12 +1031,80 @@ try {
           `work item tree: ${tree.wired} node(s) open their work item, ${tree.focusable} keyboard-focusable`
         );
         check(tree.toolbar, "work item tree: the diagram toolbar (zoom, SVG) is offered");
+        check(tree.deepSource === "flowchart LR", `work item tree: depth 2 draws left to right under auto (${tree.deepSource || "no diagram"})`);
+        check(
+          tree.deepNodes > 1 && tree.narrowestBox >= 60,
+          `work item tree: depth 2 boxes are readable (${tree.deepNodes} nodes, narrowest ${Math.round(tree.narrowestBox)}px)`
+        );
+        check(
+          tree.listRole === "tree" && tree.listItems > 1 && tree.listRootWired,
+          `work item tree: layout=list lists ${tree.listItems} work item(s), each opening its work item`
+        );
+        check(tree.listChips > 0, `work item tree: layout=list shows ${tree.listChips} state chip(s)`);
+        check(!tree.listToggle, "work item tree: an explicit layout=list offers no view toggle");
+        check(tree.pageScroll <= 0, `work item tree: no sideways page scroll at 1600px (${tree.pageScroll}px over)`);
         await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-workitem-tree.png") });
+
+        // A phone: trees without a layout show as lists, and switch.
+        await page.setViewportSize({ width: 390, height: 844 });
+        frame = await openWikiPage(page, `#${treePage}`);
+        await frame
+          .waitForFunction(
+            () => Boolean(document.querySelector(".powerwiki-workitem-tree")?.querySelector('[role="tree"] [role="treeitem"]')),
+            undefined,
+            { timeout: 60000 }
+          )
+          .catch(() => {});
+        await sleep(1000);
+        const phone = await frame.evaluate(() => {
+          const trees = [...document.querySelectorAll(".powerwiki-workitem-tree")];
+          return {
+            layout: document.querySelector(".powerwiki-shell")?.getAttribute("data-layout") ?? "",
+            views: trees.map((tree) => tree.getAttribute("data-powerwiki-tree-view") ?? ""),
+            toggles: trees.map((tree) => tree.querySelector(".powerwiki-tree-view-toggle")?.textContent ?? ""),
+            pageScroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        });
+        check(phone.layout === "narrow", `work item tree 390px: the phone layout is in use (${phone.layout})`);
+        check(
+          phone.views.join(",") === "list,list,list",
+          `work item tree 390px: every tree shows as a list (${phone.views.join(",")})`
+        );
+        check(
+          phone.toggles[0] === "Show diagram" && phone.toggles[2] === "",
+          `work item tree 390px: "Show diagram" offered where the layout was not set (${JSON.stringify(phone.toggles)})`
+        );
+        check(phone.pageScroll <= 0, `work item tree 390px: no sideways page scroll (${phone.pageScroll}px over)`);
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-workitem-tree-390-list.png") });
+
+        await frame.locator(".powerwiki-workitem-tree").first().locator(".powerwiki-tree-view-toggle").click();
+        const switched = await frame
+          .waitForFunction(
+            () => Boolean(document.querySelector(".powerwiki-workitem-tree")?.querySelector("pre.mermaid-rendered svg [data-powerwiki-tree-item]")),
+            undefined,
+            { timeout: 60000 }
+          )
+          .then(() => true)
+          .catch(() => false);
+        const afterSwitch = await frame.evaluate(() => ({
+          toggle: document.querySelector(".powerwiki-workitem-tree .powerwiki-tree-view-toggle")?.textContent ?? "",
+          pageScroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        }));
+        check(
+          switched && afterSwitch.toggle === "Show list",
+          `work item tree 390px: "Show diagram" draws the diagram, which offers "${afterSwitch.toggle}"`
+        );
+        check(
+          afterSwitch.pageScroll <= 0,
+          `work item tree 390px: the diagram scrolls in its own frame, not the page (${afterSwitch.pageScroll}px over)`
+        );
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-workitem-tree-390-diagram.png") });
       }
     } catch (error) {
       check(false, `work item tree failed: ${error.message}`);
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, "05-workitem-tree-error.png") });
     } finally {
+      await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
       if (created) {
         frame = await returnHome(page, frame);
         try {
