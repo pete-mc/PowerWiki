@@ -38,6 +38,19 @@ describe("FakeWikiRepositoryClient", () => {
     await expect(fake.getPage(WIKI, "/Home")).resolves.toMatchObject({ content: "# Changed" });
   });
 
+  it("refuses a save from a stale version, as the hub's If-Match does", async () => {
+    const fake = client();
+    const opened = await fake.getPage(WIKI, "/Home");
+    await fake.saveAsSomeoneElse("/Home", "# Theirs");
+
+    await expect(fake.savePage(WIKI, { ...opened, content: "# Mine" })).rejects.toMatchObject({
+      name: "PageVersionConflictError"
+    });
+    const latest = await fake.getPage(WIKI, "/Home");
+    expect(latest.content).toBe("# Theirs");
+    await expect(fake.savePage(WIKI, { ...latest, content: "# Mine" })).resolves.toMatchObject({ content: "# Mine" });
+  });
+
   it("rejects a duplicate page and a move onto an occupied path", async () => {
     const fake = client();
     await expect(fake.createPage(WIKI, "/Home")).rejects.toThrow(/already exists/);
@@ -104,6 +117,20 @@ describe("FakeWikiRepositoryClient", () => {
     const comments = await fake.listComments(WIKI, id!);
     expect(comments.map((comment) => comment.text)).toEqual(["first", "second"]);
     await expect(fake.listComments(WIKI, other.id!)).resolves.toEqual([]);
+  });
+
+  it("threads replies and resolves comments, as the anchored comments need", async () => {
+    const fake = client();
+    const { id } = await fake.getPageMeta(WIKI, "/Home");
+    const root = await fake.addComment(WIKI, id!, "root");
+    await fake.addComment(WIKI, id!, "reply", root.id);
+    await fake.setCommentState(WIKI, id!, root, "resolved");
+
+    const comments = await fake.listComments(WIKI, id!);
+    expect(comments.map((comment) => [comment.text, comment.parentId, comment.state])).toEqual([
+      ["root", undefined, "resolved"],
+      ["reply", root.id, "active"],
+    ]);
   });
 
   it("exposes a single wiki and a synthetic revision so history opens", async () => {

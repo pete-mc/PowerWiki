@@ -6,13 +6,19 @@ import {
   WorkItemErrorPolicy,
   WorkItemTrackingRestClient,
   type WorkItem,
+  type WorkItemBatchGetRequest,
   type WorkItemFieldReference,
   type WorkItemLink
 } from "azure-devops-extension-api/WorkItemTracking";
 
+import type { QueryChartData } from "../rendering/queryChart";
+import type { QueryCountData } from "../rendering/queryTile";
+import { trimTreeToDepth, type WorkItemTreeData, type WorkItemTreeItem } from "../rendering/workItemTree";
 import type { LinkedWorkItem, LinkedWorkItemsResult } from "./LinkedWorkItem";
 import { workItemIdsForArtifactUri } from "./artifactUriQueryResult";
 import { orderLinkedWorkItems } from "./linkedWorkItemOrder";
+import type { QueryTreeData } from "../rendering/queryTree";
+import { queryTreeFromRelations, treeLinksFromRelations, workItemTreeWiql } from "./workItemTreeQuery";
 
 export interface QueryTableColumn {
   readonly name: string;
@@ -70,6 +76,37 @@ const BADGE_FIELDS = [
 
 const QUERY_TOP = 200;
 
+/**
+ * Most ids a query tile counts. A query run returns ids only, so this costs
+ * one request whatever the number; 20,000 is the most a WIQL run returns.
+ */
+const COUNT_QUERY_TOP = 20_000;
+
+/**
+ * Most work items a query chart counts. A chart is a summary, so it reads more
+ * than a table shows, in batches of the work items API's 200-id limit.
+ */
+const CHART_QUERY_TOP = 1000;
+const WORK_ITEMS_BATCH = 200;
+
+/**
+ * Most work items a work item tree reads. The diagram draws far fewer (see
+ * MAX_TREE_NODES); reading more lets `types` and `hideDone` filter a large
+ * tree before it is capped.
+ */
+const TREE_ITEMS_TOP = 1000;
+const TREE_FIELDS = [
+  "System.WorkItemType",
+  "System.Title",
+  "System.State",
+  "System.TeamProject"
+];
+
+interface StateStyle {
+  readonly category: string;
+  readonly color: string;
+}
+
 const LINKED_WORK_ITEM_FIELDS = [
   "System.WorkItemType",
   "System.Title",
@@ -83,6 +120,7 @@ export class AzureDevOpsWorkItemClient {
   private typeIconsPromise?: Promise<ReadonlyMap<string, { icon: string; color: string }>>;
   private readonly iconSvgCache = new Map<string, Promise<string | undefined>>();
   private readonly stateCategoryCache = new Map<string, Promise<ReadonlyMap<string, string>>>();
+  private readonly stateStyleCache = new Map<string, Promise<ReadonlyMap<string, StateStyle>>>();
 
   public constructor(private readonly projectName: string) {}
 
@@ -216,6 +254,210 @@ export class AzureDevOpsWorkItemClient {
       name: queryDefinition?.name,
       rows
     };
+  }
+
+  /**
+   * The display value of one field for every work item a saved query returns,
+   * for a query chart. Tree and one-hop queries count every item they contain
+   * (each once); the caller says so under the chart.
+   */
+  /**
+   * How many work items a saved query returns: the ids of one query run,
+   * counted once each. No work item is read.
+   */
+  public async getQueryCount(queryId: string): Promise<QueryCountData> {
+    const [queryDefinition, queryResult] = await Promise.all([
+      this.client.getQuery(this.projectName, queryId, QueryExpand.None).catch(() => undefined),
+      this.client.queryById(queryId, this.projectName, undefined, true, COUNT_QUERY_TOP)
+    ]);
+    const relations = queryResult.workItemRelations ?? [];
+    const ids = queryResult.workItems?.length > 0
+      ? queryResult.workItems.map((workItem) => workItem.id)
+      : queryResult.queryType === QueryType.Tree
+        ? relationTargetIds(relations)
+        : queryRelationIds(relations);
+    const count = new Set(ids).size;
+    return { name: queryDefinition?.name, count, truncated: ids.length >= COUNT_QUERY_TOP };
+  }
+
+  public async getQueryFieldValues(queryId: string, field: string): Promise<QueryChartData> {
+    const [queryDefinition, queryResult] = await Promise.all([
+      this.client.getQuery(this.projectName, queryId, QueryExpand.None).catch(() => undefined),
+      this.client.queryById(queryId, this.projectName, undefined, true, CHART_QUERY_TOP)
+    ]);
+
+    const relations = queryResult.workItemRelations ?? [];
+    const queryKind = queryResult.queryType === QueryType.Tree
+      ? "tree"
+      : queryResult.queryType === QueryType.OneHop
+        ? "oneHop"
+        : "flat";
+    const ids = queryResult.workItems?.length > 0
+      ? queryResult.workItems.map((workItem) => workItem.id)
+      : queryKind === "tree"
+        ? relationTargetIds(relations)
+        : queryRelationIds(relations);
+
+    const values: string[] = [];
+    for (let start = 0; start < ids.length; start += WORK_ITEMS_BATCH) {
+      const workItems = await this.client.getWorkItems(
+        ids.slice(start, start + WORK_ITEMS_BATCH),
+        this.projectName,
+        [field],
+        undefined,
+        undefined,
+        WorkItemErrorPolicy.Omit
+      );
+      for (const workItem of workItems) {
+        // Omitted (deleted or unreadable) items come back as null.
+        if (workItem) {
+          values.push(fieldValue(workItem, field) ?? "");
+        }
+      }
+    }
+
+    return {
+      name: queryDefinition?.name,
+      queryKind,
+      truncated: ids.length >= CHART_QUERY_TOP,
+      values
+    };
+  }
+
+  /**
+   * A work item and its descendants over parent–child links, for a work item
+   * tree: one recursive WIQL link query, trimmed to `depth` here so only the
+   * items drawn are read, then the items in batches of 200. Work items in
+   * other projects are read too (the batch call is not scoped to a project),
+   * and anything the reader cannot see is omitted rather than failing the tree.
+   */
+  public async getWorkItemTree(rootId: number, depth: number): Promise<WorkItemTreeData> {
+    const result = await this.client.queryByWiql({ query: workItemTreeWiql(rootId) }, this.projectName);
+    const trimmed = trimTreeToDepth(rootId, treeLinksFromRelations(result.workItemRelations ?? []), depth);
+    const ids = trimmed.ids.slice(0, TREE_ITEMS_TOP);
+    const read = new Set(ids);
+    // Breadth-first ids, so the kept ones are a connected top of the tree.
+    const links = trimmed.links.filter((link) => read.has(link.child));
+
+    const items = await this.readTreeItems(ids);
+    return { rootId, links, items, project: this.projectName, truncated: trimmed.ids.length > TREE_ITEMS_TOP };
+  }
+
+  /**
+   * A tree's work items with what the diagram and list show: type, title,
+   * state and its category and colour, the type's colour, and the project.
+   * Read in batches of 200 with the batch call, which is not scoped to a
+   * project, so items in other projects are read too; anything the reader
+   * cannot see is omitted rather than failing the tree.
+   */
+  private async readTreeItems(ids: readonly number[]): Promise<WorkItemTreeItem[]> {
+    const workItems: WorkItem[] = [];
+    for (let start = 0; start < ids.length; start += WORK_ITEMS_BATCH) {
+      const batch = await this.client.getWorkItemsBatch({
+        ids: ids.slice(start, start + WORK_ITEMS_BATCH),
+        fields: TREE_FIELDS,
+        errorPolicy: WorkItemErrorPolicy.Omit
+      } as WorkItemBatchGetRequest);
+      // Omitted (deleted or unreadable) items come back as null.
+      workItems.push(...batch.filter((workItem): workItem is WorkItem => Boolean(workItem)));
+    }
+
+    const [styles, typeDefinitions] = await Promise.all([
+      this.resolveStateStyles(
+        workItems.map((workItem) => ({
+          project: fieldValue(workItem, "System.TeamProject") ?? this.projectName,
+          type: fieldValue(workItem, "System.WorkItemType") ?? ""
+        }))
+      ),
+      // Type colours for the list view; the same cached call the title icons use.
+      this.getTypeIconDefinitions()
+    ]);
+
+    return workItems.map((workItem) => {
+      const project = fieldValue(workItem, "System.TeamProject");
+      const type = fieldValue(workItem, "System.WorkItemType");
+      const state = fieldValue(workItem, "System.State");
+      const style = type && state ? styles.get(`${project ?? this.projectName}|${type}|${state}`) : undefined;
+      return {
+        id: workItem.id,
+        type,
+        title: fieldValue(workItem, "System.Title"),
+        state,
+        category: style?.category,
+        color: style?.color,
+        typeColor: type ? typeDefinitions.get(type)?.color || undefined : undefined,
+        project
+      };
+    });
+  }
+
+  /**
+   * A saved tree query's work items for a query table drawn as a tree: one
+   * query run (the same call a query table makes) gives the top-level items
+   * and the parent–child links, then the items are read as for a work item
+   * tree. A query that is not a tree query returns only its kind.
+   */
+  public async getQueryTree(queryId: string): Promise<QueryTreeData> {
+    const [queryDefinition, queryResult] = await Promise.all([
+      this.client.getQuery(this.projectName, queryId, QueryExpand.None).catch(() => undefined),
+      this.client.queryById(queryId, this.projectName, undefined, true, TREE_ITEMS_TOP)
+    ]);
+    const name = queryDefinition?.name;
+    if (queryResult.queryType !== QueryType.Tree) {
+      return {
+        name,
+        queryKind: queryResult.queryType === QueryType.OneHop ? "oneHop" : "flat",
+        roots: [],
+        links: [],
+        items: []
+      };
+    }
+
+    const tree = queryTreeFromRelations(queryResult.workItemRelations ?? []);
+    if (tree.otherLinkType) {
+      return { name, queryKind: "otherTree", roots: [], links: [], items: [] };
+    }
+    const ids = tree.ids.slice(0, TREE_ITEMS_TOP);
+    const items = await this.readTreeItems(ids);
+    return {
+      name,
+      queryKind: "tree",
+      roots: tree.roots,
+      links: tree.links,
+      items,
+      project: this.projectName,
+      truncated: tree.ids.length >= TREE_ITEMS_TOP
+    };
+  }
+
+  /**
+   * State category and colour keyed by `<project>|<type>|<state>`, each type's
+   * states read once per session. Best-effort: without them the node is drawn
+   * in the theme's default style.
+   */
+  private async resolveStateStyles(
+    types: readonly { readonly project: string; readonly type: string }[]
+  ): Promise<ReadonlyMap<string, StateStyle>> {
+    const styles = new Map<string, StateStyle>();
+    const unique = new Map(types.filter((entry) => entry.type).map((entry) => [`${entry.project}|${entry.type}`, entry]));
+
+    await Promise.all(
+      [...unique].map(async ([key, entry]) => {
+        let states = this.stateStyleCache.get(key);
+        if (!states) {
+          states = this.client
+            .getWorkItemTypeStates(entry.project, entry.type)
+            .then((values) => new Map(values.map((value) => [value.name, { category: value.category, color: value.color }])))
+            .catch(() => new Map<string, StateStyle>());
+          this.stateStyleCache.set(key, states);
+        }
+        for (const [state, style] of await states) {
+          styles.set(`${key}|${state}`, style);
+        }
+      })
+    );
+
+    return styles;
   }
 
   /**

@@ -200,6 +200,19 @@ Azure DevOps' own full-screen mode can:
 exposed as `WikiHost.fullScreen` and used by the draw.io dialog's Maximize. It is
 not offered on the work item form, where the tab sits inside the work item dialog.
 
+**The hub iframe can host third-party frames; a VS Code webview effectively
+cannot.** Azure DevOps' Content-Security-Policy applies to its own top page, not
+to frames nested inside the extension's iframe, which is an https page on the
+extension CDN: the draw.io editor (`embed.diagrams.net`) has always loaded there,
+and link embeds (AB#1948) rely on the same. What the hub iframe does *not* allow
+is full screen (above), so an embedded player's full-screen button is inert. A
+VS Code webview has a `vscode-webview:` origin, so a nested frame gets no
+Referer, and YouTube refuses to play without one (player error 153); Power BI's
+secure-embed sign-in is documented not to work inside desktop applications. So
+`capabilities.embeds` is off in VS Code and its CSP gains no `frame-src` hosts.
+Unverified: whether Azure DevOps Server installations serve extension content
+over https (Power BI secure embed requires an https host page).
+
 **PowerWiki cannot selectively invalidate the built-in Wiki's page-tree cache.**
 The native Wiki is a separate Azure DevOps hub, outside PowerWiki's iframe.
 On Services, a native Wiki open in another tab did not show a page added in
@@ -219,6 +232,112 @@ backing wiki.
 PowerWiki cannot trigger that selective refresh because the native hub's DOM
 and private client cache sit outside its iframe; relying on those internals
 would be unsupported and brittle.
+
+**On a phone (AB#1978, measured 22 Dec 2026).** Against canary 1.20.0.125,
+using Playwright with Edge on Windows and Chromium device emulation (Pixel 7:
+412x839, DPR 2.625, an Android user agent with Client Hints, and touch). No
+real phone was used. The only real-device data point is that the owner reports
+the canary "looks good" on a Samsung Galaxy Fold in Edge for Android, with no
+detail of screen or layout. Earlier on the Fold's cover screen, Azure DevOps
+showed its compact top bar with a menu button and no left navigation.
+
+*Measured:*
+
+- **Azure DevOps serves its mobile chrome to a mobile user agent.** It shows a
+  48px top bar and no left navigation, and the extension frame starts at x=0 and
+  takes the full width below the bar. A cold `?route=` link opened in a fresh
+  tab with the mobile user agent reached PowerWiki's routing. A mistyped path
+  showed "Page not found", as on the desktop.
+- **Azure DevOps' page has an empty viewport meta (`<meta name="viewport"
+  content="">`).** With true mobile emulation the top page therefore lays out
+  at **980 CSS px** and is shown zoomed out (`visualViewport.scale` 0.42 on a
+  412px screen). The extension frame is 980x1947, so PowerWiki picks its
+  **medium** layout, not narrow. The frame's own viewport meta does not apply,
+  because the browser ignores viewport meta in a subframe. Inside the frame
+  `screen.width` is still 412, so the frame *can* tell that it is in a
+  zoomed-out page (`innerWidth` 980 > `screen.width` 412). Caveat: this needs
+  the frame in the page's renderer (`--disable-site-isolation-trials`), which
+  matches typical Android. As a cross-origin OOPIF, Chromium's emulation gives
+  the frame an inconsistent 373px viewport that matches no real device, and
+  screenshots under mobile emulation are garbled. Treat those numbers as
+  emulation artefacts.
+  **A real phone disagrees (22 Dec 2026):** on a Samsung Galaxy Fold in Edge
+  for Android, canary 1.20.0.125 showed PowerWiki's **narrow** layout (the ≡
+  page-tree button left of the title), so the frame was phone-width there. Treat
+  the 980px result as an emulation artefact unless another real device shows
+  it; iPhone Safari is still unchecked.
+- **The iframe has no `allow` and no `sandbox` attribute.** Permissions Policy
+  inside the frame denies `web-share`, `clipboard-write`/`-read`, `fullscreen`,
+  `camera`, `microphone`, `geolocation`, `screen-wake-lock` and `local-fonts`,
+  and allows `storage-access`. With a real click (user activation):
+  - `navigator.share` exists, `canShare({url})` is `false`, and `share()`
+    rejects with `NotAllowedError: Permission denied`.
+  - `navigator.clipboard.writeText` rejects (blocked by permissions policy).
+    **`document.execCommand("copy")` from a click succeeds.**
+  - `requestFullscreen` gives `TypeError: Disallowed by permissions policy`, and
+    a wake lock is `NotAllowedError`.
+  - `navigator.vibrate` returns `true`; whether a device buzzes is unmeasured.
+- **`<input type=file accept="image/*" capture="environment">` opens a file
+  chooser from a click in the frame.** Desktop Chromium has no `capture`
+  property, so whether Android offers the camera directly is unmeasured. The
+  capture attribute does not need the `camera` policy.
+- **`visualViewport` exists in the frame and fires `resize` when the host
+  resizes the frame,** for example on rotation or a shorter window. Pinch zoom
+  works on the top page, because the empty viewport meta does not disable it,
+  but the frame does not see it: its `visualViewport.scale` stays 1.
+  `env(safe-area-inset-*)` is 0px in the frame. `navigator.virtualKeyboard`
+  exists, but the frame cannot control the top page's keyboard behaviour.
+- **Rotation follows.** At 839x412 the frame is 839px wide and PowerWiki
+  switches to medium, with the tree docked. The Azure DevOps bar (48px) and
+  PowerWiki's header (77px) together take 125 of the 412px height.
+- **Offline storage is unavailable or unsuitable.** `navigator.serviceWorker`
+  exists, but registration on the extension CDN path fails: the CDN does not
+  serve our script, and the path is versioned per release, so a worker could
+  never outlive an update. The Cache API, `localStorage` and IndexedDB all work
+  in the frame. These are partitioned storage, keyed to `dev.azure.com` plus the
+  CDN origin.
+- **Speed.** These figures use CDP throttling of 9 Mbps down, 1.5 Mbps up and
+  150 ms RTT, with CPU ×4, a mobile user agent at 412px, and the frame
+  in-process. Each figure is the median of 3 runs, measured from navigation to
+  the page's first readable text.
+
+  | Page | Cold | Warm |
+  | --- | --- | --- |
+  | Home | 7.1 s | 4.1 s |
+  | Largest page (7 KB of Markdown) | 7.2 s | 4.8 s |
+  | Page 5 levels deep (1 run) | 11.0 s | 5.6 s |
+
+  Unthrottled and warm, Home takes about 3.1–3.3 s. PowerWiki's shell mounts at
+  about 3.0 s cold and 0.85 s warm. About 1.5–2 s passes between the shell
+  mounting and the first wiki call. The REST chain before first text is fully
+  sequential, at about 580 ms per call cold and 300 ms warm:
+  1. `wikis`
+  2. `git/repositories/{id}` for each wiki, in parallel. This is the clone URL,
+     awaited inside `getWikis`.
+  3. `pages?path=/&recursionLevel=1`
+  4. `pages?path=<target>`
+  5. One `pages?path=<ancestor>` for each ancestor level, one after another.
+
+  Where the 1.1–1.4 s before the first wiki call goes (measured on 1.20.0.126,
+  throttled and warm, from the messages the host sends the frame): the SDK
+  handshake answers about 350 ms after the frame's document loads; the REST
+  clients' location-service lookups take another 350 ms, and their resource
+  area lookups 300 ms more; the first access token then took 450 ms. The
+  navigation service and its hash had both answered long before the token, so
+  waiting for the route was never the slow part, but the wiki list was only
+  asked for after it. Since AB#1983 the hub asks for the navigation service,
+  the wiki list and a token as soon as the SDK is ready; the wiki list no
+  longer waits for the clone URL; the root list, the page, its ancestors'
+  lists and the clone URL go out together; and a return visit starts from the
+  wiki list and page tree kept in the frame's localStorage (names and paths
+  only, never page content).
+  The budget that follows from this is in `docs/testing-layers.md`.
+
+*Unmeasured:* WebKit and iOS Safari, since the signed-in profile is Chromium
+only. Also unmeasured: a real on-screen keyboard (`interactive-widget`, whether
+the frame is resized or overlaid), the camera behind `capture`, haptics, Edge
+for Android's own text scaling, and whether a real device keeps the frame
+in-process.
 
 **Anything read back out of the rendered DOM has not been sanitized.**
 `sanitizeRenderedHtml` runs once, before the HTML is inserted; the preview's

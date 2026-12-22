@@ -1,5 +1,8 @@
 import type {
   WikiComment,
+  WikiCommentReaction,
+  WikiCommentReactionType,
+  WikiCommentState,
   WikiPageChange,
   WikiPageMeta,
   WikiPageRevision
@@ -10,6 +13,7 @@ import type {
   WikiPageSummary,
   WikiSummary
 } from "../wiki/WikiPage";
+import { PageVersionConflictError } from "../wiki/pageVersionConflict";
 import type { WikiRepositoryClient } from "../wiki/WikiRepositoryClient";
 
 /**
@@ -34,9 +38,13 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
   private nextCommentId = 1;
   /** Artificial delay per call, so loading states are visible in the sandbox. */
   private readonly latencyMs: number;
+  private readonly wikisLatencyMs?: number;
+  private readonly userId?: string;
 
   constructor(seed: readonly SeedPage[], options: FakeWikiOptions = {}) {
     this.latencyMs = options.latencyMs ?? 120;
+    this.wikisLatencyMs = options.wikisLatencyMs;
+    this.userId = options.userId;
     this.wikis = options.wikis ?? [
       {
         id: "sandbox-wiki",
@@ -62,17 +70,21 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
         content: page.content,
         id: this.nextId++,
         order,
-        path: page.path
+        path: page.path,
+        revision: 1
       });
     }
   }
 
-  async addComment(_wikiId: string, pageId: number, text: string): Promise<WikiComment> {
+  async addComment(_wikiId: string, pageId: number, text: string, parentId?: number): Promise<WikiComment> {
     await this.tick();
     const comment: WikiComment = {
+      ...(this.userId ? { authorId: this.userId } : {}),
       authorName: "Sandbox User",
       createdDate: FIXED_DATE,
       id: this.nextCommentId++,
+      parentId: parentId || undefined,
+      state: "active",
       text
     };
     const existing = this.comments.get(pageId) ?? [];
@@ -80,12 +92,17 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
     return comment;
   }
 
+  /** Every attachment uploaded so far, newest last: what the e2e suite checks an upload against. */
+  public readonly uploadedAttachments: { readonly name: string; readonly bytes: number }[] = [];
+
   async createAttachment(
     _wikiId: string,
     name: string,
-    _base64Content: string
+    base64Content: string
   ): Promise<WikiAttachment> {
     await this.tick();
+    const padding = base64Content.endsWith("==") ? 2 : base64Content.endsWith("=") ? 1 : 0;
+    this.uploadedAttachments.push({ name, bytes: (base64Content.length * 3) / 4 - padding });
     // The upload is accepted and referenced so the editor's insert-markdown path
     // is exercised, but the bytes are dropped: resolving an attachment back to an
     // image goes through the host, so an uploaded image renders broken here. That
@@ -102,7 +119,8 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
       content,
       id: this.nextId++,
       order: this.siblingCount(parentPath(path)),
-      path
+      path,
+      revision: 1
     };
     this.pages.set(path, page);
     return toWikiPage(page);
@@ -205,13 +223,60 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
   }
 
   async getWikis(): Promise<WikiSummary[]> {
-    await this.tick();
+    await (this.wikisLatencyMs === undefined
+      ? this.tick()
+      : new Promise((resolve) => setTimeout(resolve, this.wikisLatencyMs)));
     return [...this.wikis];
   }
 
   async listComments(_wikiId: string, pageId: number): Promise<WikiComment[]> {
     await this.tick();
     return [...(this.comments.get(pageId) ?? [])];
+  }
+
+  async setCommentState(
+    _wikiId: string,
+    pageId: number,
+    comment: WikiComment,
+    state: WikiCommentState
+  ): Promise<WikiComment> {
+    await this.tick();
+    const existing = this.comments.get(pageId) ?? [];
+    const stored = existing.find((candidate) => candidate.id === comment.id);
+    if (!stored) {
+      throw new Error(`Comment ${comment.id} not found.`);
+    }
+    // Azure DevOps' rule, word for word: only a comment's creator may update it.
+    if (this.userId && stored.authorId && stored.authorId !== this.userId) {
+      throw new Error(
+        `VS403664: Unable to update the comment ${comment.id}, you must be a creator of the comment to update it.`
+      );
+    }
+    const updated: WikiComment = { ...stored, state };
+    this.comments.set(pageId, existing.map((candidate) => (candidate.id === comment.id ? updated : candidate)));
+    return updated;
+  }
+
+  /** Reactions as Azure DevOps keeps them: a count per kind, and whether one is ours. */
+  async setCommentReaction(
+    _wikiId: string,
+    pageId: number,
+    commentId: number,
+    type: WikiCommentReactionType,
+    engaged: boolean
+  ): Promise<WikiCommentReaction> {
+    await this.tick();
+    const existing = this.comments.get(pageId) ?? [];
+    const stored = existing.find((candidate) => candidate.id === commentId);
+    if (!stored) {
+      throw new Error(`Comment ${commentId} not found.`);
+    }
+    const current = stored.reactions?.[type] ?? { count: 0, mine: false };
+    const next: WikiCommentReaction =
+      current.mine === engaged ? current : { count: Math.max(0, current.count + (engaged ? 1 : -1)), mine: engaged };
+    const updated: WikiComment = { ...stored, reactions: { ...stored.reactions, [type]: next } };
+    this.comments.set(pageId, existing.map((candidate) => (candidate.id === commentId ? updated : candidate)));
+    return next;
   }
 
   async listAttachments(): Promise<WikiAttachment[]> {
@@ -255,14 +320,61 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
     return toWikiPage(target);
   }
 
+  /**
+   * Saves a page, refusing a stale version the way the hub's If-Match does: a
+   * page saved by someone else since `page.version` was read is a
+   * `PageVersionConflictError`, which is what drives the editor's merge.
+   */
   async savePage(_wikiId: string, page: WikiPage): Promise<WikiPage> {
     await this.tick();
     const existing = this.pages.get(page.path);
     if (!existing) {
       throw new Error(`Page not found: ${page.path}`);
     }
+    if (page.version !== undefined && page.version !== versionOf(existing)) {
+      throw new PageVersionConflictError(page.path);
+    }
     existing.content = page.content;
+    existing.revision += 1;
     return toWikiPage(existing);
+  }
+
+  /**
+   * Test hook: someone else saves the page, as an edit in the built-in wiki
+   * would. Bumps the version so a save from an editor opened before it is
+   * refused as a conflict. The sandbox page exposes it (see `main.tsx`) so the
+   * end-to-end suite can make a save collide.
+   */
+  async saveAsSomeoneElse(path: string, content: string): Promise<void> {
+    const existing = this.pages.get(path);
+    if (!existing) {
+      throw new Error(`Page not found: ${path}`);
+    }
+    existing.content = content;
+    existing.revision += 1;
+  }
+
+  /**
+   * Test hook: someone else comments on a page (or replies to a comment), so
+   * the creator-only rule for resolving can be exercised. Exposed by the
+   * sandbox page like `saveAsSomeoneElse`.
+   */
+  async commentAsSomeoneElse(path: string, text: string, parentId?: number): Promise<WikiComment> {
+    const page = this.pages.get(path);
+    if (!page) {
+      throw new Error(`Page not found: ${path}`);
+    }
+    const comment: WikiComment = {
+      authorId: "22222222-2222-2222-2222-222222222222",
+      authorName: "Someone Else",
+      createdDate: FIXED_DATE,
+      id: this.nextCommentId++,
+      parentId: parentId || undefined,
+      state: "active",
+      text,
+    };
+    this.comments.set(page.id, [...(this.comments.get(page.id) ?? []), comment]);
+    return comment;
   }
 
   private hasChildren(path: string): boolean {
@@ -310,6 +422,17 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
 
 export interface FakeWikiOptions {
   readonly latencyMs?: number;
+  /**
+   * The wiki list's own delay, when it should differ from `latencyMs`: a slow
+   * list is how the hub opens a wiki from the list kept from the last visit
+   * before the fresh one answers.
+   */
+  readonly wikisLatencyMs?: number;
+  /**
+   * The signed-in user's identity id. When set, comments record their author
+   * and only the author may change a comment's state, as in Azure DevOps.
+   */
+  readonly userId?: string;
   readonly wikis?: readonly WikiSummary[];
 }
 
@@ -320,6 +443,8 @@ export interface SeedPage {
 
 interface StoredPage {
   content: string;
+  /** Bumped on every save; the page's version is derived from it. */
+  revision: number;
   readonly id: number;
   order: number;
   readonly path: string;
@@ -331,8 +456,13 @@ const FIXED_DATE = "2026-01-15T09:30:00Z";
 // The single prior revision the sandbox pretends to have.
 const SYNTHETIC_COMMIT_ID = "0".repeat(40);
 
+/** Stands in for the hub's ETag: changes on every save. */
+function versionOf(page: StoredPage): string {
+  return `sandbox-${page.revision}`;
+}
+
 function toWikiPage(page: StoredPage): WikiPage {
-  return { content: page.content, id: page.id, path: page.path, version: "sandbox" };
+  return { content: page.content, id: page.id, path: page.path, version: versionOf(page) };
 }
 
 function normalizeParent(path: string): string {

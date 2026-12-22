@@ -6,6 +6,7 @@ import { FakeWikiRepositoryClient } from "./FakeWikiRepositoryClient";
 import { SandboxWikiHost } from "./sandboxWikiHost";
 import { createFakeWikiSearchTransport } from "./fakeWikiSearch";
 import { SANDBOX_PAGES } from "./fixtures";
+import { FAKE_DASHBOARD_PAGE } from "./fakeBoards";
 
 import "../app/styles.css";
 
@@ -37,8 +38,24 @@ const parameters = new URLSearchParams(window.location.search);
 // empty states never render, and those are exactly the states that regress.
 const latencyMs = Number(parameters.get("latency") ?? 120);
 
-const wikiClient = new FakeWikiRepositoryClient(SANDBOX_PAGES, {
-  latencyMs: Number.isFinite(latencyMs) ? latencyMs : 120
+// `?fakeBoards=1` answers query tables, tiles and pull requests from fixed fake
+// data and adds a /Dashboard page that uses them (see fakeBoards.ts). Off by
+// default, so the sandbox keeps showing how the renderer degrades without them.
+const fakeBoards = parameters.get("fakeBoards") === "1";
+const effectiveLatency = Number.isFinite(latencyMs) ? latencyMs : 120;
+// `?cache=1` keeps the wiki list and page tree between reloads, as the hub does.
+const navigationCache = parameters.get("cache") === "1";
+// `?hubNav=<ms>` answers a host navigation service this late, reading the route
+// from the hash or `?route=` as the hub does; `?wikisLatency=<ms>` slows the
+// wiki list alone. Together with `?cache=1` they give the hub's cold-link timing.
+const hubNavigationDelay = parameters.has("hubNav") ? Number(parameters.get("hubNav")) : undefined;
+const wikisLatency = parameters.has("wikisLatency") ? Number(parameters.get("wikisLatency")) : undefined;
+
+const SANDBOX_USER_ID = "11111111-1111-1111-1111-111111111111";
+const wikiClient = new FakeWikiRepositoryClient(fakeBoards ? [...SANDBOX_PAGES, FAKE_DASHBOARD_PAGE] : SANDBOX_PAGES, {
+  latencyMs: Number.isFinite(latencyMs) ? latencyMs : 120,
+  wikisLatencyMs: wikisLatency !== undefined && Number.isFinite(wikisLatency) ? wikisLatency : undefined,
+  userId: SANDBOX_USER_ID
 });
 
 // Search would otherwise be the one feature the sandbox could not show at all,
@@ -52,6 +69,17 @@ const searchTransport = createFakeWikiSearchTransport(SANDBOX_PAGES, {
   latencyMs: Number.isFinite(latencyMs) ? latencyMs : 120
 });
 
+// Test hook for the end-to-end suite: lets a test save a page "as someone
+// else" while the editor is open, so a save collides the way it does when the
+// page is changed in the built-in wiki. Sandbox-only; never in the extension.
+(window as unknown as { powerWikiSandbox?: unknown }).powerWikiSandbox = {
+  saveAsSomeoneElse: (path: string, content: string) => wikiClient.saveAsSomeoneElse(path, content),
+  commentAsSomeoneElse: (path: string, text: string, parentId?: number) =>
+    wikiClient.commentAsSomeoneElse(path, text, parentId),
+  pageContent: async (path: string) => (await wikiClient.getPage("sandbox-wiki", path)).content,
+  uploadedAttachments: () => [...wikiClient.uploadedAttachments]
+};
+
 // Mirrors what SDK.getWebContext()/getUser() would return in a real hub. The
 // contribution id keeps shareable heading links working.
 const hostContext = {
@@ -61,11 +89,20 @@ const hostContext = {
   projectId: "00000000-0000-0000-0000-000000000000",
   projectName: "Sandbox",
   userDisplayName: "Sandbox User",
-  userId: "11111111-1111-1111-1111-111111111111"
+  userId: SANDBOX_USER_ID
 };
 
 createRoot(rootElement).render(
   <ErrorBoundary label="PowerWiki sandbox">
-    <App host={new SandboxWikiHost(hostContext, wikiClient, searchTransport)} status="ready" />
+    <App
+      host={new SandboxWikiHost(hostContext, wikiClient, searchTransport, {
+        fakeBoards,
+        latencyMs: effectiveLatency,
+        navigationCache,
+        hubNavigationDelayMs:
+          hubNavigationDelay !== undefined && Number.isFinite(hubNavigationDelay) ? hubNavigationDelay : undefined
+      })}
+      status="ready"
+    />
   </ErrorBoundary>
 );

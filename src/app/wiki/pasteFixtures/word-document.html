@@ -1,0 +1,104 @@
+<html xmlns:v="urn:schemas-microsoft-com:vml"
+xmlns:o="urn:schemas-microsoft-com:office:office"
+xmlns:w="urn:schemas-microsoft-com:office:word"
+xmlns:m="http://schemas.microsoft.com/office/2004/12/omml"
+xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta http-equiv=Content-Type content="text/html; charset=utf-8">
+<meta name=ProgId content=Word.Document>
+<meta name=Generator content="Microsoft Word 15">
+<!--[if gte mso 9]><xml>
+ <o:OfficeDocumentSettings>
+  <o:AllowPNG/>
+ </o:OfficeDocumentSettings>
+</xml><![endif]-->
+<style>
+<!--
+p.MsoNormal, li.MsoNormal, div.MsoNormal
+	{mso-style-unhide:no;
+	margin:0cm;
+	font-size:11.0pt;
+	font-family:"Calibri",sans-serif;}
+@list l0:level1
+	{mso-level-number-format:bullet;
+	mso-level-text:\F0B7;}
+-->
+</style>
+</head>
+<body lang=EN-GB style='tab-interval:36.0pt;word-wrap:break-word'>
+<!--StartFragment-->
+<h1><span lang=EN-GB style='mso-ansi-language:EN-GB'>Release checklist<o:p></o:p></span></h1>
+
+<p class=MsoNormal><span style='font-family:"Calibri",sans-serif;color:#1F3864;
+mso-themecolor:accent1;mso-themeshade:128'>Before every release the team
+works through these steps. See the </span><a
+href="https://example.com/handbook"><span style='color:#0563C1'>release
+handbook</span></a><span style='color:#1F3864'> for <b>who signs off</b> and
+<i>when</i>.<o:p></o:p></span></p>
+
+<p class=MsoNormal><o:p>&nbsp;</o:p></p>
+
+<h2><span lang=EN-GB>Steps<o:p></o:p></span></h2>
+
+<p class=MsoListParagraphCxSpFirst style='text-indent:-18.0pt;mso-list:l0 level1 lfo1'><![if !supportLists]><span
+style='font-family:Symbol;mso-fareast-font-family:Symbol;mso-bidi-font-family:
+Symbol'><span style='mso-list:Ignore'>·<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+</span></span></span><![endif]><span lang=EN-GB>Run the unit tests<o:p></o:p></span></p>
+
+<p class=MsoListParagraphCxSpMiddle style='margin-left:72.0pt;mso-add-space:
+auto;text-indent:-18.0pt;mso-list:l0 level2 lfo1'><![if !supportLists]><span
+style='font-family:"Courier New";mso-fareast-font-family:"Courier New"'><span
+style='mso-list:Ignore'>o<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;
+</span></span></span><![endif]><span lang=EN-GB>Including the slow suite<o:p></o:p></span></p>
+
+<p class=MsoListParagraphCxSpLast style='text-indent:-18.0pt;mso-list:l0 level1 lfo1'><![if !supportLists]><span
+style='font-family:Symbol;mso-fareast-font-family:Symbol'><span style='mso-list:Ignore'>·<span
+style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+</span></span></span><![endif]><span lang=EN-GB>Tag the build<o:p></o:p></span></p>
+
+<p class=MsoNormal><span lang=EN-GB>Then, in order:<o:p></o:p></span></p>
+
+<p class=MsoListParagraphCxSpFirst style='text-indent:-18.0pt;mso-list:l1 level1 lfo2'><!--[if !supportLists]--><span
+lang=EN-GB><span style='mso-list:Ignore'>1.<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+</span></span></span><!--[endif]--><span lang=EN-GB>Publish the canary<o:p></o:p></span></p>
+
+<p class=MsoListParagraphCxSpLast style='text-indent:-18.0pt;mso-list:l1 level1 lfo2'><!--[if !supportLists]--><span
+lang=EN-GB><span style='mso-list:Ignore'>2.<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+</span></span></span><!--[endif]--><span lang=EN-GB>Check the <span style='font-family:"Courier New"'>pw:verify</span> output<o:p></o:p></span></p>
+
+<p class=MsoNormal><span style='font-family:"Courier New";mso-fareast-font-family:"Times New Roman"'>npm
+ci<o:p></o:p></span></p>
+<p class=MsoNormal><span style='font-family:"Courier New"'>npm&nbsp;test<o:p></o:p></span></p>
+
+<table class=MsoTableGrid border=1 cellspacing=0 cellpadding=0
+ style='border-collapse:collapse;border:none;mso-border-alt:solid windowtext .5pt;
+ mso-yfti-tbllook:1184;mso-padding-alt:0cm 5.4pt 0cm 5.4pt'>
+ <tr style='mso-yfti-irow:0;mso-yfti-firstrow:yes'>
+  <td width=301 valign=top style='width:225.4pt;border:solid windowtext 1.0pt;
+  padding:0cm 5.4pt 0cm 5.4pt'>
+  <p class=MsoNormal><b><span lang=EN-GB>Step<o:p></o:p></span></b></p>
+  </td>
+  <td width=301 valign=top style='width:225.4pt;border:solid windowtext 1.0pt'>
+  <p class=MsoNormal><b><span lang=EN-GB>Owner<o:p></o:p></span></b></p>
+  </td>
+ </tr>
+ <tr style='mso-yfti-irow:1;mso-yfti-lastrow:yes'>
+  <td width=301 valign=top style='width:225.4pt'>
+  <p class=MsoNormal><span lang=EN-GB>Build | package<o:p></o:p></span></p>
+  </td>
+  <td width=301 valign=top style='width:225.4pt'>
+  <p class=MsoNormal><span lang=EN-GB>Release team<o:p></o:p></span></p>
+  <p class=MsoNormal><span lang=EN-GB>(backup: on call)<o:p></o:p></span></p>
+  </td>
+ </tr>
+</table>
+
+<p class=MsoNormal><!--[if gte vml 1]><v:shape id="Picture_x0020_1" o:spid="_x0000_i1025"
+ type="#_x0000_t75" style='width:300pt;height:200pt;visibility:visible'>
+ <v:imagedata src="file:///C:/Users/someone/AppData/Local/Temp/msohtmlclip1/01/clip_image001.png" o:title=""/>
+</v:shape><![endif]--><![if !vml]><img width=400 height=267
+src="file:///C:/Users/someone/AppData/Local/Temp/msohtmlclip1/01/clip_image002.png"
+alt="A diagram of the release pipeline" v:shapes="Picture_x0020_1"><![endif]><o:p></o:p></p>
+<!--EndFragment-->
+</body>
+</html>

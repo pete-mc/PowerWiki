@@ -9,6 +9,7 @@ and they are separate listings with separate version histories:
 | --- | --- | --- |
 | Azure DevOps hub | `dataversepowertools.powerwiki` | a `v*` tag → `release.yml` |
 | VS Code | `dataversepowertools.powerwiki-vscode` | a `vscode-v*` tag → `release-vscode.yml` |
+| MCP server (npm) | `powerwiki-mcp` | an `mcp-v*` tag → `release-mcp.yml` |
 
 **One version number, both extensions, released together.** They are separate
 listings with separate version histories, but they render the same app from the
@@ -54,6 +55,34 @@ way to install it — the channel is worth using from the *second* release on.
 holds a publisher token; CI is preferred so the token never has to exist on a
 developer machine.
 
+## The MCP server on npm
+
+`mcp/package.json` carries the same version as the other three manifests, and a
+release adds a third tag, `mcp-v<version>`, which starts `release-mcp.yml`. The
+workflow refuses to publish when `mcp/package.json` differs from `package.json`
+or from the tag, or when the version is already on npm (npm never allows a
+version to be reused, even after `npm unpublish`). It then runs `npm test`,
+builds the server, packs it, installs the tarball in an empty folder and runs
+`powerwiki-mcp --version` against it, publishes that exact tarball with
+provenance, and attaches it to a GitHub Release.
+
+- **Pre-releases:** a version with a hyphen (`2.0.0-beta.1`) goes to the `next`
+  dist-tag, so `npx powerwiki-mcp` keeps giving people the latest stable
+  release. A pre-release may run ahead of the other manifests (the first
+  publish was `2.0.0-beta.0` while they said 1.20.0); a stable release may not. Unlike the VS Code extension, the channel has to be in the version,
+  because npm versions must be unique.
+- **Dry run:** run the workflow by hand from any branch (Actions → Release (MCP
+  server) → Run workflow). It does everything except the upload.
+- **Credentials:** the job runs in the `npm` environment with `id-token: write`.
+  The intended setup is **trusted publishing**: on npmjs.com, under the
+  package's settings, add GitHub Actions as a trusted publisher for
+  `pete-mc/PowerWiki`, workflow `release-mcp.yml`, environment `npm`. No token
+  then exists anywhere. npm can only configure that for a package that already
+  exists, so the **first** release needs an `NPM_TOKEN` secret in the `npm`
+  environment: a granular access token with read and write on packages, ideally
+  with a short expiry. Once trusted publishing is set up, delete the secret and
+  set the package to require two-factor authentication and disallow tokens.
+
 ## Publishing
 
 Publishing is the final step, after the change has been verified through the
@@ -70,6 +99,15 @@ Marketplace, and attaches the `.vsix` to a GitHub Release.**
 3. Commit the completed change set with a clear, concise commit message.
 4. Create an annotated Git tag for the patch version (for example, `v1.0.15`).
 5. Push both: `git push origin main --follow-tags`. The tag starts the release.
+
+**Release notes.** Each release workflow creates its GitHub Release with
+`gh release create --generate-notes`, so the body is GitHub's list of merged
+pull requests. For a release with hand-written notes (2.0's are in
+`docs/release-notes-2.0.md`), replace the generated body once the release
+exists: `gh release edit v2.0.0 --notes-file docs/release-notes-2.0.md`, and the
+same for the `vscode-v` and `mcp-v` releases if they should carry them too. The
+VS Code listing's Changelog tab is `vscode/CHANGELOG.md`, which ships in the
+`.vsix`.
 
 The workflow refuses to publish if the tag does not match *both* manifest
 versions, which is the usual way a release goes wrong. Watch the run — the

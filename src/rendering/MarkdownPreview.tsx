@@ -1,21 +1,52 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useLayoutMode } from "../app/layout/layoutMode";
 import { useThemeMode } from "../app/themeMode";
 import { isDrawioPath } from "../drawio/drawioDiagram";
 import { MENTION_ATTR, MENTION_SELECTOR } from "./adoMentionsPlugin";
 import { TOSP_PLACEHOLDER_ATTR, TOSP_PLACEHOLDER_VALUE } from "./adoPlaceholdersPlugin";
 import { QUERY_TABLE_ATTR, QUERY_TABLE_SELECTOR, WORK_ITEM_ATTR, WORK_ITEM_SELECTOR } from "./adoWorkItemsPlugin";
-import { copyToClipboard } from "./clipboard";
+import { copyToClipboard, selectElementText } from "./clipboard";
 import { createMarkdownRenderer } from "./createMarkdownRenderer";
 import { addDiagramTools, DIAGRAM_EDIT_SELECTOR, DIAGRAM_SOURCE_ATTR } from "./diagramTools";
 import { appendInlineSvg } from "./inlineSvg";
 import { addCopyButtons, highlightCodeBlocks } from "./enhancePreview";
+import type { LinkEmbedMode } from "./linkEmbedsPlugin";
 import { renderMath } from "./mathRender";
+import { OnThisPage } from "./OnThisPage";
+import { collectPageOutline, sameOutline, type OutlineEntry } from "./pageOutline";
+import { prepareTableCards, switchTableView } from "./tableCards";
 import { ZoomPanOverlay } from "./ZoomPanOverlay";
-import { addMermaidToolbars, downloadMermaidSvg } from "./mermaidTools";
+import { addMermaidToolbars, downloadMermaidSvg, keepDiagramsReadable } from "./mermaidTools";
 import { renderMermaidDiagrams } from "./renderMermaidDiagrams";
+import { sectionEditLineFromEvent, syncSectionEditButtons } from "./sectionEditButtons";
+import type { QueryChartData } from "./queryChart";
+import { enrichQueryCharts, type QueryChartLoader } from "./queryChartRender";
+import type { WorkItemTreeData } from "./workItemTree";
+import {
+  enrichWorkItemTrees,
+  switchWorkItemTreeView,
+  TREE_VIEW_TOGGLE_ATTR,
+  treeItemIdFromEvent,
+  wireWorkItemTreeNodes,
+  type WorkItemTreeLoader,
+} from "./workItemTreeRender";
+import { handleTreeListClick, handleTreeListKey } from "./workItemTreeList";
+import {
+  addQueryFallbackToggles,
+  FALLBACK_TOGGLE_SELECTOR,
+  switchQueryFallbackView,
+  syncQueryFallbacks,
+} from "./queryFallbackRender";
+import type { QueryTreeData } from "./queryTree";
+import { enrichQueryTrees, type QueryTreeLoader } from "./queryTreeRender";
+import type { QueryCountData } from "./queryTile";
+import { enrichQueryTiles, type QueryCountLoader } from "./queryTileRender";
+import type { PullRequestList } from "./pullRequests";
+import { enrichPullRequests, type PullRequestsLoader } from "./pullRequestsRender";
 import { toSafeImageUrl } from "./safeImageUrl";
 import { sanitizeRenderedHtml } from "./sanitizeRenderedHtml";
+import { TASK_CHECKBOX_CLASS, TASK_LINE_ATTR } from "./taskListPlugin";
 
 /** A direct child of the current page, used to fill the [[_TOSP_]] placeholder. */
 export interface WikiSubPage {
@@ -83,6 +114,21 @@ interface MarkdownPreviewProps {
   readonly onLoadImage?: (url: string) => Promise<string>;
   /** Loads an embedded Azure Boards query table. */
   readonly onLoadQueryTable?: (queryId: string) => Promise<QueryTableResult>;
+  /** Loads the grouped field's values for an embedded Azure Boards query chart. */
+  readonly onLoadQueryChart?: QueryChartLoader;
+  /** Loads a work item and its descendants for an embedded work item tree. */
+  readonly onLoadWorkItemTree?: WorkItemTreeLoader;
+  /** Loads a saved tree query's work items, for a query table drawn as a tree. */
+  readonly onLoadQueryTree?: QueryTreeLoader;
+  /** Counts a saved query's work items, for a query tile. */
+  readonly onLoadQueryCount?: QueryCountLoader;
+  /** Lists a repository's pull requests, for a pull requests widget. */
+  readonly onLoadPullRequests?: PullRequestsLoader;
+  /**
+   * The current project's absolute web URL, ending in "/", which resolves a
+   * relative `/_dashboards/dashboard/<id>` link for a dashboard link card.
+   */
+  readonly dashboardProjectUrl?: string;
   /** Called when an internal wiki link is clicked, with the resolved wiki path. */
   readonly onNavigate?: (path: string) => void;
   /** Opens the native Azure DevOps work item UI. */
@@ -114,9 +160,42 @@ interface MarkdownPreviewProps {
    * as written in the Markdown. When omitted, no edit affordance is shown.
    */
   readonly onEditDiagram?: (src: string) => void;
+  /**
+   * Makes task list checkboxes clickable and saves a tick through the caller,
+   * given the 1-based source line of the item and the state the reader chose.
+   * Resolves true once saved; false when the change was not kept, which puts
+   * the checkbox back. When omitted, checkboxes stay read-only — the editor's
+   * own preview leaves this out so a click there cannot save behind the
+   * author's back.
+   */
+  readonly onToggleTask?: (line: number, checked: boolean) => Promise<boolean>;
+  /**
+   * What a bare link to an allowlisted service (YouTube, Loom, Figma, Power BI)
+   * on a line of its own becomes: an embedded frame, a labelled "Open original"
+   * link, or - when omitted - an ordinary link. See `linkEmbedsPlugin`.
+   */
+  readonly linkEmbeds?: LinkEmbedMode;
+  /**
+   * Puts a small edit button on the headings whose 1-based source lines are
+   * listed, which opens that section on its own (AB#1982). When omitted, no
+   * heading has one.
+   */
+  readonly sectionEditing?: {
+    readonly lines: ReadonlySet<number>;
+    readonly onEdit: (line: number) => void;
+  };
+  /**
+   * Offers "On this page" above the page in the narrow layout: the page's
+   * headings in a sheet, each jumping to its section and, through
+   * `onHeadingLinkActivated`, into the address. The reading view sets it; the
+   * editor's preview does not.
+   */
+  readonly onThisPage?: boolean;
 }
 
 const TOSP_PLACEHOLDER_SELECTOR = `[${TOSP_PLACEHOLDER_ATTR}="${TOSP_PLACEHOLDER_VALUE}"]`;
+
+const TASK_CHECKBOX_SELECTOR = `input.${TASK_CHECKBOX_CLASS}[${TASK_LINE_ATTR}]`;
 
 const markdownRenderer = createMarkdownRenderer();
 
@@ -131,6 +210,9 @@ const ATTACHMENT_IMAGE_ATTR = "data-powerwiki-image";
 // Diagram editing needs the path as the author wrote it, because that is the
 // string it has to find and rewrite when a new revision is saved.
 const ATTACHMENT_SOURCE_ATTR = "data-powerwiki-image-src";
+
+// An attachment image that could not be fetched (see enrichImages).
+const IMAGE_FAILED_ATTR = "data-powerwiki-image-failed";
 
 // A page link's href as authored, kept when the href itself is replaced by an
 // absolute Azure DevOps URL (see rewritePageLinks). Clicks resolve from this.
@@ -186,7 +268,12 @@ function enrichImages(container: HTMLElement, ctx: ImageEnrichmentContext): void
       continue;
     }
 
-    if (ctx.failed.has(target) || ctx.inFlight.has(target)) {
+    if (ctx.failed.has(target)) {
+      // Stops the stylesheet keeping room for an image that is not coming.
+      image.setAttribute(IMAGE_FAILED_ATTR, "");
+      continue;
+    }
+    if (ctx.inFlight.has(target)) {
       continue;
     }
     ctx.inFlight.add(target);
@@ -254,6 +341,12 @@ export function MarkdownPreview({
   subPages,
   onLoadMention,
   onLoadQueryTable,
+  onLoadQueryChart,
+  onLoadWorkItemTree,
+  onLoadQueryTree,
+  onLoadQueryCount,
+  onLoadPullRequests,
+  dashboardProjectUrl,
   onLoadWorkItemBadge,
   onNavigate,
   onOpenWorkItem,
@@ -263,12 +356,40 @@ export function MarkdownPreview({
   buildHeadingUrl,
   buildPageLinkUrl,
   onHeadingLinkActivated,
-  onEditDiagram
+  onEditDiagram,
+  onToggleTask,
+  linkEmbeds,
+  sectionEditing,
+  onThisPage
 }: MarkdownPreviewProps) {
   const previewRef = useRef<HTMLDivElement>(null);
+  const narrow = useLayoutMode() === "narrow";
+  // A tick is saving. Every checkbox is held read-only until it settles, so a
+  // second tick cannot race the first to the same page version.
+  const taskSaveInFlightRef = useRef(false);
+  const onToggleTaskRef = useRef(onToggleTask);
+  onToggleTaskRef.current = onToggleTask;
+  const onEditSectionRef = useRef(sectionEditing?.onEdit);
+  onEditSectionRef.current = sectionEditing?.onEdit;
+  const sectionLines = sectionEditing?.lines;
   const queryCacheRef = useRef(new Map<string, QueryTableResult>());
   const queryErrorCacheRef = useRef(new Map<string, string>());
   const queryInFlightRef = useRef(new Set<string>());
+  const chartCacheRef = useRef(new Map<string, QueryChartData>());
+  const chartErrorCacheRef = useRef(new Map<string, string>());
+  const chartInFlightRef = useRef(new Set<string>());
+  const treeCacheRef = useRef(new Map<string, WorkItemTreeData>());
+  const treeErrorCacheRef = useRef(new Map<string, string>());
+  const treeInFlightRef = useRef(new Set<string>());
+  const queryTreeCacheRef = useRef(new Map<string, QueryTreeData>());
+  const queryTreeErrorCacheRef = useRef(new Map<string, string>());
+  const queryTreeInFlightRef = useRef(new Set<string>());
+  const tileCacheRef = useRef(new Map<string, QueryCountData>());
+  const tileErrorCacheRef = useRef(new Map<string, string>());
+  const tileInFlightRef = useRef(new Set<string>());
+  const pullRequestsCacheRef = useRef(new Map<string, PullRequestList>());
+  const pullRequestsErrorCacheRef = useRef(new Map<string, string>());
+  const pullRequestsInFlightRef = useRef(new Set<string>());
   const workItemCacheRef = useRef(new Map<number, WorkItemBadgeDetails>());
   const workItemInFlightRef = useRef(new Set<number>());
   const workItemFailedRef = useRef(new Set<number>());
@@ -293,6 +414,9 @@ export function MarkdownPreview({
   const [lightboxDiagram, setLightboxDiagram] = useState<string | undefined>(undefined);
   // Serialized SVG of the Mermaid diagram open in the pan/zoom overlay, if any.
   const [mermaidZoom, setMermaidZoom] = useState<string | undefined>(undefined);
+  // The page's headings, for "On this page" in the narrow layout.
+  const [outline, setOutline] = useState<readonly OutlineEntry[]>([]);
+  const showOutline = Boolean(onThisPage) && narrow;
   const themeMode = useThemeMode();
 
   useEffect(() => {
@@ -308,11 +432,11 @@ export function MarkdownPreview({
     }
   }, []);
   const html = useMemo(() => {
-    const sanitizedHtml = sanitizeRenderedHtml(markdownRenderer.render(markdown));
+    const sanitizedHtml = sanitizeRenderedHtml(markdownRenderer.render(markdown, { linkEmbeds, dashboardProjectUrl }));
     return currentPath && onResolveImageSrc
       ? resolveImageSources(sanitizedHtml, currentPath, onResolveImageSrc)
       : sanitizedHtml;
-  }, [currentPath, markdown, onResolveImageSrc]);
+  }, [currentPath, dashboardProjectUrl, linkEmbeds, markdown, onResolveImageSrc]);
 
   // PowerWiki owns the preview container's DOM directly rather than handing it
   // to React through dangerouslySetInnerHTML. React only ever sees an empty
@@ -341,6 +465,47 @@ export function MarkdownPreview({
     }
 
     fillSubPagePlaceholders(container, subPages);
+    enrichQueryCharts(container, {
+      cache: chartCacheRef.current,
+      errorCache: chartErrorCacheRef.current,
+      inFlight: chartInFlightRef.current,
+      onLoadQueryChart,
+      onSettled: bumpEnrichment,
+    });
+    enrichWorkItemTrees(container, {
+      cache: treeCacheRef.current,
+      errorCache: treeErrorCacheRef.current,
+      inFlight: treeInFlightRef.current,
+      onLoadWorkItemTree,
+      onSettled: bumpEnrichment,
+      narrow,
+    });
+    enrichQueryTrees(container, {
+      cache: queryTreeCacheRef.current,
+      errorCache: queryTreeErrorCacheRef.current,
+      inFlight: queryTreeInFlightRef.current,
+      onLoadQueryTree,
+      onSettled: bumpEnrichment,
+      narrow,
+    });
+    enrichQueryTiles(container, {
+      cache: tileCacheRef.current,
+      errorCache: tileErrorCacheRef.current,
+      inFlight: tileInFlightRef.current,
+      onLoadQueryCount,
+      onSettled: bumpEnrichment,
+    });
+    enrichPullRequests(container, {
+      cache: pullRequestsCacheRef.current,
+      errorCache: pullRequestsErrorCacheRef.current,
+      inFlight: pullRequestsInFlightRef.current,
+      onLoadPullRequests,
+      onSettled: bumpEnrichment,
+    });
+    // After the chart and tree passes (a tree on a query that is not a tree
+    // query shows its table too) and before the table pass, so a table the
+    // reader asked for starts loading now.
+    syncQueryFallbacks(container);
     enrichQueryTables(container, {
       cache: queryCacheRef.current,
       errorCache: queryErrorCacheRef.current,
@@ -348,6 +513,7 @@ export function MarkdownPreview({
       onLoadQueryTable,
       onSettled: bumpEnrichment,
     });
+    addQueryFallbackToggles(container);
     enrichWorkItemBadges(container, {
       cache: workItemCacheRef.current,
       failed: workItemFailedRef.current,
@@ -370,16 +536,23 @@ export function MarkdownPreview({
       onSettled: bumpEnrichment,
     });
     addCopyButtons(container);
+    prepareTableCards(container, narrow);
     if (onEditDiagram) {
       addDiagramTools(container, ATTACHMENT_SOURCE_ATTR);
     }
+    setTaskCheckboxesInteractive(container, Boolean(onToggleTask) && !taskSaveInFlightRef.current);
     rewriteHeadingLinks(container, buildHeadingUrl);
+    syncSectionEditButtons(container, sectionLines);
     if (currentPath) {
       rewritePageLinks(container, currentPath, buildPageLinkUrl);
     }
     void highlightCodeBlocks(container);
     void renderMath(container);
-  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryTable, onLoadWorkItemBadge, subPages]);
+    if (showOutline) {
+      const next = collectPageOutline(container);
+      setOutline((current) => (sameOutline(current, next) ? current : next));
+    }
+  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadPullRequests, onLoadQueryChart, onLoadQueryCount, onLoadQueryTable, onLoadQueryTree, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, sectionLines, subPages, narrow, showOutline]);
 
   // Release the attachment object URLs this preview created when it unmounts.
   useEffect(() => {
@@ -409,7 +582,9 @@ export function MarkdownPreview({
 
   // Mermaid runs in its own layout effect (after the one above, by declaration
   // order) so a host theme change re-renders diagrams without disturbing the
-  // query/work-item enrichment.
+  // query/work-item enrichment. It also re-runs on an enrichment bump, because
+  // a query chart arrives as Mermaid source after its query loads; diagrams
+  // already drawn are skipped, so that pass only draws the new ones.
   useLayoutEffect(() => {
     const container = previewRef.current;
     if (!container) {
@@ -417,13 +592,101 @@ export function MarkdownPreview({
     }
 
     void renderMermaidDiagrams(container, themeMode).then(() => {
+      keepDiagramsReadable(container, narrow);
       addMermaidToolbars(container);
+      wireWorkItemTreeNodes(container);
     });
-  }, [html, themeMode]);
+  }, [enrichmentVersion, html, narrow, themeMode]);
+
+  // "On this page": scroll to the heading and put it in the address, as a
+  // heading permalink does.
+  const jumpToHeading = useCallback(
+    (slug: string) => {
+      findHeading(previewRef.current, slug)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      onHeadingLinkActivated?.(slug);
+    },
+    [onHeadingLinkActivated]
+  );
+
+  function handleTaskCheckbox(checkbox: HTMLInputElement, event: React.MouseEvent<HTMLDivElement>) {
+    const toggle = onToggleTaskRef.current;
+    const line = Number(checkbox.getAttribute(TASK_LINE_ATTR));
+    if (!toggle || taskSaveInFlightRef.current || !Number.isInteger(line) || line < 1) {
+      event.preventDefault();
+      return;
+    }
+
+    // The browser has already flipped the box; that is the reader's choice.
+    const checked = checkbox.checked;
+    taskSaveInFlightRef.current = true;
+    const container = previewRef.current;
+    if (container) {
+      setTaskCheckboxesInteractive(container, false);
+    }
+
+    void toggle(line, checked)
+      .catch(() => false)
+      .then((kept) => {
+        if (!kept && checkbox.isConnected) {
+          checkbox.checked = !checked;
+        }
+      })
+      .finally(() => {
+        taskSaveInFlightRef.current = false;
+        const current = previewRef.current;
+        if (mountedRef.current && current) {
+          setTaskCheckboxesInteractive(current, Boolean(onToggleTaskRef.current));
+        }
+      });
+  }
 
   function handleClick(event: React.MouseEvent<HTMLDivElement>) {
+    // A task checkbox, before the modifier check: Ctrl+click on a checkbox
+    // still means "tick it", not "open in a new tab".
+    const taskCheckbox = (event.target as HTMLElement).closest<HTMLInputElement>(TASK_CHECKBOX_SELECTOR);
+    if (taskCheckbox) {
+      handleTaskCheckbox(taskCheckbox, event);
+      return;
+    }
+
     // Ignore modified clicks so users can still open links in a new tab.
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+
+    // A wide table's "Show as table" / "Show as cards" (narrow layout).
+    if (switchTableView(event.target)) {
+      event.preventDefault();
+      return;
+    }
+
+    // A work item tree's "Show list" / "Show diagram": repaint it in the other
+    // view, and keep keyboard focus on the toggle that replaces this one.
+    const switchedTree = switchWorkItemTreeView(event.target);
+    if (switchedTree) {
+      event.preventDefault();
+      bumpEnrichment();
+      window.setTimeout(() => switchedTree.querySelector<HTMLElement>(`[${TREE_VIEW_TOGGLE_ATTR}]`)?.focus(), 0);
+      return;
+    }
+
+    // A chart or tree drawn from a query table: "Show table" and back.
+    const switchedFallback = switchQueryFallbackView(event.target);
+    if (switchedFallback) {
+      event.preventDefault();
+      bumpEnrichment();
+      window.setTimeout(() => {
+        const visible = Array.from(switchedFallback.querySelectorAll<HTMLElement>(FALLBACK_TOGGLE_SELECTOR)).find(
+          (toggle) => !toggle.closest("[hidden]")
+        );
+        visible?.focus();
+      }, 0);
+      return;
+    }
+
+    // A list tree's expand/collapse arrow, before the item it sits in opens.
+    if (handleTreeListClick(event.target)) {
+      event.preventDefault();
       return;
     }
 
@@ -460,7 +723,12 @@ export function MarkdownPreview({
       const code = copyButton.closest("pre")?.querySelector("code");
       if (code) {
         void copyToClipboard(code.textContent ?? "").then((ok) => {
-          copyButton.textContent = ok ? "Copied" : "Press Ctrl+C";
+          // Where nothing could copy, the code is selected for the browser's
+          // own Copy (a phone's selection menu, or Ctrl+C).
+          if (!ok) {
+            selectElementText(code);
+          }
+          copyButton.textContent = ok ? "Copied" : narrow ? "Selected" : "Press Ctrl+C";
           window.setTimeout(() => {
             copyButton.textContent = "Copy";
           }, 1500);
@@ -477,6 +745,14 @@ export function MarkdownPreview({
       setLightboxSrc(image.currentSrc || image.src);
       const source = image.getAttribute(ATTACHMENT_SOURCE_ATTR) ?? "";
       setLightboxDiagram(onEditDiagram && isDrawioPath(source) ? source : undefined);
+      return;
+    }
+
+    // A heading's "edit this section" button, before the permalink beside it.
+    const sectionLine = sectionEditLineFromEvent(event.target);
+    if (sectionLine !== undefined) {
+      event.preventDefault();
+      onEditSectionRef.current?.(sectionLine);
       return;
     }
 
@@ -497,6 +773,26 @@ export function MarkdownPreview({
         onHeadingLinkActivated?.(slug);
       }
       return;
+    }
+
+    // A work item drawn in a work item tree (an SVG node, not a link).
+    const treeItemId = treeItemIdFromEvent(event.target);
+    if (treeItemId !== undefined && onOpenWorkItem) {
+      event.preventDefault();
+      onOpenWorkItem(treeItemId);
+      return;
+    }
+
+    // On a phone a diagram fits the page, so tapping it opens it full screen
+    // to pinch and pan; a hover toolbar is no use to a finger.
+    if (narrow) {
+      const diagram = (event.target as HTMLElement).closest<HTMLElement>("pre.mermaid-rendered");
+      const svg = diagram?.querySelector("svg");
+      if (svg && !(event.target as HTMLElement).closest("a")) {
+        event.preventDefault();
+        setMermaidZoom(svg.outerHTML);
+        return;
+      }
     }
 
     const workItemLink = (event.target as HTMLElement).closest<HTMLElement>(WORK_ITEM_SELECTOR);
@@ -551,11 +847,31 @@ export function MarkdownPreview({
     }
   }
 
+  // Work item tree nodes are SVG groups with a tab stop; Enter or Space opens
+  // the work item, as a click does. In a list tree the arrow keys move and
+  // expand or collapse, per the WAI-ARIA tree pattern.
+  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (!event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey && handleTreeListKey(event.key, event.target)) {
+      event.preventDefault();
+      return;
+    }
+    if ((event.key !== "Enter" && event.key !== " ") || event.defaultPrevented || !onOpenWorkItem) {
+      return;
+    }
+    const treeItemId = treeItemIdFromEvent(event.target);
+    if (treeItemId !== undefined) {
+      event.preventDefault();
+      onOpenWorkItem(treeItemId);
+    }
+  }
+
   return (
     <>
+      {showOutline ? <OnThisPage entries={outline} onJump={jumpToHeading} /> : null}
       <div
         className={themeMode === "dark" ? "markdown-preview pw-dark" : "markdown-preview"}
         onClick={handleClick}
+        onKeyDown={handleKeyDown}
         ref={previewRef}
       />
       {lightboxSrc ? (
@@ -618,6 +934,18 @@ interface MentionEnrichmentContext {
   readonly inFlight: Set<string>;
   readonly onLoadMention?: (id: string) => Promise<MentionIdentity>;
   readonly onSettled: () => void;
+}
+
+/**
+ * Enables or disables every task list checkbox the renderer produced. They are
+ * rendered disabled, so a preview that cannot save never shows a box that looks
+ * clickable; the class lets the stylesheet give the clickable ones a pointer.
+ */
+function setTaskCheckboxesInteractive(container: HTMLElement, interactive: boolean): void {
+  for (const checkbox of Array.from(container.querySelectorAll<HTMLInputElement>(TASK_CHECKBOX_SELECTOR))) {
+    checkbox.disabled = !interactive;
+    checkbox.classList.toggle("powerwiki-task-interactive", interactive);
+  }
 }
 
 /** Fills every [[_TOSP_]] table-of-subpages placeholder in the container. */

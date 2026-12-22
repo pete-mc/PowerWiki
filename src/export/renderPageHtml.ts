@@ -1,6 +1,6 @@
 // Renders a wiki page's Markdown to a fully enriched, detached DOM element — the
-// same pipeline the live preview uses, so exports get query tables, work-item
-// badges, embedded HTML, Mermaid (as inline SVG), math, and highlighted code.
+// same pipeline the live preview uses, so exports get query tables and charts, work
+// item trees, work-item badges, embedded HTML, Mermaid (as inline SVG), math, and highlighted code.
 // Used by both the PDF (print) and Word (html -> docx) export paths.
 
 import { MENTION_ATTR, MENTION_SELECTOR } from "../rendering/adoMentionsPlugin";
@@ -18,6 +18,13 @@ import {
 } from "../rendering/MarkdownPreview";
 import { renderMath } from "../rendering/mathRender";
 import { renderMermaidDiagrams } from "../rendering/renderMermaidDiagrams";
+import { loadQueryChartsForExport, type QueryChartLoader } from "../rendering/queryChartRender";
+import { loadWorkItemTreesForExport, type WorkItemTreeLoader } from "../rendering/workItemTreeRender";
+import { prepareQueryFallbacksForExport } from "../rendering/queryFallbackRender";
+import { loadQueryTreesForExport, type QueryTreeLoader } from "../rendering/queryTreeRender";
+import { loadQueryTilesForExport, type QueryCountLoader } from "../rendering/queryTileRender";
+import { loadPullRequestsForExport, type PullRequestsLoader } from "../rendering/pullRequestsRender";
+import { prepareDashboardsForExport } from "../rendering/dashboardRender";
 import { sanitizeRenderedHtml } from "../rendering/sanitizeRenderedHtml";
 import type { ThemeMode } from "../app/themeMode";
 
@@ -26,6 +33,13 @@ export interface RenderPageOptions {
   readonly themeMode: ThemeMode;
   readonly resolveImageSrc?: (src: string, currentPath: string) => string | undefined;
   readonly loadQueryTable?: (queryId: string) => Promise<QueryTableResult>;
+  readonly loadQueryChart?: QueryChartLoader;
+  readonly loadWorkItemTree?: WorkItemTreeLoader;
+  readonly loadQueryTree?: QueryTreeLoader;
+  readonly loadQueryCount?: QueryCountLoader;
+  readonly loadPullRequests?: PullRequestsLoader;
+  /** The project's web URL, ending in "/", for a relative dashboard link card. */
+  readonly dashboardProjectUrl?: string;
   readonly loadWorkItemBadge?: (id: number) => Promise<WorkItemBadgeDetails>;
   readonly loadMention?: (id: string) => Promise<MentionIdentity>;
 }
@@ -41,8 +55,16 @@ let exportDocumentId = 0;
  * layout to measure). The caller must call element.remove() when finished.
  */
 export async function renderPageToElement(markdown: string, options: RenderPageOptions): Promise<HTMLElement> {
-  // Multi-page exports combine several rendered pages in one document.
-  let html = sanitizeRenderedHtml(renderer.render(markdown, { docId: `export${++exportDocumentId}` }));
+  // Multi-page exports combine several rendered pages in one document. Word
+  // and PDF cannot hold a frame, so an embeddable link becomes a labelled
+  // "Open original on <service>" link instead.
+  let html = sanitizeRenderedHtml(
+    renderer.render(markdown, {
+      docId: `export${++exportDocumentId}`,
+      linkEmbeds: "links",
+      dashboardProjectUrl: options.dashboardProjectUrl,
+    })
+  );
   if (options.resolveImageSrc) {
     html = rewriteImageSources(html, options.currentPath, options.resolveImageSrc);
   }
@@ -56,6 +78,17 @@ export async function renderPageToElement(markdown: string, options: RenderPageO
   container.style.width = "780px";
   document.body.appendChild(container);
 
+  // Before Mermaid: a chart is painted as Mermaid source, which the pass below draws.
+  await loadQueryChartsForExport(container, options.loadQueryChart);
+  await loadWorkItemTreesForExport(container, options.loadWorkItemTree);
+  await loadQueryTreesForExport(container, options.loadQueryTree);
+  await loadQueryTilesForExport(container, options.loadQueryCount);
+  await loadPullRequestsForExport(container, options.loadPullRequests);
+  // A dashboard prints its tiles in order, one block each.
+  prepareDashboardsForExport(container);
+  // A query table drawn as a chart or tree prints as that, without its table
+  // (unless a tree marker sat on a query that is not a tree query).
+  prepareQueryFallbacksForExport(container);
   await enrichQueryTables(container, options.loadQueryTable);
   await enrichWorkItemBadges(container, options.loadWorkItemBadge);
   await enrichMentions(container, options.loadMention);

@@ -49,6 +49,31 @@ describe("GitWikiRepositoryClient", () => {
     await expect(client.getPage(root, "/Missing")).rejects.toThrow("Page not found");
   });
 
+  it("refuses to save over a file that changed since the page was read", async () => {
+    await write("Home.md", "# Home\n");
+    const opened = await client.getPage(root, "/Home");
+    expect(opened.version).toMatch(/^sha256:/);
+
+    // Someone else (a pull, another editor) changes the file.
+    await write("Home.md", "# Home\n\nTheirs.\n");
+
+    await expect(client.savePage(root, { ...opened, content: "# Mine\n" })).rejects.toMatchObject({
+      name: "PageVersionConflictError"
+    });
+    expect(await read("Home.md")).toBe("# Home\n\nTheirs.\n");
+
+    const latest = await client.getPage(root, "/Home");
+    const saved = await client.savePage(root, { ...latest, content: "# Mine\n" });
+    expect(await read("Home.md")).toBe("# Mine\n");
+    expect(saved.version).toBe((await client.getPage(root, "/Home")).version);
+  });
+
+  it("saves without a version unconditionally", async () => {
+    await write("Home.md", "# Home\n");
+    await client.savePage(root, { path: "/Home", content: "# Forced\n" });
+    expect(await read("Home.md")).toBe("# Forced\n");
+  });
+
   it("orders children by .order and appends the rest alphabetically", async () => {
     await write(".order", "Home\nGuide\n");
     await write("Home.md", "");

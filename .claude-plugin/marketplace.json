@@ -1,0 +1,17 @@
+{
+  "name": "powerwiki",
+  "owner": {
+    "name": "PowerWiki contributors"
+  },
+  "metadata": {
+    "description": "PowerWiki for Claude Code: the PowerWiki MCP server and skills for Azure DevOps wikis."
+  },
+  "plugins": [
+    {
+      "name": "powerwiki",
+      "source": "./mcp",
+      "description": "The PowerWiki MCP server plus skills for Azure DevOps wikis: conventions, writing pages, Mermaid and draw.io diagrams, reorganising and Word/PDF export.",
+      "category": "productivity"
+    }
+  ]
+}

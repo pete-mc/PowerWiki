@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type * as Monaco from "monaco-editor";
-
-import { useThemeMode } from "../themeMode";
 import type { WikiPageRevision } from "../../wiki/WikiComment";
-import { loadMonaco } from "./monacoLoader";
+import { MonacoDiffView } from "./MonacoDiffView";
 
 interface WikiHistoryDialogProps {
   readonly pageTitle: string;
@@ -41,12 +38,9 @@ export function WikiHistoryDialog({
   const [diffLoading, setDiffLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
 
-  const diffContainerRef = useRef<HTMLDivElement>(null);
-  const diffEditorRef = useRef<Monaco.editor.IStandaloneDiffEditor | undefined>(undefined);
-  const monacoRef = useRef<typeof Monaco | undefined>(undefined);
+  const [diffTexts, setDiffTexts] = useState<{ original: string; modified: string }>();
   const contentCacheRef = useRef(new Map<string, string>());
   const requestSequenceRef = useRef(0);
-  const themeMode = useThemeMode();
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -96,7 +90,7 @@ export function WikiHistoryDialog({
     [loadContentAt]
   );
 
-  // Render/refresh the diff whenever the selection or compare mode changes.
+  // Load the two sides of the diff whenever the selection or compare mode changes.
   useEffect(() => {
     if (loading || revisions.length === 0) {
       return;
@@ -111,41 +105,14 @@ export function WikiHistoryDialog({
     setDiffLoading(true);
 
     (async () => {
-      const monaco = await loadMonaco();
-      const container = diffContainerRef.current;
-      if (!container || sequence !== requestSequenceRef.current) {
-        return;
-      }
-      monacoRef.current = monaco;
-
       const selectedContent = await contentFor(revision);
       const previous = revisions[selectedIndex + 1];
       const originalText =
         compareTo === "previous" ? (previous ? await contentFor(previous) : "") : selectedContent;
       const modifiedText = compareTo === "previous" ? selectedContent : currentContent;
-      if (sequence !== requestSequenceRef.current) {
-        return;
+      if (sequence === requestSequenceRef.current) {
+        setDiffTexts({ original: originalText, modified: modifiedText });
       }
-
-      if (!diffEditorRef.current) {
-        diffEditorRef.current = monaco.editor.createDiffEditor(container, {
-          automaticLayout: true,
-          minimap: { enabled: false },
-          readOnly: true,
-          renderSideBySide: true,
-          scrollBeyondLastLine: false,
-          wordWrap: "on",
-        });
-      }
-      monaco.editor.setTheme(themeMode === "dark" ? "vs-dark" : "vs");
-
-      const oldModel = diffEditorRef.current.getModel();
-      diffEditorRef.current.setModel({
-        original: monaco.editor.createModel(originalText, "markdown"),
-        modified: monaco.editor.createModel(modifiedText, "markdown"),
-      });
-      oldModel?.original?.dispose();
-      oldModel?.modified?.dispose();
     })()
       .catch((diffError: unknown) => {
         if (sequence === requestSequenceRef.current) {
@@ -157,16 +124,10 @@ export function WikiHistoryDialog({
           setDiffLoading(false);
         }
       });
-  }, [compareTo, contentFor, currentContent, loading, revisions, selectedIndex, themeMode]);
+  }, [compareTo, contentFor, currentContent, loading, revisions, selectedIndex]);
 
-  // Dispose Monaco resources on unmount.
-  useEffect(() => {
-    return () => {
-      const model = diffEditorRef.current?.getModel();
-      diffEditorRef.current?.dispose();
-      model?.original?.dispose();
-      model?.modified?.dispose();
-    };
+  const handleDiffError = useCallback((diffError: unknown) => {
+    setError(diffError instanceof Error ? diffError.message : "Unable to show the comparison.");
   }, []);
 
   async function handleRestore() {
@@ -252,7 +213,12 @@ export function WikiHistoryDialog({
                   {restoring ? "Restoring…" : "Restore this version"}
                 </button>
               </div>
-              <div className="wiki-history-diff" ref={diffContainerRef} />
+              <MonacoDiffView
+                className="wiki-history-diff"
+                modified={diffTexts?.modified ?? ""}
+                onError={handleDiffError}
+                original={diffTexts?.original ?? ""}
+              />
             </div>
           </div>
         ) : null}

@@ -6,16 +6,26 @@
 
 import * as SDK from "azure-devops-extension-sdk";
 import type { IHostNavigationService, IHostPageLayoutService } from "azure-devops-extension-api";
+
+// Re-exported for the tests that pin the hub's routing alongside this host.
+export { HASH_POLL_MS, withQueryRoute } from "./queryRoute";
 import {
   WorkItemTrackingServiceIds,
   type IWorkItemFormNavigationService
 } from "azure-devops-extension-api/WorkItemTracking";
 
 import { resolveWithinTimeout } from "../app/wiki/hostServiceTimeout";
+import { azureDevOpsUserData } from "./azureDevOpsUserData";
 import { browserDialogs, downloadInBrowser } from "./browserDialogs";
-import { buildHubPageUrl, HUB_ROUTE_PARAM } from "../app/wiki/wikiHeadingLink";
+import { buildHubPageUrl } from "../app/wiki/wikiHeadingLink";
+import { withQueryRoute } from "./queryRoute";
 import { AzureDevOpsIdentityClient } from "../identity/AzureDevOpsIdentityClient";
 import type { QueryTableResult } from "../rendering/MarkdownPreview";
+import type { QueryChartData } from "../rendering/queryChart";
+import type { QueryTreeData } from "../rendering/queryTree";
+import type { QueryCountData } from "../rendering/queryTile";
+import { AzureDevOpsPullRequestClient } from "../pullRequests/AzureDevOpsPullRequestClient";
+import type { WorkItemTreeData } from "../rendering/workItemTree";
 import { AzureDevOpsWorkItemClient } from "../workItems/AzureDevOpsWorkItemClient";
 import { fetchAttachmentDataUrl, fetchAttachmentObjectUrl } from "../wiki/attachmentImage";
 import { AzureDevOpsWikiRepositoryClient } from "../wiki/AzureDevOpsWikiRepositoryClient";
@@ -30,6 +40,7 @@ import type {
   FullScreenProvider,
   IdentityProvider,
   LinkedPagesProvider,
+  PullRequestProvider,
   WikiHost,
   WikiHostCapabilities,
   WikiHostContext,
@@ -80,7 +91,7 @@ export async function createAzureDevOpsWikiHost(surface: AzureDevOpsSurface = "h
 
   SDK.notifyLoadSucceeded();
 
-  return new AzureDevOpsWikiHost(
+  const wikiHost = new AzureDevOpsWikiHost(
     {
       organizationIsHosted: host.isHosted,
       organizationName: host.name,
@@ -93,6 +104,8 @@ export async function createAzureDevOpsWikiHost(surface: AzureDevOpsSurface = "h
     },
     surface
   );
+  wikiHost.startLoading();
+  return wikiHost;
 }
 
 /**
@@ -152,15 +165,19 @@ export class AzureDevOpsWikiHost implements WikiHost {
   public readonly capabilities: WikiHostCapabilities;
   public readonly context: WikiHostContext;
   public readonly dialogs = browserDialogs;
+  public readonly userData = azureDevOpsUserData;
   public readonly follow: FollowProvider;
   public readonly identity: IdentityProvider;
   public readonly wikiClient: WikiRepositoryClient;
   public readonly workItems?: WorkItemProvider;
+  public readonly pullRequests?: PullRequestProvider;
   public readonly linkedPages?: LinkedPagesProvider;
   public readonly fullScreen?: FullScreenProvider;
   public readonly searchContent?: (searchText: string) => Promise<WikiSearchOutcome>;
   public readonly contentSearchUnavailableReason?: string;
+  public readonly navigationCacheKey?: string;
   private readonly onWorkItem: boolean;
+  private readonly repositoryClient: AzureDevOpsWikiRepositoryClient;
   // URLs become eligible for an authenticated fetch only when this host builds
   // them from the active wiki's repository metadata. This is deliberately a
   // capability set rather than a scheme/origin allowlist: author Markdown must
@@ -171,7 +188,12 @@ export class AzureDevOpsWikiHost implements WikiHost {
   // another hash poll).
   private navigation?: Promise<WikiHostNavigation>;
 
-  public constructor(context: WikiHostContext, surface: AzureDevOpsSurface = "hub") {
+  public constructor(hostContext: WikiHostContext, surface: AzureDevOpsSurface = "hub") {
+    // The project's web URL resolves a relative dashboard link (dashboardLink.ts).
+    const context: WikiHostContext = {
+      ...hostContext,
+      projectUrl: hostContext.projectUrl ?? buildAzureDevOpsHubUrl(hostContext, "")
+    };
     this.context = context;
     const onWorkItem = surface === "workItem";
     this.onWorkItem = onWorkItem;
@@ -179,6 +201,9 @@ export class AzureDevOpsWikiHost implements WikiHost {
       comments: true,
       follow: true,
       workItems: Boolean(context.projectName),
+      // A read of the project's repositories under `vso.code`, which the
+      // extension already holds for the wiki repository.
+      pullRequests: Boolean(context.projectName),
       mentions: true,
       // On a work item the rail lists that item's linked pages instead of the
       // whole wiki: the tree is the wrong navigation when the wiki is being
@@ -200,6 +225,11 @@ export class AzureDevOpsWikiHost implements WikiHost {
       linkedWorkItems: !onWorkItem && Boolean(context.projectName && context.projectId),
       permalinks: true,
       printToPdf: true,
+      // The extension iframe is an https page on the extension CDN and already
+      // hosts a third-party frame (the draw.io editor on embed.diagrams.net),
+      // so the embed frames load inside it with a normal Referer. Azure DevOps'
+      // own CSP governs only its top page, not frames nested in ours.
+      embeds: true,
       // Handing the wiki over to VS Code belongs to the full hub, not to a tab
       // inside a work item.
       vsCodeHandoff: !onWorkItem
@@ -212,10 +242,17 @@ export class AzureDevOpsWikiHost implements WikiHost {
       throw new Error("PowerWiki needs an Azure DevOps project context.");
     }
 
-    this.wikiClient = new AzureDevOpsWikiRepositoryClient(context.projectName);
+    this.repositoryClient = new AzureDevOpsWikiRepositoryClient(context.projectName);
+    this.wikiClient = this.repositoryClient;
+    // Organisation and project: a project id is unique, but the same id under
+    // another organisation is not the same wiki. Storage in the frame is
+    // partitioned by the top-level site too, so Services and a Server never
+    // share an entry.
+    this.navigationCacheKey = `${context.organizationName ?? ""}/${context.projectId ?? context.projectName}`;
     this.follow = new WikiFollowClient();
     this.identity = new AzureDevOpsIdentityClient();
     this.workItems = new AzureDevOpsHostWorkItems(context);
+    this.pullRequests = new AzureDevOpsPullRequestClient(context.projectName);
 
     if (onWorkItem && context.projectId) {
       this.linkedPages = new WorkItemFormLinkedPages(context.projectId);
@@ -243,6 +280,23 @@ export class AzureDevOpsWikiHost implements WikiHost {
       this.searchContent = (searchText: string) =>
         searchWiki({ organizationName, projectName, searchText }, azureDevOpsWikiSearchTransport);
     }
+  }
+
+  /**
+   * Starts the two things the first page waits on - the navigation service,
+   * which holds the route, and the wiki list - as soon as the SDK is ready,
+   * rather than after the app has rendered and asked for them one after the
+   * other. Both are kept and handed over when the app asks (getNavigation
+   * keeps its request; prefetchWikis hands its list to the next getWikis).
+   */
+  public startLoading(): void {
+    void this.getNavigation().catch(() => undefined);
+    this.repositoryClient.prefetchWikis();
+    // Every REST call asks the host for an access token once the client knows
+    // where to send it, and on a throttled load the first answer took about
+    // 450 ms after the location lookup it follows (AB#1983). Asking now lets
+    // the host have one ready by then; the token itself is not kept here.
+    void SDK.getAccessToken().catch(() => undefined);
   }
 
   /**
@@ -341,138 +395,6 @@ function pageLayoutService(): Promise<IHostPageLayoutService | undefined> {
   );
 }
 
-/**
- * The host route, kept in the query (`HUB_ROUTE_PARAM`) as well as the hash.
- *
- * Signing in to Azure DevOps drops the hash and keeps the query, so a link
- * opened in a browser with no session only reaches the right page through the
- * query. Copy link has always written both; writing both on every navigation as
- * well means the URL in the address bar - what people actually copy - survives
- * sign-in too. Before, that URL held the route only in the hash and opened the
- * wiki's home page the first time in a session.
- *
- * Reading prefers a route in the hash, because that is the page on screen: the
- * query can only lag it (someone editing the hash by hand), never lead it. The
- * query route is used when the hash holds none - after sign-in it holds
- * `ctx=...` or nothing.
- *
- * The cost, measured on Services: when Back or Forward changes the query as well
- * as the hash, Azure DevOps no longer calls `onHashChanged`. The address changes
- * and the page does not. So while the page is visible the hash is also polled
- * (`HASH_POLL_MS`), and a change nobody reported is delivered as if it had been.
- * Each change is delivered once, whichever source sees it first, and a poll
- * that was in flight across one of our own `setHash` calls is discarded, so it
- * cannot pull the user back to the page they just left.
- *
- * Exported for tests.
- */
-export function withQueryRoute(service: IHostNavigationService): WikiHostNavigation {
-  // The hash as last set, read or delivered; compared without the `#`.
-  let knownHash: string | undefined;
-  // Bumped on every setHash, so a poll can tell it raced one.
-  let generation = 0;
-
-  return {
-    async getHash() {
-      const hash = await service.getHash();
-      knownHash = hash;
-      if (isRouteHash(hash)) {
-        return hash;
-      }
-      const params = await Promise.resolve(service.getQueryParams?.()).catch(() => undefined);
-      return params?.[HUB_ROUTE_PARAM] || hash;
-    },
-    async setHash(hash) {
-      generation += 1;
-      knownHash = hash;
-      service.setHash(hash);
-      writeQueryRoute(service, hash);
-    },
-    onHashChanged(callback) {
-      const deliver = (hash: string) => {
-        if (sameHash(hash, knownHash)) {
-          return;
-        }
-        knownHash = hash;
-        // A hash changed outside PowerWiki (edited by hand, say) leaves the
-        // query on the previous page, and a URL copied then would open that
-        // page after sign-in. Bring the query into line; it replaces the
-        // current history entry's query and adds no entry.
-        if (isRouteHash(hash)) {
-          writeQueryRoute(service, hash);
-        }
-        callback(hash);
-      };
-      service.onHashChanged(deliver);
-
-      let polling = false;
-      setInterval(() => {
-        if (polling || document.visibilityState === "hidden") {
-          return;
-        }
-        polling = true;
-        const started = generation;
-        Promise.resolve(service.getHash())
-          .then((hash) => {
-            if (generation === started) {
-              deliver(hash);
-            }
-          })
-          .catch(() => {
-            // The next tick tries again.
-          })
-          .finally(() => {
-            polling = false;
-          });
-      }, HASH_POLL_MS);
-    },
-    setDocumentTitle: (title) => service.setDocumentTitle(title)
-  };
-}
-
-/**
- * How often the hub re-reads the host hash while visible (see `withQueryRoute`).
- * Short enough that Back feels immediate; one cheap message to the host each.
- */
-export const HASH_POLL_MS = 500;
-
-function writeQueryRoute(service: IHostNavigationService, hash: string): void {
-  const route = hash.replace(/^#/, "");
-  try {
-    service.setQueryParams({ [HUB_ROUTE_PARAM]: route.startsWith("/") ? route : `/${route}` });
-  } catch {
-    // The hash is set, so the page and in-session links are right; only a
-    // copied URL opened before signing in would miss the page.
-  }
-}
-
-/**
- * Whether two hashes name the same route, however each is escaped.
- *
- * The host does not hand a hash back exactly as it was set: it may decode it,
- * and it reads a raw `+` as a space. Compared as strings, the poll took the
- * host's spelling of the page on screen for a navigation, went to the path it
- * spelled (for "C++ tips", a page that does not exist) and rewrote `?route=` to
- * match. So both sides are decoded, and `+` is treated as the space the host
- * makes of it, before comparing.
- */
-function sameHash(a: string | undefined, b: string | undefined): boolean {
-  return routeKey(a) === routeKey(b);
-}
-
-function routeKey(value: string | undefined): string {
-  const raw = (value ?? "").replace(/^#/, "").replace(/\+/g, " ");
-  try {
-    return decodeURIComponent(raw).replace(/\+/g, " ");
-  } catch {
-    return raw;
-  }
-}
-
-/** A PowerWiki route (`/Page`, `/wikis/...`), not empty or sign-in's `ctx=...`. */
-function isRouteHash(hash: string | undefined): hash is string {
-  return typeof hash === "string" && hash.replace(/^#/, "").startsWith("/");
-}
 
 class AzureDevOpsHostWorkItems implements WorkItemProvider {
   private readonly client: AzureDevOpsWorkItemClient;
@@ -487,6 +409,25 @@ class AzureDevOpsHostWorkItems implements WorkItemProvider {
 
   public async getQueryTable(queryId: string): Promise<QueryTableResult> {
     const result = await this.client.getQueryTable(queryId);
+    return { ...result, nativeUrl: this.hubUrl(`_queries/query/${encodeURIComponent(queryId)}/`) };
+  }
+
+  public async getQueryChartData(queryId: string, field: string): Promise<QueryChartData> {
+    const result = await this.client.getQueryFieldValues(queryId, field);
+    return { ...result, nativeUrl: this.hubUrl(`_queries/query/${encodeURIComponent(queryId)}/`) };
+  }
+
+  public getWorkItemTree(rootId: number, depth: number): Promise<WorkItemTreeData> {
+    return this.client.getWorkItemTree(rootId, depth);
+  }
+
+  public async getQueryTree(queryId: string): Promise<QueryTreeData> {
+    const result = await this.client.getQueryTree(queryId);
+    return { ...result, nativeUrl: this.hubUrl(`_queries/query/${encodeURIComponent(queryId)}/`) };
+  }
+
+  public async getQueryCount(queryId: string): Promise<QueryCountData> {
+    const result = await this.client.getQueryCount(queryId);
     return { ...result, nativeUrl: this.hubUrl(`_queries/query/${encodeURIComponent(queryId)}/`) };
   }
 

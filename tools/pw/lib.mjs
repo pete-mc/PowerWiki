@@ -72,13 +72,20 @@ export function browserRequestContext(page) {
     const result = await page.evaluate(
       async ({ requestUrl, requestInit }) => {
         const response = await fetch(requestUrl, { ...requestInit, credentials: "include" });
-        return { ok: response.ok, status: response.status, body: await response.text() };
+        return {
+          ok: response.ok,
+          status: response.status,
+          headers: Object.fromEntries(response.headers.entries()),
+          body: await response.text()
+        };
       },
       { requestUrl: url, requestInit: init }
     );
     return {
       ok: () => result.ok,
       status: () => result.status,
+      // Header names are lower-case, as fetch reports them (e.g. "etag").
+      headers: () => result.headers,
       json: async () => JSON.parse(result.body),
       text: async () => result.body
     };
@@ -87,13 +94,20 @@ export function browserRequestContext(page) {
     request: {
       get: (url) => request(url),
       post: (url, { headers, data }) =>
-        request(url, { method: "POST", headers, body: JSON.stringify(data) })
+        request(url, { method: "POST", headers, body: JSON.stringify(data) }),
+      put: (url, { headers, data }) =>
+        request(url, { method: "PUT", headers, body: JSON.stringify(data) }),
+      delete: (url) => request(url, { method: "DELETE" })
     }
   };
 }
 
-/** Launches the browser (system Chrome, or PW_CHANNEL) against the persistent profile. */
-export async function launch({ headless = false } = {}) {
+/**
+ * Launches the browser (system Chrome, or PW_CHANNEL) against the persistent
+ * profile. `extraArgs` adds command-line switches for one run (the speed
+ * budget keeps the extension frame in-process, see speedBudget.mjs).
+ */
+export async function launch({ headless = false, extraArgs = [] } = {}) {
   const options = {
     headless,
     viewport: { width: 1600, height: 1000 },
@@ -107,6 +121,7 @@ export async function launch({ headless = false } = {}) {
       "--hide-crash-restore-bubble",
       "--disable-features=DownloadBubble,DownloadBubbleV2",
       "--disable-dev-shm-usage",
+      ...extraArgs,
     ],
   };
   // The Playwright-managed build is selected by omitting channel entirely, not
@@ -294,10 +309,16 @@ export async function openWikiPage(page, hash, options) {
   return powerWikiFrame(page, options);
 }
 
-/** Reads the extension version shown in the header, e.g. "1.1.1". */
+/**
+ * Reads the loaded extension's version, e.g. "1.1.1": from the shell's
+ * data-powerwiki-version (the version moved from the header into the page menu,
+ * AB#1977), else from the header brand an older build still shows.
+ */
 export async function readLoadedVersion(frame) {
   return frame
-    .$eval(".powerwiki-brand span", (el) => (el.textContent || "").replace(/[^0-9.]/g, ""))
+    .$eval("[data-powerwiki-version], .powerwiki-brand span", (el) =>
+      (el.getAttribute("data-powerwiki-version") || el.textContent || "").replace(/[^0-9.]/g, "")
+    )
     .catch(() => "");
 }
 

@@ -70,6 +70,11 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
     const disposables: vscode.Disposable[] = [];
     let editing = false;
     let initialised = false;
+    // Contents this webview has just saved itself. The app already shows what
+    // it saved, so the change event that write raises must not remount it:
+    // that would throw away its scroll position (ticking a task list item
+    // halfway down a page would jump back to the top) for nothing.
+    const ownSaves = new Set<string>();
 
     const sendInit = async () => {
       // A webview reloads itself after an external file change, so "ready" can
@@ -117,6 +122,15 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
           return;
         }
 
+        const ownSave = savedContent(message);
+        if (ownSave !== undefined) {
+          // Bounded: a write that never raises an event (no change) must not
+          // leave its content here for ever.
+          if (ownSaves.size > 8) {
+            ownSaves.clear();
+          }
+          ownSaves.add(ownSave);
+        }
         void this.handleRequest(panel, message, wiki.rootPath);
       })
     );
@@ -124,13 +138,43 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
     // The file can change under us: `git pull`, another editor, or PowerWiki's
     // own link rewriting after a rename. Reload unless someone is mid-edit, in
     // which case their draft matters more than being current.
+    //
+    // The app reads the page from disk, not from this buffer, so reload only
+    // once the file holds the change. A change VS Code read from disk (a pull,
+    // a revert) is there already. An edit to the buffer (typing in a text
+    // editor, or `vsCodeFileWriter`, which edits and then saves) is not until
+    // it is saved: reloading on the edit reads the old file, and nothing
+    // reloads again when the save lands. `isDirty` cannot tell the two apart,
+    // because VS Code raises the change before it marks the document dirty.
+    let stale = false;
+    const reload = () => {
+      stale = false;
+      if (!editing) {
+        void post(panel, { type: "reload" });
+      }
+    };
     disposables.push(
       vscode.workspace.onDidChangeTextDocument((event) => {
         if (event.document.uri.fsPath !== document.uri.fsPath || event.contentChanges.length === 0) {
           return;
         }
-        if (!editing) {
-          void post(panel, { type: "reload" });
+        if (ownSaves.delete(event.document.getText())) {
+          // What the webview saved supersedes any earlier unsaved change.
+          stale = false;
+          return;
+        }
+        stale = true;
+        void fileMatchesDocument(event.document).then((matches) => {
+          // Not on disk yet: the save below reloads. If the save has already
+          // landed it found `stale` set and reloaded, which cleared it.
+          if (stale && matches) {
+            reload();
+          }
+        });
+      }),
+      vscode.workspace.onDidSaveTextDocument((saved) => {
+        if (saved.uri.fsPath === document.uri.fsPath && stale) {
+          reload();
         }
       })
     );
@@ -177,7 +221,8 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
       await post(panel, {
         type: "response",
         id: request.id,
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : String(error),
+        errorName: error instanceof Error ? error.name : undefined
       });
     }
   }
@@ -271,6 +316,17 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
         return undefined;
       }
 
+      // Recent and Favourites. Workspace state, not global: a wiki id is only
+      // meaningful within the workspace that holds the clone.
+      case "userDataRead": {
+        return this.context.workspaceState.get<unknown>(userDataKey(String(request.args[0])));
+      }
+
+      case "userDataWrite": {
+        await this.context.workspaceState.update(userDataKey(String(request.args[0])), request.args[1]);
+        return undefined;
+      }
+
       default:
         throw new Error(`Unknown method: ${String(request.method)}`);
     }
@@ -329,6 +385,10 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
 }
 
 /** Where the save dialog starts: beside the wiki, which is where exports belong. */
+function userDataKey(key: string): string {
+  return `powerwiki.userData.${key}`;
+}
+
 function defaultSaveFolder(wikiId: string): vscode.Uri {
   const [firstFolder] = vscode.workspace.workspaceFolders ?? [];
   return vscode.Uri.file(path.dirname(wikiId)) ?? firstFolder?.uri;
@@ -389,4 +449,34 @@ function escapeHtml(value: string): string {
         return "&#39;";
     }
   });
+}
+
+/**
+ * Whether the file on disk already holds what the document holds.
+ *
+ * Compared without a byte-order mark and with line endings unified, because
+ * VS Code drops the one and can normalise the other when it loads a file; a
+ * difference there is not a change the app would render.
+ */
+async function fileMatchesDocument(document: vscode.TextDocument): Promise<boolean> {
+  try {
+    const bytes = await vscode.workspace.fs.readFile(document.uri);
+    return comparableText(Buffer.from(bytes).toString("utf8")) === comparableText(document.getText());
+  } catch {
+    // A file that cannot be read cannot be reloaded from either.
+    return false;
+  }
+}
+
+function comparableText(text: string): string {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+}
+
+/** The page content a `savePage` request from the webview is about to write, if it is one. */
+function savedContent(message: WebviewMessage): string | undefined {
+  if (message.type !== "request" || message.method !== "wiki" || message.args[0] !== "savePage") {
+    return undefined;
+  }
+  const page = message.args[2] as { readonly content?: unknown } | undefined;
+  return typeof page?.content === "string" ? page.content : undefined;
 }

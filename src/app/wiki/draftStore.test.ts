@@ -33,6 +33,24 @@ describe("draftStore", () => {
     expect(loadDraft("wiki1", "/Home")).toBeUndefined();
   });
 
+  it("keeps the version the edit started from, for a merge after a reload", () => {
+    saveDraft("wiki1", "/Home", "edited", { content: "original", version: "\"v1\"" });
+    expect(loadDraft("wiki1", "/Home")?.base).toEqual({ content: "original", version: "\"v1\"" });
+  });
+
+  it("reads a draft saved before the base was recorded", () => {
+    window.localStorage.setItem("powerwiki:draft:wiki1::/Home", JSON.stringify({ content: "old", savedAt: 1 }));
+    expect(loadDraft("wiki1", "/Home")).toEqual({ content: "old", savedAt: 1 });
+  });
+
+  it("drops a malformed base rather than the draft", () => {
+    window.localStorage.setItem(
+      "powerwiki:draft:wiki1::/Home",
+      JSON.stringify({ content: "kept", savedAt: 1, base: { content: 5 } })
+    );
+    expect(loadDraft("wiki1", "/Home")).toEqual({ content: "kept", savedAt: 1 });
+  });
+
   it("ignores malformed stored entries", () => {
     window.localStorage.setItem("powerwiki:draft:wiki1::/Home", "not json");
     expect(loadDraft("wiki1", "/Home")).toBeUndefined();

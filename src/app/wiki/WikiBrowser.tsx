@@ -1,11 +1,18 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import type { HeaderMenuAction } from "../HeaderMenuAction";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { useThemeMode } from "../themeMode";
+import { useCloseOnPageChange } from "../layout/useCloseOnPageChange";
+import { useDrawerFocus } from "../layout/useDrawerFocus";
+import { useLayoutMode } from "../layout/layoutMode";
+import { PageBookmarkLists, PageLinkList } from "../navigation/PageBookmarkLists";
+import { usePageBookmarks } from "../navigation/usePageBookmarks";
 import { MarkdownPreview, type WikiSubPage } from "../../rendering/MarkdownPreview";
+import { setTaskListItemChecked } from "../../rendering/taskListPlugin";
+import type { PullRequestsSpec } from "../../rendering/pullRequests";
 import { buildAttachmentName, fileToBase64, isImageFile, type AttachmentUploadResult } from "../../wiki/attachmentUpload";
-import { DrawioEditorDialog, type DrawioEditorTarget } from "../../drawio/DrawioEditorDialog";
+import type { DrawioEditorTarget } from "../../drawio/DrawioEditorDialog";
 import {
   countDiagramReferences,
   dataUrlToBase64,
@@ -17,39 +24,79 @@ import type { WikiPage, WikiPageSummary, WikiSummary } from "../../wiki/WikiPage
 import { buildWikiPageTree } from "../../wiki/WikiPageTree";
 import type { WikiComment, WikiPageChange, WikiPageMeta, WikiPageRevision } from "../../wiki/WikiComment";
 import type { LinkedWorkItemsResult } from "../../workItems/LinkedWorkItem";
-import { clearDraft, loadDraft, saveDraft, type StoredDraft } from "./draftStore";
+import { clearDraft, loadDraft, saveDraft, type DraftBase, type StoredDraft } from "./draftStore";
+import { OURS_MARKER, THEIRS_MARKER, unresolvedConflicts } from "../../wiki/conflictMarkers";
+import { isPageVersionConflict } from "../../wiki/pageVersionConflict";
+import { threeWayMerge } from "../../wiki/threeWayMerge";
+import type { CommentAnchor } from "../../wiki/commentAnchor";
+import {
+  SuggestionError,
+  composeSuggestionText,
+  createSuggestionDiff,
+  firstChangedPassage,
+  parseSuggestionDiff,
+} from "../../wiki/suggestedEdit";
+import { planSuggestionApply, type LoadPageAtVersion } from "../../wiki/suggestionApply";
+import type { CommentThread } from "./anchoredComments/commentThreads";
 import { loadAllWikiPages, type IndexedWikiPage } from "./wikiContentIndex";
 import { rewriteWikiLinks } from "../../wiki/wikiLinkRewrite";
 import { normalizeQueryTables } from "../../wiki/queryTableSyntax";
-import { PROJECT_TEMPLATE_WIKI_PATH } from "../../export/wordTemplate";
+import { PROJECT_TEMPLATE_WIKI_PATH } from "../../export/wordTemplatePath";
 import { joinRepositoryPath } from "../../wiki/repositoryItemPath";
 import { wikiAttachmentPath } from "../../wiki/attachmentPath";
-import { relativePathToPagePath } from "../../wiki/wikiPathEncoding";
+import { normalizePagePath as normalizeStoredPagePath, relativePathToPagePath } from "../../wiki/wikiPathEncoding";
 import { WikiAttachmentsDialog } from "./WikiAttachmentsDialog";
-import { WikiExportDialog } from "./WikiExportDialog";
 import { WikiLinkedPagesRail } from "./WikiLinkedPagesRail";
-import { WikiHistoryDialog } from "./WikiHistoryDialog";
 import { WikiLinkUpdateDialog, type InboundLinkUpdate } from "./WikiLinkUpdateDialog";
 import { toExportImage } from "../../export/imageMeta";
 import type { ExportImage } from "../../export/types";
 import { splitHashAnchor, withHashAnchor } from "./wikiHeadingLink";
 import { decodeRoutePath, encodeRoutePath } from "./routePath";
 import { resolveWithinTimeout } from "./hostServiceTimeout";
+import { ancestorPaths, loadInitialPage, mergePageLists } from "./initialPageLoad";
+import {
+  cachedRootPages,
+  readCachedPageTree,
+  readCachedWikis,
+  sameWikis,
+  writeCachedPageTree,
+  writeCachedWikis
+} from "./navigationCache";
 import { StatusMessage } from "./StatusMessage";
 import { WikiLinkedPagesPlaceholder } from "./WikiLinkedPagesPlaceholder";
 import { WikiPageNotFound } from "./WikiPageNotFound";
 import { WikiCommentsPanel } from "./WikiCommentsPanel";
+import { AnchoredCommentsLayer } from "./anchoredComments/AnchoredCommentsLayer";
+import { useAnchoredComments } from "./anchoredComments/useAnchoredComments";
 import { WikiLinkedWorkItemsPanel } from "./WikiLinkedWorkItemsPanel";
-import { WikiRichTextEditor } from "./WikiRichTextEditor";
 import { WikiMovePageDialog } from "./WikiMovePageDialog";
 import type { WikiPageBylineProps } from "./WikiPageByline";
-import { WikiPageEditor, type WikiPageLink } from "./WikiPageEditor";
+import type { WikiPageLink } from "./WikiPageEditor";
+import {
+  DrawioEditorDialog,
+  preloadEditors,
+  WikiAiSetupPage,
+  WikiExportDialog,
+  WikiHistoryDialog,
+  WikiMergeReviewDialog,
+  WikiPageEditor,
+  WikiRichTextEditor
+} from "./onDemandPanels";
 import { useSplitScrollSync } from "./useSplitScrollSync";
 import { WikiPageTree, type WikiPageTreeActions } from "./WikiPageTree";
 import { WikiSearchResults } from "./WikiSearchResults";
+import { applySettledThread, settleThreadWithReply } from "./anchoredComments/threadActions";
+import { ReviewQueuePanel } from "./review/ReviewQueuePanel";
+import { reviewCandidatePaths, type ReviewEntry } from "./review/reviewQueue";
+import { useReviewQueue } from "./review/useReviewQueue";
+import { browserShareEnvironment, chooseShareMethod, shareMenuLabel, sharePageLink } from "./sharePage";
+import { organizationUrl } from "./aiSetup/aiSetupContent";
 import { filterWikiPageTree } from "./wikiTreeFilter";
-import { CollapsePanelIcon, ExpandPanelIcon, PlusIcon } from "./WikiPageIcons";
+import { CloseIcon, CollapsePanelIcon, CommentIcon, ExpandPanelIcon, PlusIcon, SearchIcon } from "./WikiPageIcons";
 import { WikiSelector } from "./WikiSelector";
+import { SectionEditor } from "./sectionEditing/SectionEditor";
+import { findPageSections, findSectionAtLine, matchLineEndings, sectionText, spliceSection } from "./sectionEditing/pageSections";
+import { sectionEditingAvailable, useCoarsePointer } from "./sectionEditing/sectionEditAvailability";
 
 /** Stable empty result, so clearing between pages is not a new object each time. */
 const NO_LINKED_WORK_ITEMS: LinkedWorkItemsResult = { items: [] };
@@ -57,6 +104,7 @@ const NO_LINKED_WORK_ITEMS: LinkedWorkItemsResult = { items: [] };
 /* Long enough to stay clear of the initial load, short enough that the
    upgrade lands before most people reach for the filter. */
 const PREFETCH_DELAY_MS = 1500;
+const EDITOR_PRELOAD_DELAY_MS = 4000;
 
 // The companion extension, which runs this same UI against a cloned wiki.
 // An https URL rather than `vscode:extension/…` on purpose: the hub renders in a
@@ -74,6 +122,11 @@ interface WikiBrowserProps {
    */
   readonly host: WikiHost;
   readonly onHeaderMenuActionsChange?: (actions: readonly HeaderMenuAction[]) => void;
+  /**
+   * Set in a narrow window, where the page tree is a slide-in drawer opened from
+   * a button in the header rather than a rail beside the page.
+   */
+  readonly navDrawer?: NavDrawerState;
   readonly onPageBylineChange?: (byline: WikiPageBylineProps | undefined) => void;
   readonly onPageTitleChange?: (title: string | undefined) => void;
   /**
@@ -83,6 +136,28 @@ interface WikiBrowserProps {
    */
   readonly searchQuery?: string;
   readonly onSearchQueryChange?: (query: string) => void;
+  /**
+   * Opens the full-text search with a query, from the Pages sheet's "Search all
+   * pages for …". Absent where the host offers no search box.
+   */
+  readonly onOpenSearch?: (query: string) => void;
+  /** The page on screen and how to open another, for the breadcrumb above the title. */
+  readonly onPageLocationChange?: (location: PageLocation | undefined) => void;
+}
+
+export interface PageLocation {
+  readonly path: string;
+  readonly open: (pagePath: string) => void;
+}
+
+/** How many title matches the Pages sheet lists where there is no tree to filter. */
+const SHEET_MATCH_LIMIT = 30;
+
+export interface NavDrawerState {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  /** The header button that opens it: focus returns there on close. */
+  readonly triggerRef: RefObject<HTMLButtonElement | null>;
 }
 
 // The page-tree rail is user-resizable so long page names stay readable. The
@@ -95,6 +170,17 @@ const NAV_WIDTH_MAX = 640;
 
 function clampNavWidth(width: number): number {
   return Math.round(Math.max(NAV_WIDTH_MIN, Math.min(NAV_WIDTH_MAX, width)));
+}
+
+// Whether the rail is collapsed is the same kind of preference as its width.
+const NAV_COLLAPSED_KEY = "powerwiki:navCollapsed";
+
+function readStoredNavCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(NAV_COLLAPSED_KEY) === "true";
+  } catch {
+    return false;
+  }
 }
 
 function readStoredNavWidth(): number {
@@ -370,10 +456,16 @@ export function pagePathCandidates(rawPath: string): string[] {
   return candidates;
 }
 
+/** How long an Apply from Needs your review waits for its page to open. */
+const REVIEW_APPLY_WAIT_MS = 60_000;
+
 export function WikiBrowser({
   host,
+  navDrawer,
   onHeaderMenuActionsChange,
+  onOpenSearch,
   onPageBylineChange,
+  onPageLocationChange,
   onPageTitleChange,
   onSearchQueryChange,
   searchQuery = ""
@@ -399,6 +491,20 @@ export function WikiBrowser({
   // content, offered for recovery after an accidental reload.
   const [recoverableDraft, setRecoverableDraft] = useState<StoredDraft | undefined>(undefined);
   const [exportOpen, setExportOpen] = useState(false);
+  // The "Use with AI assistants" page takes over the content area until the
+  // reader goes back or opens another page.
+  const [aiSetupOpen, setAiSetupOpen] = useState(false);
+  // "Needs your review" (AB#1981) takes over the content area the same way.
+  const [reviewOpen, setReviewOpen] = useState(false);
+  // A suggestion applied from that list: its page opens, and once its comments
+  // have loaded the page's own Apply runs on it.
+  const [pendingReviewApply, setPendingReviewApply] = useState<{
+    readonly pageId: number;
+    readonly threadId: number;
+    readonly requestedAt: number;
+  }>();
+  // A short note after Share or Copy link.
+  const [shareNotice, setShareNotice] = useState<string>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   // Follow state for the active page: undefined = unknown/loading, null = not
@@ -427,10 +533,39 @@ export function WikiBrowser({
   const themeMode = useThemeMode();
   const [activeWikiId, setActiveWikiId] = useState<string>();
   const [draftContent, setDraftContent] = useState("");
+  // The saved page the edit started from: the version a save is conditional
+  // on, and the base of the three-way merge when that save loses a race.
+  // Undefined means "the active page as loaded".
+  const [editBase, setEditBase] = useState<DraftBase | undefined>(undefined);
+  // A clean merge awaiting review: what is stored now, and what would be saved.
+  const [mergeReview, setMergeReview] = useState<{ latest: string; merged: string } | undefined>(undefined);
+  // Set when a merge (or a restored draft) left conflict blocks in the editor.
+  // Only then do markers block saving: a page that merely documents them in a
+  // code block, edited normally, must stay savable.
+  const [mergeConflictsPending, setMergeConflictsPending] = useState(false);
+  // Suggestion mode (AB#1952): the editor proposes a change as a comment
+  // instead of saving the page. Holds the anchor of the selection it started
+  // from, if any.
+  const [suggesting, setSuggesting] = useState<{ readonly anchor?: CommentAnchor } | undefined>(undefined);
+  const [suggestionSummary, setSuggestionSummary] = useState("");
+  // The suggestion being applied: once the page saves, its thread is answered
+  // "Applied" and resolved. The page's id is kept with it, because Apply
+  // refreshes the page, which reloads the page's details (id and comments):
+  // a Save before that reload finishes must still reach the thread.
+  const [applyingSuggestion, setApplyingSuggestion] = useState<
+    { readonly thread: CommentThread; readonly pageId: number } | undefined
+  >(undefined);
+  // Editing one section in a plain textarea (AB#1982). The draft is still the
+  // whole page - the section spliced into the text the edit started from - so
+  // saving, suggesting, drafts and merging all work as for any edit. Offsets
+  // are into editBase's content; `text` is the textarea's value as typed.
+  const [sectionEdit, setSectionEdit] = useState<
+    { readonly start: number; readonly end: number; readonly heading: string; readonly text: string } | undefined
+  >(undefined);
   const [error, setError] = useState<string>();
   const [editMode, setEditMode] = useState<EditMode>("code");
   const [isEditing, setIsEditing] = useState(false);
-  const [navCollapsed, setNavCollapsed] = useState(false);
+  const [navCollapsed, setNavCollapsed] = useState(readStoredNavCollapsed);
   const [navWidth, setNavWidth] = useState(readStoredNavWidth);
   const [moveDialogPath, setMoveDialogPath] = useState<string | undefined>(undefined);
   const [loadState, setLoadState] = useState<LoadState>("loading");
@@ -438,6 +573,8 @@ export function WikiBrowser({
   const [navigationReady, setNavigationReady] = useState(false);
   const [pageList, setPageList] = useState<WikiPageSummary[]>([]);
   const [saveError, setSaveError] = useState<string>();
+  // Why a tick in the page view was not saved, shown above the page.
+  const [taskListNotice, setTaskListNotice] = useState<string>();
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [subPages, setSubPages] = useState<readonly WikiSubPage[]>([]);
   const [wikis, setWikis] = useState<WikiSummary[]>([]);
@@ -462,6 +599,17 @@ export function WikiBrowser({
   // than taken from the wiki's web URL (see getRepositoryCloneUrl). Undefined
   // until it resolves, or when this host cannot determine one.
   const [cloneUrl, setCloneUrl] = useState<string>();
+  // The wiki list's own progress, separate from the page's: it is asked for as
+  // soon as there is a client, while the route is still being read.
+  // "stale" is a list kept from the last visit, shown while the fresh one loads.
+  const [wikiListState, setWikiListState] = useState<"loading" | "stale" | "ready">("loading");
+  const [wikiListError, setWikiListError] = useState<string>();
+  // The active wiki's repository URL when the wiki list left it out (see
+  // `repositoryRemoteUrlDeferred`); attachment image URLs are built from it.
+  const [deferredRemoteUrl, setDeferredRemoteUrl] = useState<{ readonly wikiId: string; readonly url?: string }>();
+  // Child lists the first page load is already fetching for the tree, so the
+  // tree expanding to the page does not ask for them a second time.
+  const pendingTreeLoadsRef = useRef<ReadonlySet<string> | undefined>(undefined);
 
   const hasUnsavedChangesRef = useRef(false);
   const savedNavigation = useRef<NavigationTarget | null>(null);
@@ -488,6 +636,9 @@ export function WikiBrowser({
 
   const wikiClient = host.wikiClient;
   const dialogs = host.dialogs;
+  // Recent pages and Favourites (AB#1979), kept per person by the host.
+  const bookmarks = usePageBookmarks(host.userData, activeWikiId);
+  const { prune: pruneBookmarks, recordVisit, remove: removeBookmark, rename: renameBookmark } = bookmarks;
   const followClient = host.follow;
   // Gated on the capability rather than on the provider alone, so a host that
   // declares it cannot enrich work items gets no badges, query tables or linked
@@ -506,6 +657,7 @@ export function WikiBrowser({
   // Attachment images are fetched through the host: the hub needs an access
   // token for them, VS Code needs a webview URI for a file on disk.
   const loadImageObjectUrl = useCallback((url: string) => host.loadImageObjectUrl(url), [host]);
+  const navigationCacheKey = host.navigationCacheKey;
   const activeWiki = useMemo(
     () => wikis.find((wiki) => wiki.id === activeWikiId),
     [activeWikiId, wikis]
@@ -635,6 +787,28 @@ export function WikiBrowser({
     () => filterWikiPageTree(navigationTree, treeFilter),
     [navigationTree, treeFilter]
   );
+
+  // Every page opened, by any route, goes to the top of Recent.
+  useEffect(() => {
+    if (activePage?.path) {
+      recordVisit(activePage.path);
+    }
+  }, [activePage?.path, recordVisit]);
+
+  // Pages deleted or renamed elsewhere drop out of Recent and Favourites once
+  // the whole page list is in memory anyway: no request per entry.
+  useEffect(() => {
+    if (allPages && allPages.wikiId === activeWikiId && allPages.pages.length > 0) {
+      pruneBookmarks(new Set(allPages.pages.map((page) => normalizeStoredPagePath(page.path))));
+    }
+  }, [activeWikiId, allPages, pruneBookmarks]);
+
+  // A favourite whose page has gone shows "Page not found"; it goes from the lists.
+  useEffect(() => {
+    if (missingPagePath) {
+      removeBookmark(missingPagePath);
+    }
+  }, [missingPagePath, removeBookmark]);
   const pageLinks = useMemo<readonly WikiPageLink[]>(
     () =>
       // Prefer the whole-wiki list once the background prefetch has landed.
@@ -648,6 +822,24 @@ export function WikiBrowser({
     [activeWikiId, allPages, pageList]
   );
   const hasUnsavedChanges = Boolean(activePage && isEditing && draftContent !== activePage.content);
+  // Conflict blocks left by a merge (or restored with a draft): saving is
+  // blocked, and rich text is off, until the user has resolved them.
+  const draftConflictCount = useMemo(
+    () =>
+      isEditing && activePage && mergeConflictsPending ? unresolvedConflicts(draftContent, activePage.content) : 0,
+    [activePage, draftContent, isEditing, mergeConflictsPending]
+  );
+  useEffect(() => {
+    // The rich-text editor round-trips Markdown through its own model, which
+    // would mangle the marker lines; conflicts are resolved in the Markdown editor.
+    if (draftConflictCount > 0 && editMode === "richText") {
+      setEditMode("code");
+    }
+  }, [draftConflictCount, editMode]);
+  // A task-list notice is about the page it was raised on.
+  useEffect(() => {
+    setTaskListNotice(undefined);
+  }, [activePage?.path, activeWikiId]);
   // Async because the confirmation belongs to the host: a VS Code webview
   // cannot open a browser modal, so it asks VS Code to show one instead.
   const confirmDiscardEdits = useCallback(async () => {
@@ -659,11 +851,84 @@ export function WikiBrowser({
     }
 
     setDraftContent(activePage.content);
+    setEditBase({ content: activePage.content, version: activePage.version });
+    setMergeConflictsPending(false);
     setEditMode("code");
     setSaveError(undefined);
     setSaveState("idle");
     setIsEditing(true);
   }, [activePage]);
+  // Opens the editor in suggestion mode: the same editor, but submitting posts
+  // the change as a suggestion comment and never saves the page.
+  const startSuggesting = useCallback(
+    (anchor?: CommentAnchor) => {
+      if (!activePage) {
+        return;
+      }
+
+      setDraftContent(activePage.content);
+      setEditBase({ content: activePage.content, version: activePage.version });
+      setMergeConflictsPending(false);
+      setEditMode("code");
+      setSaveError(undefined);
+      setSaveState("idle");
+      setSuggesting({ anchor });
+      setSuggestionSummary("");
+      setIsEditing(true);
+    },
+    [activePage]
+  );
+  // Opens one section, by its heading's source line, in the section editor.
+  const startSectionEditing = useCallback(
+    (line: number) => {
+      if (!activePage) {
+        return;
+      }
+      const section = findSectionAtLine(activePage.content, line);
+      if (!section) {
+        return;
+      }
+
+      setDraftContent(activePage.content);
+      setEditBase({ content: activePage.content, version: activePage.version });
+      setMergeConflictsPending(false);
+      setEditMode("code");
+      setSaveError(undefined);
+      setSaveState("idle");
+      setSuggesting(undefined);
+      setSuggestionSummary("");
+      setSectionEdit({
+        start: section.start,
+        end: section.end,
+        heading: section.title,
+        // As a textarea reports it, so offsets into the value match the
+        // selection; the section's own line breaks go back on when it is spliced.
+        text: sectionText(activePage.content, section).replace(/\r\n?/g, "\n"),
+      });
+      setIsEditing(true);
+    },
+    [activePage]
+  );
+  const changeSectionText = useCallback(
+    (text: string) => {
+      if (!sectionEdit || !editBase) {
+        return;
+      }
+      setSectionEdit({ ...sectionEdit, text });
+      const original = editBase.content.slice(sectionEdit.start, sectionEdit.end);
+      setDraftContent(spliceSection(editBase.content, sectionEdit, matchLineEndings(text, original)));
+    },
+    [editBase, sectionEdit]
+  );
+  // Leaving the editor, however it happens, ends suggestion mode and any apply.
+  useEffect(() => {
+    if (!isEditing) {
+      setSuggesting(undefined);
+      setSuggestionSummary("");
+      setApplyingSuggestion(undefined);
+      setSectionEdit(undefined);
+    }
+  }, [isEditing]);
   const cancelEditing = useCallback(async () => {
     if (!(await confirmDiscardEdits())) {
       return;
@@ -675,6 +940,9 @@ export function WikiBrowser({
     }
     setRecoverableDraft(undefined);
     setDraftContent(activePage?.content ?? "");
+    setEditBase(undefined);
+    setMergeConflictsPending(false);
+    setMergeReview(undefined);
     setSaveError(undefined);
     setSaveState("idle");
     setIsEditing(false);
@@ -701,15 +969,18 @@ export function WikiBrowser({
 
   // Autosave the in-progress edit locally (debounced) so it survives a reload.
   useEffect(() => {
-    if (!isEditing || !activeWikiId || !activePage || draftContent === activePage.content) {
+    // A suggestion is not a page edit: restoring it later as one would save it.
+    if (!isEditing || suggesting || !activeWikiId || !activePage || draftContent === activePage.content) {
       return;
     }
 
     const wikiId = activeWikiId;
     const path = activePage.path;
-    const timer = window.setTimeout(() => saveDraft(wikiId, path, draftContent), 800);
+    // The base goes with the draft, so a save after a reload can still merge.
+    const base = editBase ?? { content: activePage.content, version: activePage.version };
+    const timer = window.setTimeout(() => saveDraft(wikiId, path, draftContent, base), 800);
     return () => window.clearTimeout(timer);
-  }, [activePage, activeWikiId, draftContent, isEditing]);
+  }, [activePage, activeWikiId, draftContent, editBase, isEditing, suggesting]);
 
   // On opening a page, surface any autosaved draft that differs from the saved
   // content; drop a stale draft that already matches.
@@ -736,12 +1007,18 @@ export function WikiBrowser({
     }
 
     setDraftContent(recoverableDraft.content);
+    // A draft from before the base was recorded falls back to the page as
+    // loaded, which is how restoring always behaved.
+    setEditBase(recoverableDraft.base ?? (activePage ? { content: activePage.content, version: activePage.version } : undefined));
+    setMergeConflictsPending(
+      unresolvedConflicts(recoverableDraft.content, recoverableDraft.base?.content ?? activePage?.content ?? "") > 0
+    );
     setEditMode("code");
     setSaveError(undefined);
     setSaveState("idle");
     setIsEditing(true);
     setRecoverableDraft(undefined);
-  }, [recoverableDraft]);
+  }, [activePage, recoverableDraft]);
 
   const discardDraft = useCallback(() => {
     if (activeWikiId && activePage) {
@@ -752,9 +1029,14 @@ export function WikiBrowser({
 
   useEffect(() => {
     setDraftContent(activePage?.content ?? "");
+    setEditBase(undefined);
+    setMergeConflictsPending(false);
+    setMergeReview(undefined);
     setIsEditing(false);
     setSaveError(undefined);
     setSaveState("idle");
+    setAiSetupOpen(false);
+    setReviewOpen(false);
   }, [activePage?.path]);
 
   // Runs after the reset effect above (declaration order matters): if this page
@@ -763,6 +1045,8 @@ export function WikiBrowser({
     if (activePage && pendingEditPathRef.current === activePage.path) {
       pendingEditPathRef.current = undefined;
       setDraftContent(activePage.content);
+      setEditBase({ content: activePage.content, version: activePage.version });
+      setMergeConflictsPending(false);
       setEditMode("code");
       setSaveError(undefined);
       setSaveState("idle");
@@ -809,6 +1093,8 @@ export function WikiBrowser({
         return;
       }
       setDraftContent(content);
+      setEditBase({ content: activePage.content, version: activePage.version });
+      setMergeConflictsPending(false);
       setEditMode("code");
       setSaveError(undefined);
       setSaveState("idle");
@@ -1016,11 +1302,72 @@ export function WikiBrowser({
 
   useEffect(() => {
     try {
+      window.localStorage.setItem(NAV_COLLAPSED_KEY, String(navCollapsed));
+    } catch {
+      // As for the width: the choice simply resets next session.
+    }
+  }, [navCollapsed]);
+
+  // The drawer: modal while open, and it closes once a page is chosen - by a
+  // tree link (the aside's onClick below), Escape, a press outside it, or the
+  // page changing to another (Back, say). Not when the first page finishes
+  // loading: see useCloseOnPageChange.
+  const navDrawerOpen = Boolean(navDrawer?.open);
+  // The host passes a new navDrawer object on every render; close through a ref
+  // so this callback, and the effects that hold it, stay the same.
+  const navDrawerOpenChangeRef = useRef(navDrawer?.onOpenChange);
+  navDrawerOpenChangeRef.current = navDrawer?.onOpenChange;
+  const closeNavDrawer = useCallback(() => navDrawerOpenChangeRef.current?.(false), []);
+  useDrawerFocus({ drawerRef: navRef, onClose: closeNavDrawer, open: navDrawerOpen, triggerRef: navDrawer?.triggerRef });
+  useCloseOnPageChange(activePage?.path, closeNavDrawer);
+
+  useEffect(() => {
+    try {
       window.localStorage.setItem(NAV_WIDTH_KEY, String(navWidth));
     } catch {
       // Storage may be unavailable — the width simply resets next session.
     }
   }, [navWidth]);
+
+  const bookmarksAvailable = bookmarks.available;
+  // Needs your review reads comments, and the pages to look at come from Recent
+  // and Favourites: both are needed.
+  const reviewAvailable = capabilities.comments && bookmarksAvailable;
+
+  /**
+   * Shares the page on screen (AB#1981): the share sheet where the frame
+   * allows one, otherwise Copy link, always with the `?route=` link that
+   * survives sign-in. Runs straight from the tap, so the browser still counts
+   * it as one when it shares or copies.
+   */
+  const sharePageLinkUrl = useCallback(
+    (path: string) =>
+      capabilities.permalinks ? host.buildPageUrl(buildNavigationHash(activeWiki, path, wikis)) : undefined,
+    [activeWiki, capabilities.permalinks, host, wikis]
+  );
+  const shareActivePage = useCallback(async () => {
+    const url = activePage ? sharePageLinkUrl(activePage.path) : undefined;
+    if (!activePage || !url) {
+      return;
+    }
+    const outcome = await sharePageLink({ title: pageTitleFromPath(activePage.path), url });
+    if (outcome === "copied") {
+      setShareNotice("Link copied");
+    } else if (outcome === "failed") {
+      // Nothing could reach the clipboard: offer the link to copy by hand.
+      await dialogs.prompt("Copy this link to the page:", url);
+    }
+  }, [activePage, dialogs, sharePageLinkUrl]);
+
+  useEffect(() => {
+    if (!shareNotice) {
+      return;
+    }
+    const timer = window.setTimeout(() => setShareNotice(undefined), 3000);
+    return () => window.clearTimeout(timer);
+  }, [shareNotice]);
+  const activeIsFavourite = activePage ? bookmarks.isFavourite(activePage.path) : false;
+  const toggleFavourite = bookmarks.toggleFavourite;
 
   useEffect(() => {
     if (!activePage) {
@@ -1028,18 +1375,38 @@ export function WikiBrowser({
       return;
     }
 
+    const shareUrl = sharePageLinkUrl(activePage.path);
     const actions: HeaderMenuAction[] = [
       {
         id: isEditing ? "cancel-edit" : "edit-page",
         label: isEditing ? "Cancel edit" : "Edit page",
         onClick: isEditing ? cancelEditing : startEditing,
       },
+      ...(capabilities.comments && pageMeta?.id
+        ? [
+            {
+              id: "suggest-edit",
+              label: "Suggest edit",
+              disabled: isEditing,
+              onClick: () => startSuggesting(),
+            },
+          ]
+        : []),
       {
         id: "rename",
         label: "Rename page",
         disabled: isEditing,
         onClick: () => renamePageRef.current(activePage.path),
       },
+      ...(shareUrl
+        ? [
+            {
+              id: "share",
+              label: shareMenuLabel(chooseShareMethod(browserShareEnvironment(), { title: pageTitleFromPath(activePage.path), url: shareUrl })),
+              onClick: () => void shareActivePage(),
+            },
+          ]
+        : []),
       {
         id: "history",
         label: "History",
@@ -1058,7 +1425,34 @@ export function WikiBrowser({
         disabled: isEditing,
         onClick: () => setExportOpen(true),
       },
+      {
+        id: "ai-setup",
+        label: "Use with AI assistants…",
+        disabled: isEditing,
+        onClick: () => setAiSetupOpen(true),
+      },
     ];
+
+    // A favourite shows at the top of the phone's Pages sheet (AB#1979), for
+    // this person, wherever they open the wiki next.
+    if (bookmarksAvailable) {
+      actions.splice(actions.findIndex((action) => action.id === "rename"), 0, {
+        id: "favourite",
+        label: activeIsFavourite ? "Remove from favourites" : "Add to favourites",
+        onClick: () => toggleFavourite(activePage.path),
+      });
+    }
+
+    // Open suggestions and unanswered threads on the pages read lately. On a
+    // phone this menu is also the bottom bar's More, and the Pages sheet has it.
+    if (reviewAvailable) {
+      actions.splice(actions.findIndex((action) => action.id === "rename"), 0, {
+        id: "review",
+        label: "Needs your review",
+        disabled: isEditing,
+        onClick: () => setReviewOpen(true),
+      });
+    }
 
     // Handing the wiki over to VS Code. Only offered from the hub — inside VS
     // Code the user is already there — and the clone entry needs the wiki's
@@ -1085,7 +1479,7 @@ export function WikiBrowser({
     // Following is a notification subscription held by the service, so it only
     // exists in the hub. Omit the entry rather than showing one that fails.
     if (capabilities.follow) {
-      actions.splice(3, 0, {
+      actions.splice(actions.findIndex((action) => action.id === "history") + 1, 0, {
         id: "follow",
         label: followSubscriptionId ? "Unfollow page" : "Follow page",
         disabled: isEditing || followBusy || followSubscriptionId === undefined,
@@ -1098,7 +1492,7 @@ export function WikiBrowser({
     return () => {
       onHeaderMenuActionsChange?.([]);
     };
-  }, [activePage, cancelEditing, capabilities.follow, capabilities.vsCodeHandoff, cloneUrl, followBusy, followSubscriptionId, host, isEditing, onHeaderMenuActionsChange, startEditing, toggleFollow]);
+  }, [activeIsFavourite, activePage, bookmarksAvailable, cancelEditing, capabilities.comments, capabilities.follow, capabilities.vsCodeHandoff, cloneUrl, followBusy, followSubscriptionId, host, isEditing, onHeaderMenuActionsChange, pageMeta?.id, reviewAvailable, shareActivePage, sharePageLinkUrl, startEditing, startSuggesting, toggleFavourite, toggleFollow]);
 
   // Resolve the clone URL once per wiki, not per menu open.
   useEffect(() => {
@@ -1411,6 +1805,54 @@ export function WikiBrowser({
     }
   }, [activePage?.path]);
 
+  // The wiki list does not depend on the route, so it is asked for at once,
+  // while the host is still handing over its navigation service. A list kept
+  // from the last visit is used meanwhile (stale-while-revalidate); the fresh
+  // one replaces it only if it says something different.
+  useEffect(() => {
+    if (!wikiClient) {
+      return;
+    }
+
+    let cancelled = false;
+    const cached = navigationCacheKey ? readCachedWikis(navigationCacheKey) : undefined;
+    setWikiListError(undefined);
+    if (cached) {
+      setWikis(cached);
+      setWikiListState("stale");
+    } else {
+      setWikiListState("loading");
+    }
+
+    wikiClient.getWikis().then(
+      (fresh) => {
+        if (cancelled) {
+          return;
+        }
+        if (navigationCacheKey) {
+          writeCachedWikis(navigationCacheKey, fresh);
+        }
+        setWikis((current) => (sameWikis(current, fresh) ? current : fresh));
+        setWikiListState("ready");
+      },
+      (loadError: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        // With a kept list on screen, carry on with it: if the service is
+        // really unreachable the page requests say so.
+        if (!cached) {
+          setWikiListError(formatError(loadError));
+        }
+        setWikiListState("ready");
+      }
+    );
+
+    return () => { cancelled = true; };
+  }, [navigationCacheKey, wikiClient]);
+
+  // Chooses the wiki once the route is known: the one the route names, else the
+  // first. A wiki already open stays open while it is still in the list.
   useEffect(() => {
     if (!navigationReady) {
       return;
@@ -1422,144 +1864,173 @@ export function WikiBrowser({
       return;
     }
 
-    let cancelled = false;
-    const client = wikiClient;
-
-    async function loadWikis() {
-      setLoadState("loading");
-      setError(undefined);
-
-      try {
-        const availableWikis = await client.getWikis();
-
-        if (cancelled) {
-          return;
-        }
-
-        setWikis(availableWikis);
-
-        if (availableWikis.length === 0) {
-          setLoadState("ready");
-          return;
-        }
-
-        const savedWikiId = findNavigationWikiId(savedNavigation.current, availableWikis);
-        const targetWikiId =
-          savedWikiId
-            ? savedWikiId
-            : availableWikis[0]?.id;
-        setActiveWikiId(targetWikiId);
-      } catch (loadError: unknown) {
-        if (!cancelled) {
-          setLoadState("failed");
-          setError(formatError(loadError));
-        }
-      }
+    if (wikiListError) {
+      setLoadState("failed");
+      setError(wikiListError);
+      return;
     }
 
-    void loadWikis();
-    return () => { cancelled = true; };
-  }, [navigationReady, wikiClient]);
+    if (wikiListState === "loading") {
+      return;
+    }
+
+    if (wikis.length === 0) {
+      setLoadState("ready");
+      return;
+    }
+
+    if (activeWikiId && wikis.some((wiki) => wiki.id === activeWikiId)) {
+      return;
+    }
+
+    const saved = savedNavigation.current;
+    const savedWikiId = findNavigationWikiId(saved, wikis);
+    // A route naming a wiki the kept list does not have (one created since)
+    // waits for the fresh list rather than opening the page in the wrong wiki.
+    if (saved && (saved.wikiId || saved.wikiName) && !savedWikiId && wikiListState === "stale") {
+      return;
+    }
+    setActiveWikiId(savedWikiId ?? wikis[0]?.id);
+  }, [activeWikiId, navigationReady, wikiClient, wikiListError, wikiListState, wikis]);
+
+  // Read through refs by the page load below, so a fresh wiki list that only
+  // differs in detail does not reload the page on screen.
+  const wikisRef = useRef(wikis);
+  wikisRef.current = wikis;
+  const activeWikiRef = useRef(activeWiki);
+  activeWikiRef.current = activeWiki;
+  const activeWikiKnown = Boolean(activeWiki);
 
   useEffect(() => {
-    if (!wikiClient || !activeWikiId || !activeWiki) {
+    if (!wikiClient || !activeWikiId || !activeWikiKnown) {
       return;
     }
 
     let cancelled = false;
     const client = wikiClient;
     const wikiId = activeWikiId;
+    const cacheKey = navigationCacheKey;
 
     async function loadPages() {
       setLoadState("loading");
       setError(undefined);
       setActivePage(undefined);
       setMissingPagePath(undefined);
-      setPageList([]);
-      setLoadedPaths(new Set());
+      // The tree kept from the last visit stands in while the fresh one loads.
+      const cachedTree = cacheKey ? readCachedPageTree(cacheKey, wikiId) : undefined;
+      setPageList(cachedTree ? [...cachedTree.pages] : []);
+      setLoadedPaths(new Set(cachedTree?.loadedPaths ?? []));
 
       try {
-        const rootPages = await client.getChildPages(wikiId, "/");
-
-        if (cancelled) return;
-
+        const wikisNow = wikisRef.current;
+        const wikiNow = activeWikiRef.current;
         const saved = savedNavigation.current;
-        const savedInThisWiki = navigationTargetsWiki(saved, wikiId, wikis);
+        const savedInThisWiki = navigationTargetsWiki(saved, wikiId, wikisNow);
         const savedPath = savedInThisWiki ? saved?.pagePath : undefined;
         const savedAnchor = savedInThisWiki ? saved?.anchor : undefined;
         savedNavigation.current = null;
+        const requestedCandidates = savedPath ? pagePathCandidates(savedPath) : [];
+
+        // Everything below is asked for at once; each request is a round trip,
+        // and none of these needs another's answer to be asked.
+        //
+        // The tree's lists for the ancestors of the page the route names, on
+        // its most likely reading. Checked against the page that loads.
+        const treeRequests = new Map<string, Promise<WikiPageSummary[]>>();
+        const requestTreeLists = (paths: readonly string[]) => {
+          for (const path of paths) {
+            if (!treeRequests.has(path)) {
+              treeRequests.set(path, client.getChildPages(wikiId, path).catch(() => []));
+            }
+          }
+          pendingTreeLoadsRef.current = new Set(treeRequests.keys());
+        };
+        if (requestedCandidates[0]) {
+          requestTreeLists(ancestorPaths(normalizePagePath(requestedCandidates[0])));
+        }
+        // Attachment images need the repository's URL, which the wiki list may
+        // have left out; ask now so the page does not wait for it afterwards.
+        const remoteUrlRequest =
+          wikiNow?.repositoryRemoteUrlDeferred && wikiNow.repositoryId
+            ? client.getRepositoryCloneUrl(wikiNow.repositoryId).catch(() => undefined)
+            : undefined;
 
         // On the work item form the landing page is the work item's first linked
         // page, not the wiki's home page: the tab exists to show this item's
         // documentation. It has to be resolved here rather than corrected
         // afterwards — this effect sets the active page, so anything that
         // navigated in parallel would simply be overwritten by it.
-        let linkedTarget: string | undefined;
-        if (capabilities.linkedPages && host.linkedPages) {
-          const links = await host.linkedPages.list().catch(() => []);
-          linkedTarget = links[0]?.path;
-        }
+        const linkedTarget =
+          capabilities.linkedPages && host.linkedPages
+            ? host.linkedPages.list().then((links) => links[0]?.path, () => undefined)
+            : undefined;
 
-        // Resolve the initial/deep-linked page, trying hyphen/space variants,
-        // then falling back to the wiki home page if the saved path is gone.
+        // Resolve the initial/deep-linked page, trying hyphen/space variants.
+        // A deep link to a page that is not there shows "Page not found" and
+        // keeps the address; landing on the home page instead made a broken or
+        // outdated link look as if it had worked.
         //
-        // That last fallback is deliberately *not* taken on the work item form.
-        // A work item with nothing linked has no wiki page to show, and landing
-        // on the wiki home page there says the opposite of the truth: it looks
-        // like documentation for this item when it is just the front of the
-        // wiki, with nothing on screen to say so. The content area shows how to
-        // link a page instead (see the linkedPages branch in the render).
-        const homePage = capabilities.linkedPages ? undefined : chooseInitialPage(rootPages);
-        const targetPath = linkedTarget ?? savedPath ?? homePage;
-        let initialPage: WikiPage | undefined;
-        let missingPath: string | undefined;
-
-        if (targetPath) {
-          for (const candidate of pagePathCandidates(targetPath)) {
-            try {
-              initialPage = await client.getPage(wikiId, candidate);
-              break;
-            } catch {
-              // Try the next candidate.
-            }
-          }
-
-          // A deep link to a page that is not there shows "Page not found" and
-          // keeps the address; landing on the home page instead made a broken or
-          // outdated link look as if it had worked.
-          if (!initialPage && savedPath && targetPath === savedPath) {
-            missingPath = normalizePagePath(savedPath);
-          }
-        }
-
-        const treeState = initialPage
-          ? await loadAncestorPageLists(client, wikiId, initialPage.path, rootPages)
-          : { loadedPaths: new Set<string>(["/"]), pages: rootPages };
+        // The home page fallback is deliberately *not* taken on the work item
+        // form. A work item with nothing linked has no wiki page to show, and
+        // landing on the wiki home page there says the opposite of the truth: it
+        // looks like documentation for this item when it is just the front of
+        // the wiki, with nothing on screen to say so. The content area shows how
+        // to link a page instead (see the linkedPages branch in the render).
+        const result = await loadInitialPage(client, {
+          wikiId,
+          requestedCandidates,
+          preferredPath: linkedTarget,
+          chooseHome: capabilities.linkedPages ? undefined : chooseInitialPage,
+          cachedRootPages: cachedTree ? cachedRootPages(cachedTree) : undefined,
+        });
+        const remoteUrl = await remoteUrlRequest;
 
         if (cancelled) return;
 
-        setPageList(treeState.pages);
-        setLoadedPaths(treeState.loadedPaths);
+        const initialPage = result.page;
+        const missingPath = result.requestedPageMissing && savedPath ? normalizePagePath(savedPath) : undefined;
+        const ancestors = initialPage ? ancestorPaths(normalizePagePath(initialPage.path)) : [];
+        requestTreeLists(ancestors);
+
+        if (remoteUrlRequest) {
+          setDeferredRemoteUrl({ wikiId, url: remoteUrl });
+        }
+        // The page goes on screen now; the tree's lists follow.
+        if (!cachedTree) {
+          setPageList(result.rootPages);
+          setLoadedPaths(new Set(["/"]));
+        }
         setActivePage(initialPage);
         setActiveAnchor(initialPage ? savedAnchor : undefined);
         setMissingPagePath(missingPath);
-        setHomePagePath(homePage);
+        setHomePagePath(result.homePath);
         setLoadState("ready");
 
+        const wikiForHash = activeWikiRef.current;
         if (initialPage) {
           lastNavigatedPathRef.current = initialPage.path;
           // Keep a deep link's heading in the address, so the URL copied from
           // it still opens at that heading.
-          const pageHash = buildNavigationHash(activeWiki, initialPage.path, wikis);
+          const pageHash = buildNavigationHash(wikiForHash, initialPage.path, wikisRef.current);
           setNavigationHash(navigationServiceRef.current, savedAnchor ? withHashAnchor(pageHash, savedAnchor) : pageHash);
         } else if (missingPath) {
           // Written back so the address carries the route in its sign-in-safe
           // form too; the hash itself is unchanged.
           lastNavigatedPathRef.current = missingPath;
-          setNavigationHash(navigationServiceRef.current, buildNavigationHash(activeWiki, missingPath, wikis));
+          setNavigationHash(navigationServiceRef.current, buildNavigationHash(wikiForHash, missingPath, wikisRef.current));
         }
+
+        // Every list asked for, including a guess that turned out to be another
+        // reading of the path: a list for a path that does not exist is empty.
+        const treePaths = Array.from(treeRequests.keys());
+        const treeLists = await Promise.all(treePaths.map((path) => treeRequests.get(path)!));
+        if (cancelled) return;
+        pendingTreeLoadsRef.current = undefined;
+        setPageList(mergePageLists(result.rootPages, ...treeLists));
+        setLoadedPaths(new Set(["/", ...treePaths]));
       } catch (loadError: unknown) {
         if (!cancelled) {
+          pendingTreeLoadsRef.current = undefined;
           setLoadState("failed");
           setError(formatError(loadError));
         }
@@ -1567,8 +2038,39 @@ export function WikiBrowser({
     }
 
     void loadPages();
-    return () => { cancelled = true; };
-  }, [activeWiki, activeWikiId, wikiClient, wikis]);
+    return () => {
+      cancelled = true;
+      pendingTreeLoadsRef.current = undefined;
+    };
+    // The wiki list and the active wiki's details are read through refs: only
+    // a different wiki, or a client, loads the page again.
+  }, [activeWikiId, activeWikiKnown, capabilities.linkedPages, host.linkedPages, navigationCacheKey, wikiClient]);
+
+  // The editors are a chunk of their own (onDemandPanels.tsx). Fetch it once
+  // a page has been on screen a while, so the first Edit does not wait for it
+  // and nothing before the first page competes with it.
+  const pageShown = loadState === "ready" && Boolean(activePage);
+  useEffect(() => {
+    if (!pageShown) {
+      return;
+    }
+    const handle = window.setTimeout(preloadEditors, EDITOR_PRELOAD_DELAY_MS);
+    return () => window.clearTimeout(handle);
+  }, [pageShown]);
+
+  // Keeps the tree as it stands for the next visit, once the first load has
+  // settled. Debounced, because expanding a branch changes it several times.
+  useEffect(() => {
+    if (!navigationCacheKey || !activeWikiId || loadState !== "ready" || pendingTreeLoadsRef.current || pageList.length === 0) {
+      return;
+    }
+    const cacheKey = navigationCacheKey;
+    const wikiId = activeWikiId;
+    const handle = window.setTimeout(() => {
+        writeCachedPageTree(cacheKey, wikiId, { pages: pageList, loadedPaths });
+    }, 500);
+    return () => window.clearTimeout(handle);
+  }, [activeWikiId, loadState, loadedPaths, navigationCacheKey, pageList]);
 
   useEffect(() => {
     if (loadState === "loading" && !activePage) {
@@ -1592,6 +2094,160 @@ export function WikiBrowser({
     setCommentsOpen(false);
   }, []);
 
+  // Opens (never toggles) the comments drawer: a passage was clicked, or a
+  // comment on one was just posted.
+  const showComments = useCallback(() => {
+    setCommentsOpen(true);
+    setLinkedWorkItemsOpen(false);
+  }, []);
+
+  // Below the wide layout the drawers lie over the page (a full sheet on a
+  // phone), so one left open would hide the next page entirely. Close them when
+  // the page changes there; docked beside the page, they stay open as before.
+  const layoutMode = useLayoutMode();
+  // Phones get an edit button on each heading (AB#1982); see sectionEditAvailability.
+  const coarsePointer = useCoarsePointer();
+  const canEditSections = sectionEditingAvailable(layoutMode, coarsePointer) && Boolean(wikiClient && activeWikiId);
+  const sectionEditing = useMemo(
+    () =>
+      canEditSections && activePage && !isEditing
+        ? { lines: new Set(findPageSections(activePage.content).map((section) => section.line)), onEdit: startSectionEditing }
+        : undefined,
+    [activePage, canEditSections, isEditing, startSectionEditing]
+  );
+  const drawerPagePath = useRef(activePage?.path);
+  useEffect(() => {
+    if (drawerPagePath.current === activePage?.path) {
+      return;
+    }
+    drawerPagePath.current = activePage?.path;
+    if (layoutMode !== "wide") {
+      setCommentsOpen(false);
+      setLinkedWorkItemsOpen(false);
+    }
+  }, [activePage?.path, layoutMode]);
+
+  const anchoredComments = useAnchoredComments({
+    client: wikiClient,
+    comments,
+    currentUserId: userId,
+    formatError,
+    openPanel: showComments,
+    pageId: pageMeta?.id,
+    setComments,
+    setError: setCommentsError,
+    wikiId: activeWikiId,
+  });
+
+  // Needs your review (AB#1981): Recent and Favourites, bounded, read only
+  // while the list is open.
+  const reviewPaths = useMemo(
+    () => reviewCandidatePaths(bookmarks.bookmarks.recent, bookmarks.bookmarks.favourites),
+    [bookmarks.bookmarks.favourites, bookmarks.bookmarks.recent]
+  );
+  const reviewUser = useMemo(
+    () => ({ displayName: host.context.userDisplayName, id: userId }),
+    [host.context.userDisplayName, userId]
+  );
+  const reviewQueue = useReviewQueue({
+    client: wikiClient,
+    open: reviewOpen && reviewAvailable,
+    paths: reviewPaths,
+    user: reviewUser,
+    wikiId: activeWikiId,
+  });
+
+  /**
+   * Apply from the list goes through the page's own Apply, so the merge review
+   * and the conditional (ETag) save are exactly those of the comments panel:
+   * open the page if it is not on screen, then apply once its comments are in.
+   */
+  // A plain function of this render: handlePageSelected is declared further down.
+  const applyFromReview = async (entry: ReviewEntry) => {
+    setReviewOpen(false);
+    setPendingReviewApply({ pageId: entry.pageId, requestedAt: Date.now(), threadId: entry.thread.root.id });
+    if (pageMeta?.id !== entry.pageId) {
+      await handlePageSelected(entry.pagePath);
+    }
+  };
+
+  const pendingApplyThreads = anchoredComments.openThreads;
+  useEffect(() => {
+    if (!pendingReviewApply) {
+      return;
+    }
+    // A page that never opened (refused, gone, or left for another) must not
+    // start an Apply the next time it is visited.
+    if (Date.now() - pendingReviewApply.requestedAt > REVIEW_APPLY_WAIT_MS) {
+      setPendingReviewApply(undefined);
+      return;
+    }
+    if (commentsLoading || pageMeta?.id !== pendingReviewApply.pageId || isEditing) {
+      return;
+    }
+    const thread = pendingApplyThreads.find((candidate) => candidate.root.id === pendingReviewApply.threadId);
+    setPendingReviewApply(undefined);
+    if (thread?.suggestion) {
+      void handleApplySuggestion(thread);
+    } else {
+      setCommentsError("That suggestion is no longer open: someone has applied or dismissed it.");
+      showComments();
+    }
+    // handleApplySuggestion is a plain function of this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commentsLoading, isEditing, pageMeta?.id, pendingApplyThreads, pendingReviewApply, showComments]);
+
+  /** Dismisses a suggestion from the list, the way the panel does: an optional reason, then a settling reply. */
+  const dismissFromReview = useCallback(
+    async (entry: ReviewEntry): Promise<boolean> => {
+      if (!wikiClient || !activeWikiId) {
+        return false;
+      }
+      const reason = await dialogs.prompt("Dismiss this suggestion? Give a reason (optional).", "");
+      if (reason === undefined) {
+        return false;
+      }
+      const trimmed = reason.trim();
+      try {
+        const settled = await settleThreadWithReply(
+          wikiClient,
+          activeWikiId,
+          entry.pageId,
+          entry.thread,
+          trimmed ? `Dismissed: ${trimmed}` : "Dismissed",
+          userId
+        );
+        if (pageMeta?.id === entry.pageId) {
+          setComments((previous) => applySettledThread(previous, settled));
+        }
+        return true;
+      } catch (failure: unknown) {
+        await dialogs.alert(`The suggestion could not be dismissed: ${formatError(failure)}`);
+        return false;
+      }
+    },
+    [activeWikiId, dialogs, pageMeta?.id, userId, wikiClient]
+  );
+
+  const replyFromReview = useCallback(
+    async (entry: ReviewEntry, text: string): Promise<boolean> => {
+      if (!wikiClient || !activeWikiId) {
+        return false;
+      }
+      try {
+        const created = await wikiClient.addComment(activeWikiId, entry.pageId, text, entry.thread.root.id);
+        if (pageMeta?.id === entry.pageId) {
+          setComments((previous) => [...previous, created]);
+        }
+        return true;
+      } catch (failure: unknown) {
+        await dialogs.alert(`The reply could not be posted: ${formatError(failure)}`);
+        return false;
+      }
+    },
+    [activeWikiId, dialogs, pageMeta?.id, wikiClient]
+  );
+
   useEffect(() => {
     if (!activePage || isEditing) {
       onPageBylineChange?.(undefined);
@@ -1601,7 +2257,7 @@ export function WikiBrowser({
     onPageBylineChange?.({
       change: pageChange,
       changeLoading: pageChangeLoading,
-      commentCount: capabilities.comments && !commentsLoading ? comments.length : undefined,
+      commentCount: capabilities.comments && !commentsLoading ? anchoredComments.openThreadCount : undefined,
       commentsOpen: capabilities.comments ? commentsOpen : undefined,
       onToggleComments: capabilities.comments ? openComments : undefined,
       linkedWorkItemCount:
@@ -1617,7 +2273,7 @@ export function WikiBrowser({
     activePage,
     capabilities.comments,
     capabilities.linkedWorkItems,
-    comments.length,
+    anchoredComments.openThreadCount,
     commentsLoading,
     commentsOpen,
     isEditing,
@@ -1788,7 +2444,9 @@ export function WikiBrowser({
 
   const handleNodeExpand = useCallback(
     async (path: string): Promise<void> => {
-      if (!wikiClient || !activeWikiId || loadedPaths.has(path)) {
+      // The first page load may already be fetching this list for the tree;
+      // it marks the path loaded when the list arrives.
+      if (!wikiClient || !activeWikiId || loadedPaths.has(path) || pendingTreeLoadsRef.current?.has(path)) {
         return;
       }
 
@@ -1818,6 +2476,16 @@ export function WikiBrowser({
     },
     [confirmDiscardEdits, loadPageByPath]
   );
+
+  // The breadcrumb above the title opens pages the way the tree does, so Back
+  // moves between wiki pages as it always has.
+  const activePagePath = activePage?.path;
+  useEffect(() => {
+    onPageLocationChange?.(
+      activePagePath ? { open: (path) => void handlePageSelected(path), path: activePagePath } : undefined
+    );
+  }, [activePagePath, handlePageSelected, onPageLocationChange]);
+  useEffect(() => () => onPageLocationChange?.(undefined), [onPageLocationChange]);
 
   // Search covers every wiki in the project, so a hit can live in a wiki other
   // than the one being browsed. Switching wikis and letting the page-load effect
@@ -1959,6 +2627,7 @@ export function WikiBrowser({
 
       try {
         await wikiClient.deletePage(activeWikiId, path);
+        removeBookmark(path);
         const parent = parentOfPath(path);
         await reloadChildrenInto([parent]);
 
@@ -1975,7 +2644,7 @@ export function WikiBrowser({
         void dialogs.alert(`Could not delete page: ${formatError(deleteError)}`);
       }
     },
-    [activePage, activeWikiId, loadPageByPath, reloadChildrenInto, wikiClient]
+    [activePage, activeWikiId, loadPageByPath, reloadChildrenInto, removeBookmark, wikiClient]
   );
 
   const performMove = useCallback(
@@ -1986,6 +2655,7 @@ export function WikiBrowser({
 
       try {
         await wikiClient.movePage(activeWikiId, sourcePath, newPath, newOrder);
+        renameBookmark(sourcePath, newPath);
 
         // Drop the moved subtree's stale entries; the reloads below re-add the
         // page under its new parent and lazily re-fetch its children.
@@ -2010,7 +2680,7 @@ export function WikiBrowser({
         void dialogs.alert(`Could not move page: ${formatError(moveError)}`);
       }
     },
-    [activePage, activeWikiId, loadPageByPath, reloadChildrenInto, scanInboundLinks, wikiClient]
+    [activePage, activeWikiId, loadPageByPath, reloadChildrenInto, renameBookmark, scanInboundLinks, wikiClient]
   );
 
   const handleOpenMoveDialog = useCallback(
@@ -2184,28 +2854,294 @@ export function WikiBrowser({
       return;
     }
 
+    if (draftConflictCount > 0) {
+      setSaveState("failed");
+      setSaveError(
+        `Resolve the marked conflicts before saving: keep the text you want in each block and delete the ` +
+          `"${OURS_MARKER}", "=======" and "${THEIRS_MARKER}" lines.`
+      );
+      return;
+    }
+
+    const wikiId = activeWikiId;
+    const page = activePage;
+    const ours = draftContent;
+    const base: DraftBase = editBase ?? { content: page.content, version: page.version };
+    const appliedSuggestion = applyingSuggestion;
+
     setSaveError(undefined);
     setSaveState("saving");
 
     try {
-      const savedPage = await wikiClient.savePage(activeWikiId, {
-        ...activePage,
-        // Saving is when older one-line query tables become the form the
-        // built-in wiki reads; opening a page never changes it.
-        content: normalizeQueryTables(draftContent),
+      // Conditional on the version the edit started from: if someone saved
+      // since, the client refuses with a PageVersionConflictError. Saving is
+      // also when older one-line query tables become the form the built-in wiki
+      // reads; opening a page never changes it. A merge after a refusal works
+      // on the text as typed, and its result is converted when it is saved.
+      const savedPage = await wikiClient.savePage(wikiId, {
+        ...page,
+        content: normalizeQueryTables(ours),
+        version: base.version,
       });
-      clearDraft(activeWikiId, activePage.path);
+      clearDraft(wikiId, page.path);
       setRecoverableDraft(undefined);
       invalidateContentIndex();
       setActivePage(savedPage);
       setDraftContent(savedPage.content);
+      setEditBase(undefined);
+      setMergeConflictsPending(false);
+      setMergeReview(undefined);
       setIsEditing(false);
       setSaveState("idle");
+      if (appliedSuggestion) {
+        // Only now, with the change saved, is the suggestion done.
+        void anchoredComments.closeWithReply(appliedSuggestion.thread, "Applied", appliedSuggestion.pageId);
+      }
     } catch (saveFailure: unknown) {
+      if (isPageVersionConflict(saveFailure)) {
+        try {
+          await mergeWithLatest(wikiId, page.path, base, ours);
+          return;
+        } catch (mergeFailure: unknown) {
+          setMergeReview(undefined);
+          setSaveState("failed");
+          setSaveError(
+            `Someone else saved this page while you were editing, and their version could not be loaded to merge: ` +
+              formatError(mergeFailure)
+          );
+          return;
+        }
+      }
+      setMergeReview(undefined);
       setSaveState("failed");
       setSaveError(formatError(saveFailure));
     }
   }
+
+  /**
+   * Posts the suggestion-mode draft as a suggested edit (AB#1952): a comment
+   * holding the change as a diff, anchored to the selection it started from or
+   * to the first passage it changes. The page itself is never written.
+   */
+  async function handleSubmitSuggestion() {
+    if (!activePage || !suggesting) {
+      return;
+    }
+    const base: DraftBase = editBase ?? { content: activePage.content, version: activePage.version };
+
+    let text: string;
+    try {
+      let anchor = suggesting.anchor;
+      if (!anchor) {
+        const patch = parseSuggestionDiff(createSuggestionDiff(base.content, draftContent));
+        const passage = patch ? firstChangedPassage(patch) : undefined;
+        anchor = passage ? { v: 1, exact: passage, ...(base.version ? { commit: base.version } : {}) } : undefined;
+      }
+      text = composeSuggestionText({
+        anchor,
+        base: base.content,
+        baseVersion: base.version,
+        proposed: draftContent,
+        summary: suggestionSummary,
+      });
+    } catch (composeFailure: unknown) {
+      setSaveState("failed");
+      setSaveError(composeFailure instanceof SuggestionError ? composeFailure.message : formatError(composeFailure));
+      return;
+    }
+
+    setSaveError(undefined);
+    setSaveState("saving");
+    try {
+      await anchoredComments.createSuggestion(text);
+      setDraftContent(activePage.content);
+      setEditBase(undefined);
+      setIsEditing(false);
+      setSaveState("idle");
+    } catch (postFailure: unknown) {
+      setSaveState("failed");
+      setSaveError(`The suggestion could not be posted: ${formatError(postFailure)}`);
+    }
+  }
+
+  /**
+   * Applies a suggested edit: merges it with the page as it is now and opens
+   * the result in the editor - for review when it merged cleanly, with marked
+   * conflicts when it overlaps a later change. Nothing is saved until the user
+   * saves, through the same conditional save as any edit; the thread is
+   * answered and resolved only then.
+   */
+  async function handleApplySuggestion(thread: CommentThread) {
+    if (!wikiClient || !activeWikiId || !activePage || !thread.suggestion || isEditing) {
+      return;
+    }
+    const wikiId = activeWikiId;
+    const path = activePage.path;
+    const threadPageId = pageMeta?.id;
+    if (threadPageId === undefined) {
+      return;
+    }
+    const repositoryId = activeWiki?.repositoryId;
+    const gitItemPath = pageMeta?.gitItemPath;
+    // The page version is a commit id on hosts that report one as such; only
+    // then can history be asked for it. Anything else falls through to the
+    // suggestion's own text.
+    const loadAtVersion: LoadPageAtVersion | undefined =
+      repositoryId && gitItemPath
+        ? async (version) =>
+            /^[0-9a-f]{40}$/i.test(version)
+              ? wikiClient.getPageContentAtCommit(repositoryId, gitItemPath, version)
+              : undefined
+        : undefined;
+
+    try {
+      const latest = await wikiClient.getPage(wikiId, path);
+      const plan = await planSuggestionApply(thread.suggestion, latest.content, loadAtVersion);
+      setActivePage((current) => (current?.path === path ? latest : current));
+      if (plan.kind === "unchanged") {
+        setCommentsError("The page already reads as this suggestion proposes. Resolve or dismiss it if it is done.");
+        return;
+      }
+      setCommentsError(undefined);
+      setDraftContent(plan.merged);
+      setEditBase({ content: latest.content, version: latest.version });
+      setMergeConflictsPending(plan.kind === "conflict");
+      setEditMode("code");
+      setSaveError(undefined);
+      setSaveState("idle");
+      setIsEditing(true);
+      setApplyingSuggestion({ pageId: threadPageId, thread });
+      setMergeReview(plan.kind === "clean" ? { latest: latest.content, merged: plan.merged } : undefined);
+    } catch (applyFailure: unknown) {
+      setCommentsError(formatError(applyFailure));
+    }
+  }
+
+  /**
+   * Dismisses a suggested edit: an optional reason and a "Dismissed" reply,
+   * resolved too where the user wrote it (see closeWithReply).
+   */
+  async function handleDismissSuggestion(thread: CommentThread) {
+    const reason = await dialogs.prompt("Dismiss this suggestion? Give a reason (optional).", "");
+    if (reason === undefined) {
+      return;
+    }
+    const trimmed = reason.trim();
+    await anchoredComments.closeWithReply(thread, trimmed ? `Dismissed: ${trimmed}` : "Dismissed");
+  }
+
+  /**
+   * A save lost a race: merge the edit with what is stored now.
+   *
+   * The latest version becomes the new base (its version is what the next save
+   * is conditional on) and the merged text the draft. A clean merge opens a
+   * review of the result against the stored page; nothing is saved until the
+   * user says so. Overlapping edits are left as marked conflict blocks in the
+   * Markdown editor, which blocks saving until they are resolved.
+   */
+  async function mergeWithLatest(wikiId: string, path: string, base: DraftBase, ours: string): Promise<void> {
+    if (!wikiClient) {
+      return;
+    }
+    const latest = await wikiClient.getPage(wikiId, path);
+    const merged = threeWayMerge(base.content, ours, latest.content);
+    // The section's offsets were into the text the edit started from; the
+    // merged page goes to the full editor, which is where conflicts are marked.
+    setSectionEdit(undefined);
+
+    setActivePage((current) => (current?.path === path ? latest : current));
+    setEditBase({ content: latest.content, version: latest.version });
+    setMergeConflictsPending(merged.conflicts > 0);
+    setDraftContent(merged.text);
+    setSaveError(undefined);
+    setSaveState("idle");
+
+    if (merged.conflicts > 0) {
+      setMergeReview(undefined);
+      return;
+    }
+    if (merged.text === latest.content) {
+      // Their save already contains everything this edit changed.
+      clearDraft(wikiId, path);
+      setRecoverableDraft(undefined);
+      invalidateContentIndex();
+      setMergeReview(undefined);
+      setEditBase(undefined);
+      setMergeConflictsPending(false);
+      setIsEditing(false);
+      setTaskListNotice(
+        "Someone else saved this page while you were editing, with the same changes you made, so there was nothing left to save."
+      );
+      return;
+    }
+    setMergeReview({ latest: latest.content, merged: merged.text });
+  }
+
+  /**
+   * Ticks or unticks one task list item from the page view, saving the page.
+   *
+   * Goes through the same `savePage` the editor does, with the version the page
+   * was rendered from, so the hub's If-Match check still applies. Before that it
+   * re-reads the page: a host without an ETag (a local clone) has no other way
+   * to notice that the file changed since it was shown, and the line number is
+   * only meaningful against the text it was rendered from. Either way, a page
+   * that moved on is reloaded and the reader told, never overwritten.
+   */
+  const handleToggleTask = useCallback(
+    async (line: number, checked: boolean): Promise<boolean> => {
+      const page = activePage;
+      if (!wikiClient || !activeWikiId || !page) {
+        return false;
+      }
+
+      setTaskListNotice(undefined);
+      const reloadIfChanged = async (): Promise<boolean> => {
+        const latest = await wikiClient.getPage(activeWikiId, page.path);
+        if (latest.content === page.content) {
+          return false;
+        }
+        setActivePage((current) => (current?.path === page.path ? latest : current));
+        setTaskListNotice(
+          "This page was changed elsewhere after it was shown, so your change to the task list was not saved. " +
+            "The latest version is now shown; tick the item again if it still needs changing."
+        );
+        return true;
+      };
+
+      try {
+        const updated = setTaskListItemChecked(page.content, line, checked);
+        if (updated === undefined) {
+          setTaskListNotice("That task could not be found in the page's Markdown, so nothing was saved.");
+          return false;
+        }
+        if (updated === page.content) {
+          return true;
+        }
+
+        if (await reloadIfChanged()) {
+          return false;
+        }
+
+        const saved = await wikiClient.savePage(activeWikiId, { ...page, content: updated });
+        invalidateContentIndex();
+        setActivePage((current) => (current?.path === page.path ? saved : current));
+        return true;
+      } catch (toggleFailure: unknown) {
+        // A rejected If-Match lands here: if the page moved on, say that rather
+        // than surfacing the raw service error.
+        try {
+          if (await reloadIfChanged()) {
+            return false;
+          }
+        } catch {
+          // Fall through to the original failure, which is the useful one.
+        }
+        setTaskListNotice(`Could not save the task list change: ${formatError(toggleFailure)}`);
+        return false;
+      }
+    },
+    [activePage, activeWikiId, invalidateContentIndex, wikiClient]
+  );
 
   const handleAddComment = useCallback(
     async (text: string) => {
@@ -2239,29 +3175,38 @@ export function WikiBrowser({
     },
     [activeWikiId, wikiClient]
   );
+  // The active wiki with its repository URL filled in when the wiki list left
+  // it out (`repositoryRemoteUrlDeferred`): attachment URLs are built from it.
+  const imageWiki = useMemo(
+    () =>
+      activeWiki && !activeWiki.repositoryRemoteUrl && deferredRemoteUrl?.wikiId === activeWiki.id && deferredRemoteUrl.url
+        ? { ...activeWiki, repositoryRemoteUrl: deferredRemoteUrl.url }
+        : activeWiki,
+    [activeWiki, deferredRemoteUrl]
+  );
   const resolveImageSrc = useCallback(
     (src: string, currentPath: string): string | undefined => {
-      if (!activeWiki) {
+      if (!imageWiki) {
         return undefined;
       }
 
       const path = resolveWikiImagePath(src, currentPath);
       if (path) {
-        return host.buildAttachmentUrl(activeWiki, path);
+        return host.buildAttachmentUrl(imageWiki, path);
       }
 
       // Pages migrated from the built-in wiki carry absolute Azure DevOps
       // attachment URLs. They still name a file in this repository, so map them
       // back to a repository path and let the host serve it — that is what makes
       // those images render off a local clone with no service to call.
-      const azureDevOpsPath = resolveAzureDevOpsImagePath(src, activeWiki.repositoryRemoteUrl);
+      const azureDevOpsPath = resolveAzureDevOpsImagePath(src, imageWiki.repositoryRemoteUrl);
       if (azureDevOpsPath) {
-        return host.buildAttachmentUrl(activeWiki, azureDevOpsPath);
+        return host.buildAttachmentUrl(imageWiki, azureDevOpsPath);
       }
 
       return undefined;
     },
-    [activeWiki, host]
+    [host, imageWiki]
   );
   /**
    * Repoints every reference to a diagram at its new revision.
@@ -2490,6 +3435,52 @@ export function WikiBrowser({
     },
     [workItemClient]
   );
+  const loadQueryChartImpl = useCallback(
+    async (queryId: string, field: string) => {
+      if (!workItemClient) {
+        throw new Error("Azure Boards query charts are unavailable in this host.");
+      }
+
+      return workItemClient.getQueryChartData(queryId, field);
+    },
+    [workItemClient]
+  );
+  const loadWorkItemTreeImpl = useCallback(
+    async (rootId: number, depth: number) => {
+      if (!workItemClient) {
+        throw new Error("Azure Boards work item trees are unavailable in this host.");
+      }
+
+      return workItemClient.getWorkItemTree(rootId, depth);
+    },
+    [workItemClient]
+  );
+  const loadQueryTreeImpl = useCallback(
+    async (queryId: string) => {
+      if (!workItemClient) {
+        throw new Error("Azure Boards work item trees are unavailable in this host.");
+      }
+
+      return workItemClient.getQueryTree(queryId);
+    },
+    [workItemClient]
+  );
+  const loadQueryCountImpl = useCallback(
+    async (queryId: string) => {
+      if (!workItemClient) {
+        throw new Error("Azure Boards query counts are unavailable in this host.");
+      }
+
+      return workItemClient.getQueryCount(queryId);
+    },
+    [workItemClient]
+  );
+  const pullRequestClient = capabilities.pullRequests ? host.pullRequests : undefined;
+  const loadPullRequests = useMemo(
+    () => (pullRequestClient ? (spec: PullRequestsSpec) => pullRequestClient.listPullRequests(spec) : undefined),
+    [pullRequestClient]
+  );
+  const dashboardProjectUrl = host.context.projectUrl;
   const loadWorkItemBadgeImpl = useCallback(
     async (id: number) => {
       if (!workItemClient) {
@@ -2504,6 +3495,10 @@ export function WikiBrowser({
   // renderer's own fallback then leaves the mention inert instead of showing a
   // chip that never resolves. Same for work items below.
   const loadQueryTable = workItemClient ? loadQueryTableImpl : undefined;
+  const loadQueryChart = workItemClient ? loadQueryChartImpl : undefined;
+  const loadWorkItemTree = workItemClient ? loadWorkItemTreeImpl : undefined;
+  const loadQueryTree = workItemClient ? loadQueryTreeImpl : undefined;
+  const loadQueryCount = workItemClient ? loadQueryCountImpl : undefined;
   const loadWorkItemBadge = workItemClient ? loadWorkItemBadgeImpl : undefined;
   const loadMention = useMemo(
     () => (identityClient ? (id: string) => identityClient.getMentionIdentity(id) : undefined),
@@ -2521,6 +3516,99 @@ export function WikiBrowser({
     () => (workItemClient ? (id: number) => void workItemClient.openWorkItem(id) : undefined),
     [workItemClient]
   );
+
+  // The pieces of the page rail, shared by the docked rail and the phone's
+  // Pages sheet, which arranges them differently.
+  const pagesSheet = Boolean(navDrawer) && (capabilities.pageTree || (bookmarks.available && !capabilities.linkedPages));
+  const showNav = capabilities.pageTree || pagesSheet;
+  const sheetQuery = treeFilter.trim();
+  const wikiSelectorView = capabilities.wikiSelector ? (
+    <WikiSelector
+      activeWikiId={activeWikiId}
+      disabled={loadState === "loading"}
+      onWikiSelected={(wikiId) => {
+        void (async () => {
+          if (!(await confirmDiscardEdits())) {
+            return;
+          }
+
+          savedNavigation.current = null;
+          navigationCountRef.current += 1;
+          setActiveWikiId(wikiId);
+        })();
+      }}
+      wikis={wikis}
+    />
+  ) : null;
+  const treeFilterBox = (
+    <div className="powerwiki-nav-search">
+      <input
+        aria-label="Filter pages by name"
+        className="powerwiki-nav-search-input"
+        disabled={!activeWikiId}
+        onChange={(event) => setTreeFilter(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && treeFilter) {
+            // Clears the box first; the sheet closes on the next Escape.
+            event.stopPropagation();
+            event.nativeEvent.stopImmediatePropagation();
+            setTreeFilter("");
+          }
+        }}
+        placeholder={navDrawer ? "Find a page by name…" : "Filter pages…"}
+        type="search"
+        value={treeFilter}
+      />
+      {treeFilter ? (
+        <button
+          aria-label="Clear filter"
+          className="powerwiki-nav-search-clear"
+          onClick={() => setTreeFilter("")}
+          type="button"
+        >
+          ×
+        </button>
+      ) : null}
+    </div>
+  );
+  const treeView = (
+    <div className="powerwiki-nav-tree">
+      {/* When a filter matches nothing, show only that. Rendering the
+          tree as well produces its "no pages in this wiki" empty state
+          beside it, which is both a duplicate and untrue. */}
+      {sheetQuery && filteredPageTree.length === 0 ? (
+        <p className="powerwiki-nav-filter-empty">No page name matches “{sheetQuery}”.</p>
+      ) : (
+        <WikiPageTree
+          actions={treeActions}
+          activePath={activePage?.path}
+          expandAll={Boolean(sheetQuery)}
+          highlightQuery={treeFilter}
+          isLoading={loadState === "loading" && navigationTree.length === 0}
+          nodes={filteredPageTree}
+        />
+      )}
+    </div>
+  );
+  const newPageButton = (
+    <button
+      className="powerwiki-new-page"
+      disabled={loadState === "loading" || !activeWikiId}
+      onClick={() => void handleCreatePage("/")}
+      type="button"
+    >
+      <PlusIcon />
+      <span>New page</span>
+    </button>
+  );
+  // Where there is no tree to filter (VS Code), the sheet lists title matches.
+  const sheetMatches =
+    pagesSheet && !capabilities.pageTree && sheetQuery
+      ? pageLinks
+          .filter((link) => link.title.toLocaleLowerCase().includes(sheetQuery.toLocaleLowerCase()))
+          .slice(0, SHEET_MATCH_LIMIT)
+          .map((link) => normalizeStoredPagePath(link.path))
+      : [];
 
   if (loadState === "failed") {
     return (
@@ -2553,14 +3641,108 @@ export function WikiBrowser({
         />
       ) : null}
 
-      {capabilities.pageTree ? (
+      {showNav && navDrawerOpen ? (
+        <div aria-hidden="true" className="powerwiki-nav-scrim" />
+      ) : null}
+      {showNav ? (
       <aside
-        aria-label="Wiki pages"
-        className={navCollapsed ? "powerwiki-nav collapsed" : "powerwiki-nav"}
+        aria-label={pagesSheet ? "Pages" : "Wiki pages"}
+        className={
+          navDrawer
+            ? `powerwiki-nav drawer powerwiki-pages-sheet${navDrawerOpen ? " open" : ""}`
+            : navCollapsed ? "powerwiki-nav collapsed" : "powerwiki-nav"
+        }
+        id="powerwiki-nav"
+        // Out of the tab order and the accessibility tree while it is slid away.
+        inert={navDrawer && !navDrawerOpen ? true : undefined}
+        // Choosing a page puts the sheet away, the current page included (that
+        // is no navigation, so the page-change effect above would not see it).
+        onClick={
+          navDrawer
+            ? (event) => {
+                if ((event.target as Element).closest(".wiki-page-tree-link, .powerwiki-sheet-link")) {
+                  closeNavDrawer();
+                }
+              }
+            : undefined
+        }
         ref={navRef}
-        style={navCollapsed ? undefined : { width: `${navWidth}px` }}
+        style={navDrawer || navCollapsed ? undefined : { width: `${navWidth}px` }}
+        tabIndex={navDrawer ? -1 : undefined}
       >
-        {navCollapsed ? (
+        {navDrawer ? (
+          // The phone's Pages sheet (AB#1979): find a page by name first, then
+          // Favourites and Recent, then the whole tree.
+          <>
+            <div className="powerwiki-sheet-header">
+              <h2>Pages</h2>
+              <button
+                aria-label="Close pages"
+                className="powerwiki-header-icon-button powerwiki-sheet-close"
+                onClick={closeNavDrawer}
+                type="button"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            {treeFilterBox}
+            <div className="powerwiki-pages-sheet-body">
+              {sheetQuery && onOpenSearch ? (
+                <button
+                  className="powerwiki-sheet-search-all"
+                  onClick={() => {
+                    closeNavDrawer();
+                    onOpenSearch(sheetQuery);
+                  }}
+                  type="button"
+                >
+                  <SearchIcon />
+                  <span>Search all pages for “{sheetQuery}”</span>
+                </button>
+              ) : null}
+              {!sheetQuery && reviewAvailable ? (
+                <button
+                  className="powerwiki-sheet-review"
+                  onClick={() => {
+                    closeNavDrawer();
+                    setReviewOpen(true);
+                  }}
+                  type="button"
+                >
+                  <CommentIcon />
+                  <span>Needs your review</span>
+                </button>
+              ) : null}
+              {!sheetQuery && bookmarks.available ? (
+                <PageBookmarkLists
+                  activePath={activePage?.path}
+                  favourites={bookmarks.bookmarks.favourites}
+                  onOpen={(path) => void handlePageSelected(path)}
+                  recent={bookmarks.bookmarks.recent}
+                />
+              ) : null}
+              {capabilities.pageTree ? (
+                <section aria-labelledby="powerwiki-all-pages-heading" className="powerwiki-sheet-tree">
+                  <h2 id="powerwiki-all-pages-heading">All pages</h2>
+                  {wikiSelectorView}
+                  {treeView}
+                </section>
+              ) : sheetQuery ? (
+                sheetMatches.length > 0 ? (
+                  <PageLinkList
+                    activePath={activePage ? normalizeStoredPagePath(activePage.path) : undefined}
+                    icon="page"
+                    onOpen={(path) => void handlePageSelected(path)}
+                    paths={sheetMatches}
+                  />
+                ) : (
+                  <p className="powerwiki-nav-filter-empty">No page name matches “{sheetQuery}”.</p>
+                )
+              ) : null}
+            </div>
+            {capabilities.pageTree ? <div className="powerwiki-nav-footer">{newPageButton}</div> : null}
+          </>
+        ) : navCollapsed ? (
           <button
             aria-label="Expand navigation panel"
             className="powerwiki-nav-expand"
@@ -2571,77 +3753,11 @@ export function WikiBrowser({
           </button>
         ) : (
           <>
-            {capabilities.wikiSelector ? (
-              <WikiSelector
-              activeWikiId={activeWikiId}
-              disabled={loadState === "loading"}
-              onWikiSelected={(wikiId) => {
-                void (async () => {
-                  if (!(await confirmDiscardEdits())) {
-                    return;
-                  }
-
-                  savedNavigation.current = null;
-                  navigationCountRef.current += 1;
-                  setActiveWikiId(wikiId);
-                })();
-              }}
-              wikis={wikis}
-              />
-            ) : null}
-            <div className="powerwiki-nav-search">
-              <input
-                aria-label="Filter pages by name"
-                className="powerwiki-nav-search-input"
-                disabled={!activeWikiId}
-                onChange={(event) => setTreeFilter(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setTreeFilter("");
-                  }
-                }}
-                placeholder="Filter pages…"
-                type="search"
-                value={treeFilter}
-              />
-              {treeFilter ? (
-                <button
-                  aria-label="Clear filter"
-                  className="powerwiki-nav-search-clear"
-                  onClick={() => setTreeFilter("")}
-                  type="button"
-                >
-                  ×
-                </button>
-              ) : null}
-            </div>
-            <div className="powerwiki-nav-tree">
-              {/* When a filter matches nothing, show only that. Rendering the
-                  tree as well produces its "no pages in this wiki" empty state
-                  beside it, which is both a duplicate and untrue. */}
-              {treeFilter.trim() && filteredPageTree.length === 0 ? (
-                <p className="powerwiki-nav-filter-empty">No page name matches “{treeFilter.trim()}”.</p>
-              ) : (
-                <WikiPageTree
-                  actions={treeActions}
-                  activePath={activePage?.path}
-                  expandAll={Boolean(treeFilter.trim())}
-                  highlightQuery={treeFilter}
-                  isLoading={loadState === "loading" && navigationTree.length === 0}
-                  nodes={filteredPageTree}
-                />
-              )}
-            </div>
+            {wikiSelectorView}
+            {treeFilterBox}
+            {treeView}
             <div className="powerwiki-nav-footer">
-              <button
-                className="powerwiki-new-page"
-                disabled={loadState === "loading" || !activeWikiId}
-                onClick={() => void handleCreatePage("/")}
-                type="button"
-              >
-                <PlusIcon />
-                <span>New page</span>
-              </button>
+              {newPageButton}
               <button
                 aria-label="Collapse navigation panel"
                 className="powerwiki-nav-collapse"
@@ -2689,12 +3805,75 @@ export function WikiBrowser({
             pages={pageLinks}
             query={searchQuery}
           />
+        ) : reviewOpen && reviewAvailable && !isEditing ? (
+          <ReviewQueuePanel
+            loading={reviewQueue.loading}
+            onApply={applyFromReview}
+            onClose={() => setReviewOpen(false)}
+            onDismiss={dismissFromReview}
+            onOpenPage={(path) => {
+              setReviewOpen(false);
+              void handlePageSelected(path);
+            }}
+            onRefresh={reviewQueue.refresh}
+            onReply={replyFromReview}
+            pageCount={reviewPaths.length}
+            queue={reviewQueue.queue}
+          />
+        ) : aiSetupOpen && activePage && !isEditing ? (
+          <WikiAiSetupPage
+            onClose={() => setAiSetupOpen(false)}
+            onOpenExternal={(url) => host.openExternal(url)}
+            target={{
+              organizationUrl: organizationUrl(host.context),
+              projectName: host.context.projectName,
+              pageLink: capabilities.permalinks
+                ? host.buildPageUrl(buildNavigationHash(activeWiki, activePage.path, wikis))
+                : undefined,
+              pageTitle: pageTitle(activePage.path),
+            }}
+          />
+        ) : activePage && isEditing && sectionEdit ? (
+          <SectionEditor
+            changed={hasUnsavedChanges}
+            error={saveState === "failed" ? saveError : undefined}
+            heading={sectionEdit.heading}
+            onCancel={cancelEditing}
+            onChange={changeSectionText}
+            onOpenFullEditor={() => setSectionEdit(undefined)}
+            onSave={() => void (suggesting ? handleSubmitSuggestion() : handleSavePage())}
+            onUploadAttachment={wikiClient && activeWikiId ? uploadAttachment : undefined}
+            pageTitle={pageTitle(activePage.path)}
+            saving={saveState === "saving"}
+            suggest={
+              capabilities.comments && pageMeta?.id
+                ? {
+                    enabled: Boolean(suggesting),
+                    onToggle: (enabled) => {
+                      setSuggesting(enabled ? {} : undefined);
+                      setSuggestionSummary("");
+                      setSaveError(undefined);
+                      setSaveState("idle");
+                    },
+                    summary: suggestionSummary,
+                    onSummaryChange: setSuggestionSummary,
+                  }
+                : undefined
+            }
+            value={sectionEdit.text}
+          />
         ) : activePage && isEditing ? (
           <section className="wiki-editor-shell" aria-label={`Editing ${pageTitle(activePage.path)}`}>
             <div className="wiki-editor-toolbar">
               <div>
                 <strong>{pageTitle(activePage.path)}</strong>
-                <span>{hasUnsavedChanges ? "Unsaved changes" : "No changes"}</span>
+                <span>
+                  {suggesting
+                    ? hasUnsavedChanges ? "Suggesting changes" : "Suggesting: no changes yet"
+                    : applyingSuggestion
+                      ? "Applying a suggestion"
+                      : hasUnsavedChanges ? "Unsaved changes" : "No changes"}
+                </span>
               </div>
               <div className="wiki-editor-toolbar-actions">
                 <select
@@ -2706,15 +3885,30 @@ export function WikiBrowser({
                 >
                   <option value="code">Code</option>
                   <option value="splitCode">Split Code</option>
-                  <option value="richText">Rich Text</option>
+                  {/* Rich text re-writes the whole page's Markdown, which would turn a
+                      small suggestion into a diff of every line. */}
+                  <option disabled={draftConflictCount > 0 || Boolean(suggesting)} value="richText">
+                    Rich Text
+                  </option>
                 </select>
-                <button
-                  disabled={saveState === "saving" || !hasUnsavedChanges}
-                  onClick={() => void handleSavePage()}
-                  type="button"
-                >
-                  {saveState === "saving" ? "Saving" : "Save"}
-                </button>
+                {suggesting ? (
+                  <button
+                    disabled={saveState === "saving" || !hasUnsavedChanges}
+                    onClick={() => void handleSubmitSuggestion()}
+                    type="button"
+                  >
+                    {saveState === "saving" ? "Submitting" : "Submit suggestion"}
+                  </button>
+                ) : (
+                  <button
+                    disabled={saveState === "saving" || !hasUnsavedChanges || draftConflictCount > 0}
+                    onClick={() => void handleSavePage()}
+                    title={draftConflictCount > 0 ? "Resolve the marked conflicts before saving" : undefined}
+                    type="button"
+                  >
+                    {saveState === "saving" ? "Saving" : "Save"}
+                  </button>
+                )}
                 <button
                   disabled={saveState === "saving"}
                   onClick={cancelEditing}
@@ -2724,8 +3918,42 @@ export function WikiBrowser({
                 </button>
               </div>
             </div>
+            {suggesting ? (
+              <div className="wiki-editor-suggestion-banner" role="region" aria-label="Suggestion">
+                <span>
+                  <strong>Suggestion mode.</strong> Nothing is saved to the page: your change is posted as a comment
+                  for someone who can edit the page to apply or dismiss.
+                </span>
+                <input
+                  aria-label="Summary of the suggestion"
+                  disabled={saveState === "saving"}
+                  maxLength={200}
+                  onChange={(event) => setSuggestionSummary(event.target.value)}
+                  placeholder="Summary of the suggestion"
+                  value={suggestionSummary}
+                />
+              </div>
+            ) : null}
             {saveState === "failed" && saveError ? (
               <p className="wiki-editor-error" role="alert">{saveError}</p>
+            ) : null}
+            {draftConflictCount > 0 && applyingSuggestion ? (
+              <p className="wiki-editor-conflict-notice" role="status">
+                The page has changed since this suggestion was made, and {draftConflictCount === 1
+                  ? "one of those changes overlaps it"
+                  : `${draftConflictCount} of those changes overlap it`}. Each conflict is marked in the editor: the
+                suggested text follows <code>{OURS_MARKER}</code> and the page as saved now comes before{" "}
+                <code>{THEIRS_MARKER}</code>. Keep the text you want, delete the marker lines, then save. Saving is
+                blocked until no markers remain.
+              </p>
+            ) : draftConflictCount > 0 ? (
+              <p className="wiki-editor-conflict-notice" role="status">
+                Someone else saved this page while you were editing, and {draftConflictCount === 1
+                  ? "one of their changes overlaps yours"
+                  : `${draftConflictCount} of their changes overlap yours`}. Each conflict is marked in the editor
+                between <code>{OURS_MARKER}</code> and <code>{THEIRS_MARKER}</code>: keep the text you want, delete
+                the marker lines, then save. Saving is blocked until no markers remain.
+              </p>
             ) : null}
             {editMode === "richText" ? (
               <WikiRichTextEditor
@@ -2789,6 +4017,12 @@ export function WikiBrowser({
                     buildPageLinkUrl={buildPageLinkUrl}
                     onHeadingLinkActivated={handleHeadingLinkActivated}
                     onLoadQueryTable={loadQueryTable}
+                    onLoadQueryChart={loadQueryChart}
+                    onLoadWorkItemTree={loadWorkItemTree}
+                    onLoadQueryTree={loadQueryTree}
+                    onLoadQueryCount={loadQueryCount}
+                    onLoadPullRequests={loadPullRequests}
+                    dashboardProjectUrl={dashboardProjectUrl}
                     onLoadWorkItemBadge={loadWorkItemBadge}
                     onLoadMention={loadMention}
                     onNavigate={(path) => {
@@ -2802,6 +4036,7 @@ export function WikiBrowser({
                     onResolveImageSrc={resolveImageSrc}
                     onLoadImage={loadImageObjectUrl}
                     onEditDiagram={handleEditDiagram}
+                    linkEmbeds={capabilities.embeds ? "links" : undefined}
                   />
                 </div>
               </div>
@@ -2824,6 +4059,25 @@ export function WikiBrowser({
                 </span>
               </div>
             ) : null}
+            {taskListNotice ? (
+              <div className="wiki-task-list-notice" role="alert">
+                <span>{taskListNotice}</span>
+                <button onClick={() => setTaskListNotice(undefined)} type="button">
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
+            <AnchoredCommentsLayer
+              activeThreadId={anchoredComments.activeThreadId}
+              commit={activePage.version}
+              enabled={capabilities.comments && Boolean(pageMeta?.id) && !commentsLoading}
+              focusRequest={anchoredComments.focusRequest}
+              onCreate={anchoredComments.createAnchored}
+              onResolutions={anchoredComments.setResolutions}
+              onSuggest={(selection) => startSuggesting(selection.anchor)}
+              onThreadActivated={anchoredComments.activateThread}
+              threads={anchoredComments.openThreads}
+            >
             <MarkdownPreview
               markdown={activePage.content}
               currentPath={activePage.path}
@@ -2833,6 +4087,12 @@ export function WikiBrowser({
               buildPageLinkUrl={buildPageLinkUrl}
               onHeadingLinkActivated={handleHeadingLinkActivated}
               onLoadQueryTable={loadQueryTable}
+              onLoadQueryChart={loadQueryChart}
+              onLoadWorkItemTree={loadWorkItemTree}
+              onLoadQueryTree={loadQueryTree}
+                    onLoadQueryCount={loadQueryCount}
+                    onLoadPullRequests={loadPullRequests}
+                    dashboardProjectUrl={dashboardProjectUrl}
               onLoadWorkItemBadge={loadWorkItemBadge}
               onLoadMention={loadMention}
               onNavigate={(path) => {
@@ -2846,7 +4106,12 @@ export function WikiBrowser({
               onResolveImageSrc={resolveImageSrc}
               onLoadImage={loadImageObjectUrl}
               onEditDiagram={handleEditDiagram}
+              onToggleTask={handleToggleTask}
+              linkEmbeds={capabilities.embeds ? "frames" : undefined}
+              sectionEditing={sectionEditing}
+              onThisPage
             />
+            </AnchoredCommentsLayer>
           </>
         ) : missingPagePath && loadState !== "loading" ? (
           <WikiPageNotFound
@@ -2873,10 +4138,20 @@ export function WikiBrowser({
 
       {capabilities.comments && activePage && !isEditing && commentsOpen ? (
         <WikiCommentsPanel
-          comments={comments}
+          activeThreadId={anchoredComments.activeThreadId}
           error={commentsError}
+          groups={anchoredComments.groups}
           loading={commentsLoading}
           onClose={() => setCommentsOpen(false)}
+          onReply={anchoredComments.reply}
+          onSelectThread={anchoredComments.selectThread}
+          onSetResolved={anchoredComments.setResolved}
+          onReact={anchoredComments.react}
+          canResolve={anchoredComments.canResolve}
+          // Applying and dismissing go with editing, which every host with
+          // comments offers; the service's own permissions decide the save.
+          onApplySuggestion={handleApplySuggestion}
+          onDismissSuggestion={handleDismissSuggestion}
           onSubmit={handleAddComment}
           submitting={commentSubmitting}
         />
@@ -2930,6 +4205,12 @@ export function WikiBrowser({
         </div>
       ) : null}
 
+      {shareNotice ? (
+        <div className="powerwiki-diagram-toast powerwiki-share-toast" role="status">
+          {shareNotice}
+        </div>
+      ) : null}
+
       {linkUpdatePlan ? (
         <WikiLinkUpdateDialog
           busy={linkUpdateBusy}
@@ -2938,6 +4219,26 @@ export function WikiBrowser({
           onConfirm={() => void handleConfirmLinkUpdates()}
           onSkip={() => setLinkUpdatePlan(undefined)}
           updates={linkUpdatePlan.updates}
+        />
+      ) : null}
+
+      {mergeReview && activePage && isEditing ? (
+        <WikiMergeReviewDialog
+          latestContent={mergeReview.latest}
+          mergedContent={mergeReview.merged}
+          onBackToEditing={() => setMergeReview(undefined)}
+          onSaveMerged={() => void handleSavePage()}
+          pageTitle={pageTitleFromPath(activePage.path)}
+          saving={saveState === "saving"}
+          {...(applyingSuggestion
+            ? {
+                intro:
+                  "The suggested change has been merged with the page as it is saved now. Review the result: the " +
+                  "left side is the page as it is saved now, the right side is what will be saved.",
+                saveLabel: "Save page",
+                title: "Apply suggestion",
+              }
+            : {})}
         />
       ) : null}
 
@@ -2966,6 +4267,12 @@ export function WikiBrowser({
             themeMode,
             resolveImageSrc,
             loadQueryTable,
+            loadQueryChart,
+            loadWorkItemTree,
+            loadQueryTree,
+            loadQueryCount,
+            loadPullRequests,
+            dashboardProjectUrl,
             loadWorkItemBadge,
             loadMention,
           }}
@@ -3005,41 +4312,3 @@ function chooseInitialPage(pages: readonly WikiPageSummary[]): string | undefine
   );
 }
 
-interface WikiPageListLoader {
-  getChildPages(wikiId: string, path: string): Promise<WikiPageSummary[]>;
-}
-
-async function loadAncestorPageLists(
-  client: WikiPageListLoader,
-  wikiId: string,
-  targetPath: string,
-  rootPages: readonly WikiPageSummary[]
-): Promise<{ loadedPaths: Set<string>; pages: WikiPageSummary[] }> {
-  const loadedPaths = new Set<string>(["/"]);
-  const pagesByPath = new Map(rootPages.map((page) => [page.path, page]));
-
-  for (const ancestorPath of ancestorPaths(targetPath)) {
-    try {
-      const children = await client.getChildPages(wikiId, ancestorPath);
-      loadedPaths.add(ancestorPath);
-      for (const child of children) {
-        pagesByPath.set(child.path, child);
-      }
-    } catch {
-      loadedPaths.add(ancestorPath);
-    }
-  }
-
-  return { loadedPaths, pages: Array.from(pagesByPath.values()) };
-}
-
-function ancestorPaths(path: string): string[] {
-  const segments = normalizePagePath(path).split("/").filter(Boolean);
-  const ancestors: string[] = [];
-
-  for (let index = 1; index < segments.length; index += 1) {
-    ancestors.push("/" + segments.slice(0, index).join("/"));
-  }
-
-  return ancestors;
-}

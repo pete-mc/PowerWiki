@@ -1,0 +1,132 @@
+name: Release (MCP server)
+
+# Publishes the PowerWiki MCP server (`mcp/`, npm package `powerwiki-mcp`) to
+# the public npm registry.
+#
+# Tagged `mcp-v<version>`, like the VS Code extension's `vscode-v<version>`:
+# each published package gets its own prefix so one tag can never release
+# another listing. `mcp-v` does not start with `v`, so release.yml's `v[0-9]*`
+# cannot match it either way round.
+#
+# A version containing a hyphen (`2.0.0-beta.1`) is published under the `next`
+# dist-tag, so `npx powerwiki-mcp` keeps installing the latest stable release.
+# npm never lets a version be republished, even after it is unpublished.
+#
+# Run it by hand (Actions -> Release (MCP server) -> Run workflow) for a dry run
+# from any branch: it builds, tests and packs exactly as a release would and
+# stops before uploading.
+on:
+  push:
+    tags:
+      - "mcp-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build, test, publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub Release and upload the package
+      id-token: write # npm trusted publishing and provenance
+    # Referencing an environment lets required reviewers be added later
+    # (Settings -> Environments -> npm) so a tag alone cannot publish.
+    environment: npm
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # One version number for everything this repository ships: a stable MCP
+      # release must match the hub's package.json, and a tag must match the MCP
+      # package. A pre-release (a version with a hyphen, published to `next`)
+      # may run ahead of the hub, so the server can be tried before a release.
+      - name: Check the version
+        id: version
+        run: |
+          MCP="$(node -p "require('./mcp/package.json').version")"
+          ROOT="$(node -p "require('./package.json').version")"
+          echo "mcp/package.json=$MCP package.json=$ROOT"
+          if [ "$MCP" = "${MCP%%-*}" ] && [ "$MCP" != "$ROOT" ]; then
+            echo "::error::mcp/package.json ($MCP) does not match package.json ($ROOT)"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#mcp-v}" != "$MCP" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match mcp/package.json ($MCP)"
+            exit 1
+          fi
+          if npm view "powerwiki-mcp@$MCP" version >/dev/null 2>&1; then
+            echo "::error::powerwiki-mcp@$MCP is already on npm; versions cannot be republished"
+            exit 1
+          fi
+          if [ "$MCP" != "${MCP%%-*}" ]; then
+            echo "dist_tag=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "dist_tag=latest" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$MCP" >> "$GITHUB_OUTPUT"
+
+      - name: Typecheck and unit tests
+        run: npm test
+
+      - name: Build the server
+        run: npm run build:mcp
+
+      # Install the packed tarball the way a user would and run it, so a
+      # missing file or a broken bin fails here rather than on someone's machine.
+      - name: Pack and smoke-test
+        run: |
+          cd mcp
+          npm pack
+          TARBALL="$PWD/powerwiki-mcp-${{ steps.version.outputs.version }}.tgz"
+          SMOKE="$(mktemp -d)"
+          cd "$SMOKE"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$TARBALL"
+          test "$(npx --no-install powerwiki-mcp --version)" = "${{ steps.version.outputs.version }}"
+          test -f node_modules/powerwiki-mcp/skills/powerwiki-conventions/SKILL.md
+          test -f node_modules/powerwiki-mcp/dist/render/browserEntry.js
+
+      # Trusted publishing (OIDC) is preferred: configure it on npmjs.com for
+      # this repository and release-mcp.yml, and no token exists anywhere.
+      # NPM_TOKEN, a granular automation token, is only needed until then (npm
+      # cannot set up trusted publishing for a package that does not exist
+      # yet, so the very first release needs it).
+      - name: Publish to npm
+        if: github.ref_type == 'tag'
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          cd mcp
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "//registry.npmjs.org/:_authToken=\${NPM_TOKEN}" > .npmrc
+          fi
+          npm publish "powerwiki-mcp-${{ steps.version.outputs.version }}.tgz" \
+            --access public --provenance --tag "${{ steps.version.outputs.dist_tag }}"
+
+      - name: Dry run (no upload)
+        if: github.ref_type != 'tag'
+        run: |
+          cd mcp
+          npm publish "powerwiki-mcp-${{ steps.version.outputs.version }}.tgz" \
+            --access public --tag "${{ steps.version.outputs.dist_tag }}" --dry-run
+
+      - name: Create the GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "mcp/powerwiki-mcp-${{ steps.version.outputs.version }}.tgz" \
+            --title "MCP server v${{ steps.version.outputs.version }}" \
+            --prerelease="${{ steps.version.outputs.dist_tag == 'next' }}" \
+            --generate-notes

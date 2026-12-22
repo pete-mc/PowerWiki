@@ -26,7 +26,9 @@ import type {
   WikiPageRevision
 } from "../wiki/WikiComment";
 import type { WikiAttachment, WikiPage, WikiPageSummary, WikiSummary } from "../wiki/WikiPage";
+import { PageVersionConflictError } from "../wiki/pageVersionConflict";
 import type { WikiRepositoryClient } from "../wiki/WikiRepositoryClient";
+import { contentVersion } from "./contentVersion";
 import { logFile, runGit, showFileAtCommit } from "./git";
 import {
   applyOrder,
@@ -143,14 +145,14 @@ export class GitWikiRepositoryClient implements WikiRepositoryClient {
     const filePath = pageFilePath(root, normalized);
 
     try {
-      const content = await fs.readFile(filePath, "utf8");
-      return { content: stripBom(content), path: normalized, id: pageId(normalized) };
+      const content = stripBom(await fs.readFile(filePath, "utf8"));
+      return { content, path: normalized, id: pageId(normalized), version: contentVersion(content) };
     } catch {
       // A folder with no `<name>.md` beside it is still a page in the built-in
       // wiki — an empty parent that exists only to hold children. Treat it the
       // same rather than reporting the page as missing.
       if (await isDirectory(pageFolderPath(root, normalized))) {
-        return { content: "", path: normalized, id: pageId(normalized) };
+        return { content: "", path: normalized, id: pageId(normalized), version: contentVersion("") };
       }
 
       throw new Error(`Page not found: ${normalized}`);
@@ -241,8 +243,18 @@ export class GitWikiRepositoryClient implements WikiRepositoryClient {
   public async savePage(wikiId: string, page: WikiPage): Promise<WikiPage> {
     const root = this.rootFor(wikiId);
     const normalized = normalizePagePath(page.path);
+    // A file has no ETag; the content hash getPage returned stands in for one.
+    // If the file changed since (a pull, another editor), refuse rather than
+    // overwrite, so the editor can merge the two versions.
+    if (page.version !== undefined) {
+      // A page whose file has gone is written back, as it always was.
+      const current = await this.getPage(wikiId, normalized).catch(() => undefined);
+      if (current && current.version !== page.version) {
+        throw new PageVersionConflictError(normalized);
+      }
+    }
     await this.writer.writeTextFile(pageFilePath(root, normalized), page.content);
-    return { ...page, path: normalized, id: pageId(normalized) };
+    return { ...page, path: normalized, id: pageId(normalized), version: contentVersion(page.content) };
   }
 
   public async deletePage(wikiId: string, pagePath: string): Promise<void> {
@@ -411,6 +423,10 @@ export class GitWikiRepositoryClient implements WikiRepositoryClient {
   }
 
   public addComment(): Promise<WikiComment> {
+    return Promise.reject(new Error("Comments are stored in Azure DevOps and are not available offline."));
+  }
+
+  public setCommentState(): Promise<WikiComment> {
     return Promise.reject(new Error("Comments are stored in Azure DevOps and are not available offline."));
   }
 

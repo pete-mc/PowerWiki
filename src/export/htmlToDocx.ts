@@ -319,6 +319,14 @@ async function inlineRunsFromNodes(
         }
         break;
       }
+      case "input": {
+        // A task list checkbox. Word has no form control to map it to, so it
+        // becomes the ballot-box character that reads the same in print.
+        if ((node as HTMLInputElement).type === "checkbox") {
+          out.push(textRun((node as HTMLInputElement).checked ? "\u2612 " : "\u2610 ", style));
+        }
+        break;
+      }
       case "img": {
         const image = await loadImageElement(node, ctx);
         if (image) {

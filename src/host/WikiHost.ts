@@ -18,6 +18,11 @@ import type {
   QueryTableResult,
   WorkItemBadgeDetails
 } from "../rendering/MarkdownPreview";
+import type { PullRequestList, PullRequestsSpec } from "../rendering/pullRequests";
+import type { QueryChartData } from "../rendering/queryChart";
+import type { QueryCountData } from "../rendering/queryTile";
+import type { QueryTreeData } from "../rendering/queryTree";
+import type { WorkItemTreeData } from "../rendering/workItemTree";
 import type { WikiSummary } from "../wiki/WikiPage";
 import type { WikiRepositoryClient } from "../wiki/WikiRepositoryClient";
 import type { WikiSearchOutcome } from "../wiki/wikiSearch";
@@ -37,6 +42,12 @@ export interface WikiHostContext {
   readonly userId?: string;
   /** Full contribution id of the current hub, used to build shareable links. */
   readonly contributionId?: string;
+  /**
+   * Absolute web URL of the current project, ending in "/". Resolves a
+   * relative `/_dashboards/dashboard/<id>` link for a dashboard link card;
+   * absent where there is no project on the web (VS Code, the sandbox).
+   */
+  readonly projectUrl?: string;
 }
 
 /**
@@ -50,6 +61,12 @@ export interface WikiHostCapabilities {
   readonly follow: boolean;
   /** Work-item badge enrichment and Boards query tables. */
   readonly workItems: boolean;
+  /**
+   * A repository's pull requests, for a dashboard's pull requests widget.
+   * Azure DevOps only: a read through the Git REST API under `vso.code`, which
+   * the extension already holds for the wiki repository.
+   */
+  readonly pullRequests: boolean;
   /** `@mention` resolution to a display name. */
   readonly mentions: boolean;
   /** PowerWiki's own page-tree rail. VS Code turns this off: the Explorer is the tree. */
@@ -92,6 +109,13 @@ export interface WikiHostCapabilities {
    * the option is withheld there rather than offered and doing nothing.
    */
   readonly printToPdf: boolean;
+  /**
+   * A bare link to YouTube, Loom, Figma or Power BI on a line of its own shows
+   * as an embedded frame in the read view (see `src/rendering/linkEmbeds.ts`).
+   * Off where third-party frames cannot work: there the link stays a link
+   * rather than becoming a frame that shows an error.
+   */
+  readonly embeds: boolean;
 }
 
 /**
@@ -158,6 +182,30 @@ export interface WorkItemProvider {
   getWorkItemBadgeDetails(id: number): Promise<WorkItemBadgeDetails>;
   getQueryTable(queryId: string): Promise<QueryTableResult>;
   /**
+   * One value of `field` per work item a saved query returns, for a query
+   * chart. The counting happens in the browser; this only reads work items,
+   * so it needs nothing beyond the work item read access query tables use.
+   */
+  getQueryChartData(queryId: string, field: string): Promise<QueryChartData>;
+  /**
+   * A work item and its descendants over parent–child links, `depth` levels
+   * down, for a work item tree. Read-only, like query tables: it needs nothing
+   * beyond the work item read access they use.
+   */
+  getWorkItemTree(rootId: number, depth: number): Promise<WorkItemTreeData>;
+  /**
+   * A saved tree query's top-level work items and parent–child links, for a
+   * query table drawn as a tree. Runs the query as a query table does, so it
+   * needs nothing beyond the same work item read access.
+   */
+  getQueryTree(queryId: string): Promise<QueryTreeData>;
+  /**
+   * How many work items a saved query returns, for a query tile. Counts the
+   * ids the query run returns and reads no work items, so it is cheaper than
+   * a table and needs nothing beyond the same work item read access.
+   */
+  getQueryCount(queryId: string): Promise<QueryCountData>;
+  /**
    * The work items linking to a wiki page.
    *
    * Takes the page rather than an artifact URI: the `vstfs:///Wiki/WikiPage/...`
@@ -175,6 +223,15 @@ export interface WorkItemProvider {
 
   /** Opens the work item in whatever UI the host has (a form, a browser tab). */
   openWorkItem(id: number): Promise<void>;
+}
+
+/**
+ * A repository's pull requests, newest first, for a dashboard's pull requests
+ * widget. Read-only, through the Git REST API under `vso.code`; it never
+ * votes, comments or changes a pull request.
+ */
+export interface PullRequestProvider {
+  listPullRequests(spec: PullRequestsSpec): Promise<PullRequestList>;
 }
 
 /**
@@ -222,6 +279,23 @@ export interface IdentityProvider {
   searchIdentities(query: string): Promise<readonly MentionIdentity[]>;
 }
 
+/**
+ * Small JSON documents kept for the signed-in person alone - their Recent pages
+ * and Favourites (AB#1979). Not wiki content, so never in the repository.
+ *
+ * Each host keeps them where it keeps a person's settings: the hub in the
+ * Azure DevOps extension data service, user-scoped (no extra scope); VS Code in
+ * the workspace's own state; the sandbox in localStorage.
+ *
+ * `key` is short and made of letters, digits and hyphens. `read` resolves
+ * undefined for a document never written; a failure rejects, and callers carry
+ * on without the data rather than blocking the page.
+ */
+export interface UserDataStore {
+  read(key: string): Promise<unknown>;
+  write(key: string, value: unknown): Promise<void>;
+}
+
 export interface WikiHost {
   readonly context: WikiHostContext;
   readonly capabilities: WikiHostCapabilities;
@@ -245,11 +319,23 @@ export interface WikiHost {
 
   /** Absent where the capability is false. Callers must handle undefined. */
   readonly workItems?: WorkItemProvider;
+  readonly pullRequests?: PullRequestProvider;
   readonly identity?: IdentityProvider;
   readonly follow?: FollowProvider;
   readonly linkedPages?: LinkedPagesProvider;
   /** Absent where the host has no chrome of its own to hide. */
   readonly fullScreen?: FullScreenProvider;
+  /** Per-person documents (Recent, Favourites). Absent: the lists are simply not offered. */
+  readonly userData?: UserDataStore;
+
+  /**
+   * Names this organisation and project for the app's local cache of the wiki
+   * list and the last page tree (`src/app/wiki/navigationCache.ts`), so a
+   * return visit can start from what it showed last time while it checks for
+   * changes. Absent where nothing should be kept between visits, or where the
+   * wiki is on disk and reading it again costs nothing (VS Code).
+   */
+  readonly navigationCacheKey?: string;
 
   /** Resolves once the host's route service is ready, or undefined if it has none. */
   getNavigation(): Promise<WikiHostNavigation | undefined>;

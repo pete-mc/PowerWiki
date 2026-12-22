@@ -2,7 +2,7 @@
   "name": "powerwiki-vscode",
   "displayName": "ADO PowerWiki for VS Code",
   "description": "Browse, search and edit a cloned Azure DevOps wiki in VS Code, with PowerWiki's Markdown, Mermaid and draw.io rendering.",
-  "version": "1.11.1",
+  "version": "2.0.0",
   "publisher": "dataversepowertools",
   "license": "MIT",
   "repository": {
@@ -10,7 +10,7 @@
     "url": "https://github.com/pete-mc/PowerWiki.git"
   },
   "engines": {
-    "vscode": "^1.97.0"
+    "vscode": "^1.101.0"
   },
   "categories": [
     "Other",
@@ -60,6 +60,12 @@
         "command": "powerwiki.refreshWikis",
         "title": "Rescan Workspace for Wikis",
         "category": "PowerWiki"
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "powerwiki.mcpServer",
+        "label": "PowerWiki"
       }
     ],
     "menus": {
@@ -114,6 +120,11 @@
           "type": "boolean",
           "default": false,
           "description": "Treat any folder containing Markdown as a wiki, not just those with a .order file or an .attachments folder. Off by default, because almost every repository has a docs folder."
+        },
+        "powerwiki.mcpServer.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Offer the PowerWiki MCP server (`npx -y powerwiki-mcp`) to agent mode, so chat agents can read, search and edit Azure DevOps wikis. Needs Node.js and a connection set up once with `npx -y powerwiki-mcp auth add https://dev.azure.com/<organization>`."
         },
         "powerwiki.openWikiPagesInPowerWiki": {
           "type": "boolean",

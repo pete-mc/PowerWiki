@@ -1,6 +1,6 @@
 # PowerWiki for AI assistants: MCP server and agent skills (design)
 
-Status: **proposal**, not built. Tracked as AB#1958 (server), AB#1959 (render worker) and AB#1960 (skills).
+Status: built. The server and render worker are in `src/mcp/`, packaged from `mcp/`; the skills are in `mcp/skills/` and the Claude Code plugin is `mcp/.claude-plugin/` with the marketplace in `.claude-plugin/`. Tracked as AB#1958 (server), AB#1959 (render worker) and AB#1960 (skills).
 
 People already ask Claude, ChatGPT and Copilot to read, search and write their
 Azure DevOps wikis. This design gives those assistants PowerWiki's knowledge of
@@ -159,14 +159,16 @@ where skills are not supported.
 
 The `WikiRepositoryClient` interface is the seam:
 
-- `GitWikiRepositoryClient` (clone) is already plain Node.
+- `GitWikiRepositoryClient` (clone) is already plain Node and is used as is.
 - `wikiLinkRewrite.ts`, `attachmentPath.ts`, `wikiPathEncoding.ts`,
+  `wikiSearch.ts` (with an injected transport), `localWikiSearch.ts`,
   `drawio/drawioDiagram.ts` and the `.order` logic have no host imports.
-- `AzureDevOpsWikiRepositoryClient` uses `azure-devops-extension-api` clients.
-  These are believed to accept a `rootPath` and an `authTokenProvider`, which
-  would let them run in Node with a PAT. **Spike first.**
-- `wikiSearchTransport.ts` imports the extension SDK directly and needs a
-  token-injected transport alongside it.
+- **Spike result:** `AzureDevOpsWikiRepositoryClient` cannot run in Node as it
+  stands. It gets its REST clients from the extension SDK (`getClient`), and the
+  API package's fetch layer loads a browser polyfill. Reusing it would mean
+  refactoring shared `src/wiki` code, so the server has its own small
+  fetch-based `RestWikiClient` (`src/mcp/restWikiClient.ts`) implementing the
+  same interface.
 
 The two-hosts rule extends naturally: the server is a third consumer of
 `src/wiki`, and nothing in `src/app`, `src/rendering` or `src/export` learns
@@ -218,6 +220,20 @@ embedded (see `src/drawio/drawioDiagram.ts`).
 - Organisations that block diagrams.net can point the worker at a self-hosted
   draw.io URL.
 
+**As built:** diagrams.net answers a headless browser with HTTP 403, so the
+embed-mode route above does not work. The server renders draw.io XML with the
+**draw.io desktop app's** command-line export (`draw.io -x -f png -e`), which
+embeds the XML in the PNG just as the editor does. Reading a diagram's XML
+needs nothing: it comes straight out of the PNG.
+
+The tools that create or change diagrams are offered even when the app is
+missing, an exception to "a host that cannot do something does not offer it":
+an assistant cannot explain a tool it cannot see. They look for the app on each
+call and, when it is missing, answer with the platform's install command
+(winget, Homebrew, snap) and an instruction to ask the user first. The server
+never installs software itself: that stays the user's decision in their own
+client.
+
 ### Word and PDF export
 
 - `export_word(pages | subtree, template?, out_path?)`: the same pipeline as the
@@ -227,6 +243,12 @@ embedded (see `src/drawio/drawioDiagram.ts`).
 - `export_pdf(pages | subtree, out_path?)`: renders the same HTML and saves it
   with the browser's PDF printer (`page.pdf()`), which also gives PDF to the
   VS Code side, where a webview cannot print.
+
+**As built:** the browser bundle is `src/mcp/render/browserEntry.ts`, built
+into `mcp/dist/render/`. Pages are served from a private origin by request
+interception and every other request is aborted. Query tables, work item
+titles and @mentions are not filled in yet: they export as the hub shows them
+before their data loads.
 
 ## 3. PowerWiki agent skills
 
@@ -257,7 +279,13 @@ render worker.
   configuration and the skills, installable from GitHub.
 - **Claude apps:** each skill as an uploadable zip; Team and Enterprise owners
   can provision them for the whole organisation.
-- **Clients without skills (ChatGPT, others):** the same guidance is exposed as
+- **OpenAI Codex** (CLI, IDE extension, desktop app) reads the same `SKILL.md`
+  format from `~/.agents/skills` or a repository's `.agents/skills`:
+  `install-skills --for codex` puts them there, and `codex mcp add` registers
+  the server. This is the supported route for OpenAI users; ChatGPT on the web
+  reaches only remote MCP servers and takes skills as uploads on business
+  plans, so it is out of scope.
+- **Clients without skills (others):** the same guidance is exposed as
   MCP **prompts** (`powerwiki:add-drawio-diagram`, ...) and the conventions go in
   the server's `instructions`.
 - **Claude Desktop extension (`.mcpb`):** a later, optional package for one-click
@@ -265,6 +293,14 @@ render worker.
 
 Skills are generated from, or checked against, the renderer fixtures in
 `src/rendering/*.test.ts` so they cannot drift from what PowerWiki renders.
+
+**As built:** the skills are hand-written in `mcp/skills/`. `src/mcp/skills.test.ts`
+keeps them honest: every tool and parameter name a skill mentions must exist on
+the server, and no skill may use the ```` ```mermaid ```` fence. The plugin lives
+in `mcp/` itself (`mcp/.claude-plugin/plugin.json`), so its skills are the same
+files the npm package ships; the repository's `.claude-plugin/marketplace.json`
+points at it. The `.mcpb` Claude Desktop package and uploadable zips are not
+built yet.
 
 ## Testing
 
@@ -308,6 +344,8 @@ Same principle as the extension: the cheapest layer that catches the bug, and
 - Whether `azure-devops-extension-api` clients run in Node with a custom token
   provider.
 - The PAT scope wiki search requires.
-- Whether draw.io's embed mode exports `xmlpng` reliably in a headless browser.
+- ~~Whether draw.io's embed mode exports `xmlpng` reliably in a headless
+  browser.~~ It does not: diagrams.net refuses headless browsers (HTTP 403). The
+  draw.io desktop CLI is used instead.
 - Whether Mermaid can report the built-in wiki's renderable subset precisely
   enough for a useful warning.

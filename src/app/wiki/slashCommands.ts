@@ -83,6 +83,72 @@ const BASE_COMMANDS: readonly SlashCommand[] = [
     insertText: ":::query-table ${1:query-id}\n:::",
     asSnippet: true,
   },
+  {
+    label: "Query chart (shows a table in the built-in wiki)",
+    detail: "Chart an Azure Boards query here; the built-in wiki shows the query's table instead",
+    keywords: "board query work items pie bar chart graph fallback",
+    // The options live in a comment directly above the table: the built-in
+    // wiki hides the comment and renders the table (queryFallbackMarker.ts).
+    insertText:
+      "<!-- powerwiki: chart type=${2:pie} groupBy=${3:System.State} -->\n:::query-table ${1:query-id}\n:::",
+    asSnippet: true,
+  },
+  {
+    label: "Work item tree from a tree query (shows a tree grid in the built-in wiki)",
+    detail:
+      "Draw a saved tree query as a tree; the built-in wiki shows it as a tree grid. Create the query in Boards (Queries, New query, Tree of work items) and paste its id",
+    keywords: "board work items hierarchy parent child epic feature backlog diagram tree query fallback",
+    insertText: "<!-- powerwiki: tree -->\n:::query-table ${1:tree-query-id}\n:::",
+    asSnippet: true,
+  },
+  {
+    label: "Insert dashboard",
+    detail:
+      "A grid of PowerWiki widgets, ending at the end comment; the built-in wiki shows the widgets' query tables and links",
+    keywords: "dashboard grid tiles widgets board overview kpi",
+    // Every widget is a comment above content the built-in wiki can read
+    // (dashboardPlugin.ts, queryFallbackMarker.ts).
+    insertText:
+      "<!-- powerwiki: dashboard columns=${1:3} -->\n" +
+      '<!-- powerwiki: tile title="${2:Open bugs}" warn=${3:5} alert=${4:10} -->\n' +
+      ":::query-table ${5:query-id}\n:::\n\n" +
+      "${6:Notes for the team become a text tile.}\n\n" +
+      "<!-- powerwiki: chart type=pie groupBy=System.State span=2 -->\n" +
+      ":::query-table ${5:query-id}\n:::\n" +
+      "<!-- powerwiki: end dashboard -->",
+    asSnippet: true,
+  },
+  {
+    label: "Query tile (shows a table in the built-in wiki)",
+    detail: "The number of work items a saved query returns, coloured at warn and alert thresholds; the built-in wiki shows the table",
+    keywords: "board query count number kpi tile dashboard widget fallback",
+    insertText:
+      '<!-- powerwiki: tile title="${2:Title}" warn=${3:5} alert=${4:10} -->\n:::query-table ${1:query-id}\n:::',
+    asSnippet: true,
+  },
+  {
+    label: "Pull requests (shows a link in the built-in wiki)",
+    detail: "A repository's pull requests; the built-in wiki shows the link to its pull requests page",
+    keywords: "git repos repository pull requests pr review dashboard widget fallback",
+    insertText:
+      '<!-- powerwiki: pullrequests repo="${1:Repository}" status=${2:active} top=${3:10} -->\n' +
+      "[Pull requests in ${1:Repository}](${4:https://dev.azure.com/organization/project/_git/repository/pullrequests})",
+    asSnippet: true,
+  },
+  {
+    label: "Query chart (PowerWiki only)",
+    detail: "Chart an Azure Boards query; the built-in wiki shows the directive as text",
+    keywords: "board query work items pie bar chart graph",
+    insertText: "::: query-chart ${1:query-id} type=${2:pie} groupBy=${3:System.State} :::",
+    asSnippet: true,
+  },
+  {
+    label: "Work item tree (PowerWiki only)",
+    detail: "Draw a work item and its children as a live diagram; the built-in wiki shows the directive as text",
+    keywords: "board work items hierarchy parent child epic feature backlog diagram",
+    insertText: "::: workitem-tree ${1:work-item-id} depth=${2:2} :::",
+    asSnippet: true,
+  },
 ];
 
 const MERMAID_COMMANDS: readonly SlashCommand[] = MERMAID_SNIPPETS.map((snippet) => ({

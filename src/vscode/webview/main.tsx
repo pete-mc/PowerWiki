@@ -105,6 +105,9 @@ function ScreenReporter() {
         .filter(Boolean);
 
       const contentImages = [...(content?.querySelectorAll("img") ?? [])];
+      const taskItems = [
+        ...(content?.querySelectorAll<HTMLInputElement>(".markdown-preview input.task-list-item-checkbox") ?? [])
+      ];
       const payload = {
         editing: Boolean(document.querySelector(".wiki-editor-shell")),
         headings,
@@ -124,7 +127,9 @@ function ScreenReporter() {
           enrichedWorkItems: document.querySelectorAll(".powerwiki-work-item-title").length,
           inertMentions: document.querySelectorAll(".powerwiki-mention-unresolved").length,
           images: contentImages.length,
-          loadedImages: contentImages.filter((image) => image.complete && image.naturalWidth > 0).length
+          loadedImages: contentImages.filter((image) => image.complete && image.naturalWidth > 0).length,
+          taskItems: taskItems.length,
+          interactiveTaskItems: taskItems.filter((checkbox) => !checkbox.disabled).length
         }
       };
 
@@ -137,7 +142,14 @@ function ScreenReporter() {
 
     report();
     const observer = new MutationObserver(report);
-    observer.observe(shell, { childList: true, subtree: true, characterData: true });
+    observer.observe(shell, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      // A task checkbox becomes clickable by losing `disabled`, with no other change.
+      attributes: true,
+      attributeFilter: ["disabled"]
+    });
 
     // An image finishes decoding *after* the DOM stops changing, so a mutation
     // observer alone would report every image as not-yet-loaded, forever.

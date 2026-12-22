@@ -1,7 +1,13 @@
 import {
+  CommentExpandOptions,
+  CommentReactionType,
   CommentSortOrder,
+  CommentState,
   type Comment as ApiComment,
-  type CommentCreateParameters
+  type CommentReaction as ApiCommentReaction,
+  type CommentCreateParameters,
+  type CommentList,
+  type CommentUpdateParameters
 } from "azure-devops-extension-api/Comments";
 import { getClient } from "azure-devops-extension-api/Common";
 import {
@@ -21,8 +27,18 @@ import {
   type WikiV2
 } from "azure-devops-extension-api/Wiki";
 
-import type { WikiComment, WikiPageChange, WikiPageMeta, WikiPageRevision } from "./WikiComment";
+import type {
+  WikiComment,
+  WikiCommentReaction,
+  WikiCommentReactions,
+  WikiCommentReactionType,
+  WikiCommentState,
+  WikiPageChange,
+  WikiPageMeta,
+  WikiPageRevision
+} from "./WikiComment";
 import { wikiAttachmentPath } from "./attachmentPath";
+import { isAzureDevOpsVersionConflict, PageVersionConflictError } from "./pageVersionConflict";
 import {
   alreadyVisited,
   findRenameHop,
@@ -169,21 +185,31 @@ class WikiJsonClient extends WikiRestClient {
       customHeaders["If-Match"] = page.version;
     }
 
-    const response = await this.beginRequest<Response>({
-      apiVersion: "5.2-preview.1",
-      customHeaders,
-      method: "PUT",
-      returnRawResponse: true,
-      routeTemplate: "{project}/_apis/wiki/wikis/{wikiIdentifier}/pages/{*path}",
-      routeValues: { project, wikiIdentifier },
-      queryParams: {
-        path: page.path,
-        ...versionQuery(branch),
-      },
-      body: {
-        content: page.content,
-      },
-    });
+    let response: Response;
+    try {
+      response = await this.beginRequest<Response>({
+        apiVersion: "5.2-preview.1",
+        customHeaders,
+        method: "PUT",
+        returnRawResponse: true,
+        routeTemplate: "{project}/_apis/wiki/wikis/{wikiIdentifier}/pages/{*path}",
+        routeValues: { project, wikiIdentifier },
+        queryParams: {
+          path: page.path,
+          ...versionQuery(branch),
+        },
+        body: {
+          content: page.content,
+        },
+      });
+    } catch (error: unknown) {
+      // A stale If-Match: someone saved first (in PowerWiki or the built-in
+      // wiki). Typed so the editor can merge rather than just fail.
+      if (page.version && isAzureDevOpsVersionConflict(error)) {
+        throw new PageVersionConflictError(page.path);
+      }
+      throw error;
+    }
     // The pages PUT endpoint returns the WikiPage object directly as the body;
     // the new version comes back in the ETag response header (the {page, eTag}
     // WikiPageResponse wrapper is only synthesised by the SDK's own clients).
@@ -305,21 +331,74 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
   /** Each wiki's page branch, keyed by wiki id and name (either identifies it). */
   private readonly wikiBranches = new Map<string, Promise<WikiBranch | undefined>>();
 
+  /** Each repository's clone URL, asked for at most once per session. */
+  private readonly cloneUrls = new Map<string, Promise<string | undefined>>();
+  /** A wiki list requested before the app asked for it (see prefetchWikis). */
+  private prefetchedWikis?: Promise<WikiSummary[]>;
+  /** The wiki list request in flight, which will name every wiki's branch. */
+  private wikiListInFlight?: Promise<unknown>;
+
   public constructor(private readonly projectName: string) {}
 
-  public async getRepositoryCloneUrl(repositoryId: string): Promise<string | undefined> {
-    try {
-      const repository = await this.gitClient.getRepository(repositoryId, this.projectName);
-      return repository.remoteUrl ?? undefined;
-    } catch {
-      // Reading the repository needs `vso.code`, which an organization may not
-      // have consented to. Returning undefined hides the clone action rather
-      // than offering one that cannot work.
-      return undefined;
+  public getRepositoryCloneUrl(repositoryId: string): Promise<string | undefined> {
+    let url = this.cloneUrls.get(repositoryId);
+    if (!url) {
+      url = this.gitClient.getRepository(repositoryId, this.projectName).then(
+        (repository) => repository.remoteUrl ?? undefined,
+        // Reading the repository needs `vso.code`, which an organization may
+        // not have consented to. Returning undefined hides the clone action
+        // rather than offering one that cannot work.
+        () => undefined
+      );
+      this.cloneUrls.set(repositoryId, url);
     }
+    return url;
   }
 
-  public async getWikis(): Promise<WikiSummary[]> {
+  /**
+   * Starts loading the wiki list before the app asks for it, so the request
+   * overlaps the host's own start-up (the navigation service, the first
+   * render). The next getWikis call takes this request over; later calls ask
+   * again.
+   */
+  public prefetchWikis(): void {
+    const wikis = this.loadWikis();
+    // Whoever takes the request over sees a failure; nobody else has to.
+    wikis.catch(() => undefined);
+    this.prefetchedWikis = wikis;
+  }
+
+  /**
+   * The project's wikis. `repositoryRemoteUrl` is left out, because it is a
+   * request of its own per repository and nothing needs it before the first
+   * page is on screen; `repositoryRemoteUrlDeferred` says so, and
+   * getRepositoryCloneUrl answers it when it is needed.
+   */
+  public getWikis(): Promise<WikiSummary[]> {
+    const prefetched = this.prefetchedWikis;
+    if (prefetched) {
+      this.prefetchedWikis = undefined;
+      return prefetched;
+    }
+    return this.loadWikis();
+  }
+
+  private loadWikis(): Promise<WikiSummary[]> {
+    const request = this.requestWikis();
+    // Settles once requestWikis has recorded every wiki's branch, or failed.
+    const inFlight: Promise<unknown> = request.then(
+      () => undefined,
+      () => undefined
+    ).then(() => {
+      if (this.wikiListInFlight === inFlight) {
+        this.wikiListInFlight = undefined;
+      }
+    });
+    this.wikiListInFlight = inFlight;
+    return request;
+  }
+
+  private async requestWikis(): Promise<WikiSummary[]> {
     const wikis = await this.wikiClient.getAllWikis(this.projectName);
     for (const wiki of wikis) {
       const branch = Promise.resolve(wikiBranch(wiki));
@@ -327,17 +406,14 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
       this.wikiBranches.set(wiki.name, branch);
     }
 
-    return Promise.all(wikis.map(async (wiki) => {
-      const repositoryId = wiki.repositoryId ?? (wiki as WikiWithRepositoryFallback).repository?.id ?? wiki.id;
-      return {
-        id: wiki.id,
-        mappedPath: normalizeMappedPath(wiki.mappedPath),
-        name: wiki.name,
-        repositoryId,
-        repositoryRemoteUrl: await this.getRepositoryCloneUrl(repositoryId),
-        remoteUrl: wiki.remoteUrl,
-        version: wiki.versions?.[0]?.version,
-      };
+    return wikis.map((wiki) => ({
+      id: wiki.id,
+      mappedPath: normalizeMappedPath(wiki.mappedPath),
+      name: wiki.name,
+      repositoryId: wiki.repositoryId ?? (wiki as WikiWithRepositoryFallback).repository?.id ?? wiki.id,
+      repositoryRemoteUrlDeferred: true,
+      remoteUrl: wiki.remoteUrl,
+      version: wiki.versions?.[0]?.version,
     }));
   }
 
@@ -441,12 +517,39 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
    * from the wiki itself. A failed read is not cached, so the next call retries.
    */
   private branchOf(wikiId: string): Promise<WikiBranch | undefined> {
-    let branch = this.wikiBranches.get(wikiId);
-    if (!branch) {
-      branch = this.wikiClient.getWiki(this.projectName, wikiId).then(wikiBranch);
-      branch.catch(() => this.wikiBranches.delete(wikiId));
-      this.wikiBranches.set(wikiId, branch);
+    const known = this.wikiBranches.get(wikiId);
+    if (known) {
+      return known;
     }
+    // A page asked for before the wiki list has answered: the app opens a
+    // wiki from the list kept from the last visit (AB#1983) while the fresh
+    // list is still on its way. That list was asked for first and names every
+    // wiki's branch, so wait for it rather than send a request of our own.
+    const inFlight = this.wikiListInFlight;
+    if (inFlight) {
+      return inFlight.then(() => this.wikiBranches.get(wikiId) ?? this.readBranch(wikiId));
+    }
+    return this.readBranch(wikiId);
+  }
+
+  private readBranch(wikiId: string): Promise<WikiBranch | undefined> {
+    const known = this.wikiBranches.get(wikiId);
+    if (known) {
+      return known;
+    }
+    // The SDK's order is (wiki, project). Until AB#1983 this ran only for a
+    // wiki the list had not named, so the swapped order went unnoticed; with a
+    // kept wiki list every first page came here, asked for a project named
+    // after the wiki, and failed with VS800075.
+    const branch = this.wikiClient.getWiki(wikiId, this.projectName).then(wikiBranch);
+    // Forget a failed read so the next call retries - but only if it is still
+    // the entry: the wiki list may have filled in the real branch meanwhile.
+    branch.catch(() => {
+      if (this.wikiBranches.get(wikiId) === branch) {
+        this.wikiBranches.delete(wikiId);
+      }
+    });
+    this.wikiBranches.set(wikiId, branch);
     return branch;
   }
 
@@ -712,27 +815,72 @@ export class AzureDevOpsWikiRepositoryClient implements WikiRepositoryClient {
   }
 
   public async listComments(wikiId: string, pageId: number): Promise<WikiComment[]> {
-    const result = await this.wikiClient.listComments(
-      this.projectName,
-      wikiId,
-      pageId,
-      undefined,
-      undefined,
-      true,
-      undefined,
-      CommentSortOrder.Asc
-    );
-    return (result.comments ?? [])
-      .filter((comment) => !comment.isDeleted)
-      .map((comment) => toWikiComment(comment));
+    const list = (expand?: CommentExpandOptions) =>
+      this.wikiClient.listComments(
+        this.projectName,
+        wikiId,
+        pageId,
+        undefined,
+        undefined,
+        true,
+        expand,
+        CommentSortOrder.Asc
+      );
+    // Replies come back nested under their parent with `Children`, and like
+    // and heart counts with `Reactions` (AB#1981). Should a server refuse an
+    // expand, step down: replies without reactions, then the plain list, which
+    // still has every top-level comment.
+    let result: CommentList | undefined;
+    for (const expand of [
+      CommentExpandOptions.Children | CommentExpandOptions.Reactions,
+      CommentExpandOptions.Children,
+    ]) {
+      try {
+        result = await list(expand);
+        break;
+      } catch {
+        // Try the next, smaller expand.
+      }
+    }
+    result ??= await list();
+    return flattenComments(result.comments ?? []);
   }
 
-  public async addComment(wikiId: string, pageId: number, text: string): Promise<WikiComment> {
+  public async addComment(wikiId: string, pageId: number, text: string, parentId?: number): Promise<WikiComment> {
     // The generated SDK type requires parentId, but Azure DevOps rejects
     // parentId:0 for new top-level page comments.
-    const request = { text } as CommentCreateParameters;
+    const request = (parentId ? { parentId, text } : { text }) as CommentCreateParameters;
     const created = await this.wikiClient.addComment(request, this.projectName, wikiId, pageId);
     return toWikiComment(created);
+  }
+
+  public async setCommentState(
+    wikiId: string,
+    pageId: number,
+    comment: WikiComment,
+    state: WikiCommentState
+  ): Promise<WikiComment> {
+    // The text goes back unchanged: the update contract carries both, and an
+    // omitted text must not be read as "clear it".
+    const request: CommentUpdateParameters = { state: toApiCommentState(state), text: comment.text };
+    const updated = await this.wikiClient.updateComment(request, this.projectName, wikiId, pageId, comment.id);
+    return toWikiComment(updated);
+  }
+
+  public async setCommentReaction(
+    wikiId: string,
+    pageId: number,
+    commentId: number,
+    type: WikiCommentReactionType,
+    engaged: boolean
+  ): Promise<WikiCommentReaction> {
+    // `.../comments/{id}/reactions/{type}`: PUT adds, DELETE removes, both
+    // under vso.wiki_write. Each answers with the reaction's new count.
+    const apiType = type === "heart" ? CommentReactionType.Heart : CommentReactionType.Like;
+    const reaction = engaged
+      ? await this.wikiClient.addCommentReaction(this.projectName, wikiId, pageId, commentId, apiType)
+      : await this.wikiClient.deleteCommentReaction(this.projectName, wikiId, pageId, commentId, apiType);
+    return { count: Math.max(0, Number(reaction?.count) || 0), mine: reaction?.isCurrentUserEngaged ?? engaged };
   }
 }
 
@@ -754,13 +902,84 @@ function gitItemPathCandidates(gitItemPath: string): string[] {
 
 function toWikiComment(comment: ApiComment): WikiComment {
   return {
+    authorId: comment.createdBy?.id || undefined,
     authorImageUrl: comment.createdBy?.imageUrl,
     authorName: comment.createdBy?.displayName,
     createdDate: comment.createdDate ? new Date(comment.createdDate).toISOString() : undefined,
     id: comment.id,
-    parentId: comment.parentId,
+    parentId: comment.parentId || undefined,
+    state: fromApiCommentState(comment.state),
     text: comment.text,
+    ...(comment.reactions?.length ? { reactions: toWikiReactions(comment.reactions) } : {}),
   };
+}
+
+/** Like and heart from a comment's reactions; the other kinds are not shown. */
+export function toWikiReactions(reactions: readonly ApiCommentReaction[]): WikiCommentReactions {
+  const result: Partial<Record<WikiCommentReactionType, WikiCommentReaction>> = {};
+  for (const reaction of reactions) {
+    const type = fromApiReactionType(reaction?.type);
+    const count = Number(reaction?.count) || 0;
+    if (type && count > 0) {
+      result[type] = { count, mine: Boolean(reaction.isCurrentUserEngaged) };
+    }
+  }
+  return result;
+}
+
+function fromApiReactionType(type: CommentReactionType | string | undefined): WikiCommentReactionType | undefined {
+  // Like the comment state, the REST payload may spell the enum as a string.
+  switch (typeof type === "string" ? type.toLowerCase() : type) {
+    case CommentReactionType.Like:
+    case "like":
+      return "like";
+    case CommentReactionType.Heart:
+    case "heart":
+      return "heart";
+    default:
+      return undefined;
+  }
+}
+
+/** Top-level comments and their nested replies, as one list without duplicates. */
+export function flattenComments(comments: readonly ApiComment[]): WikiComment[] {
+  const seen = new Set<number>();
+  const flat: WikiComment[] = [];
+  const visit = (comment: ApiComment) => {
+    if (!comment || seen.has(comment.id)) {
+      return;
+    }
+    seen.add(comment.id);
+    if (!comment.isDeleted) {
+      flat.push(toWikiComment(comment));
+    }
+    for (const reply of comment.replies?.comments ?? []) {
+      visit(reply);
+    }
+  };
+  comments.forEach(visit);
+  return flat;
+}
+
+function fromApiCommentState(state: CommentState | string | undefined): WikiCommentState | undefined {
+  // The REST payload spells the enum as a string; the SDK types it as a number.
+  switch (typeof state === "string" ? state.toLowerCase() : state) {
+    case CommentState.Active:
+    case "active":
+      return "active";
+    case CommentState.Resolved:
+    case "resolved":
+      return "resolved";
+    case CommentState.Closed:
+    case "closed":
+      return "closed";
+    default:
+      return undefined;
+  }
+}
+
+function toApiCommentState(state: WikiCommentState): CommentState {
+  return state === "resolved" ? CommentState.Resolved : state === "closed" ? CommentState.Closed : CommentState.Active;
 }
 
 function normalizeMappedPath(mappedPath: string | undefined): string {

@@ -21,7 +21,10 @@ export type HostMethod =
   | "alert"
   | "openPage"
   | "openExternal"
-  | "saveFile";
+  | "saveFile"
+  // Per-person documents (Recent, Favourites), kept in the workspace's state.
+  | "userDataRead"
+  | "userDataWrite";
 
 export interface RpcRequest {
   readonly type: "request";
@@ -39,6 +42,12 @@ export interface RpcResponse {
   readonly id: number;
   readonly value?: unknown;
   readonly error?: string;
+  /**
+   * The error's `name`, so a typed error the UI branches on (a save that lost
+   * a race is a `PageVersionConflictError`) is still recognisable after
+   * crossing as JSON, which keeps only the message otherwise.
+   */
+  readonly errorName?: string;
 }
 
 /** Everything the webview needs before it can render. */
@@ -123,6 +132,13 @@ export interface StateMessage {
      * an image to silently fail — counting them is the only way to notice.
      */
     readonly loadedImages: number;
+    /** Task list checkboxes in the page body. */
+    readonly taskItems: number;
+    /**
+     * Of those, how many can be ticked. Off a clone pages are saved to disk, so
+     * outside the editor this should equal `taskItems`; while editing, zero.
+     */
+    readonly interactiveTaskItems: number;
   };
 }
 
