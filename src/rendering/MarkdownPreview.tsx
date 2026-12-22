@@ -16,6 +16,7 @@ import { renderMath } from "./mathRender";
 import { ZoomPanOverlay } from "./ZoomPanOverlay";
 import { addMermaidToolbars, downloadMermaidSvg, keepDiagramsReadable } from "./mermaidTools";
 import { renderMermaidDiagrams } from "./renderMermaidDiagrams";
+import { sectionEditLineFromEvent, syncSectionEditButtons } from "./sectionEditButtons";
 import type { QueryChartData } from "./queryChart";
 import { enrichQueryCharts, type QueryChartLoader } from "./queryChartRender";
 import type { WorkItemTreeData } from "./workItemTree";
@@ -171,6 +172,15 @@ interface MarkdownPreviewProps {
    * link, or - when omitted - an ordinary link. See `linkEmbedsPlugin`.
    */
   readonly linkEmbeds?: LinkEmbedMode;
+  /**
+   * Puts a small edit button on the headings whose 1-based source lines are
+   * listed, which opens that section on its own (AB#1982). When omitted, no
+   * heading has one.
+   */
+  readonly sectionEditing?: {
+    readonly lines: ReadonlySet<number>;
+    readonly onEdit: (line: number) => void;
+  };
 }
 
 const TOSP_PLACEHOLDER_SELECTOR = `[${TOSP_PLACEHOLDER_ATTR}="${TOSP_PLACEHOLDER_VALUE}"]`;
@@ -338,7 +348,8 @@ export function MarkdownPreview({
   onHeadingLinkActivated,
   onEditDiagram,
   onToggleTask,
-  linkEmbeds
+  linkEmbeds,
+  sectionEditing
 }: MarkdownPreviewProps) {
   const previewRef = useRef<HTMLDivElement>(null);
   const narrow = useLayoutMode() === "narrow";
@@ -347,6 +358,9 @@ export function MarkdownPreview({
   const taskSaveInFlightRef = useRef(false);
   const onToggleTaskRef = useRef(onToggleTask);
   onToggleTaskRef.current = onToggleTask;
+  const onEditSectionRef = useRef(sectionEditing?.onEdit);
+  onEditSectionRef.current = sectionEditing?.onEdit;
+  const sectionLines = sectionEditing?.lines;
   const queryCacheRef = useRef(new Map<string, QueryTableResult>());
   const queryErrorCacheRef = useRef(new Map<string, string>());
   const queryInFlightRef = useRef(new Set<string>());
@@ -513,12 +527,13 @@ export function MarkdownPreview({
     }
     setTaskCheckboxesInteractive(container, Boolean(onToggleTask) && !taskSaveInFlightRef.current);
     rewriteHeadingLinks(container, buildHeadingUrl);
+    syncSectionEditButtons(container, sectionLines);
     if (currentPath) {
       rewritePageLinks(container, currentPath, buildPageLinkUrl);
     }
     void highlightCodeBlocks(container);
     void renderMath(container);
-  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadPullRequests, onLoadQueryChart, onLoadQueryCount, onLoadQueryTable, onLoadQueryTree, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, subPages, narrow]);
+  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadPullRequests, onLoadQueryChart, onLoadQueryCount, onLoadQueryTable, onLoadQueryTree, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, sectionLines, subPages, narrow]);
 
   // Release the attachment object URLs this preview created when it unmounts.
   useEffect(() => {
@@ -690,6 +705,14 @@ export function MarkdownPreview({
       setLightboxSrc(image.currentSrc || image.src);
       const source = image.getAttribute(ATTACHMENT_SOURCE_ATTR) ?? "";
       setLightboxDiagram(onEditDiagram && isDrawioPath(source) ? source : undefined);
+      return;
+    }
+
+    // A heading's "edit this section" button, before the permalink beside it.
+    const sectionLine = sectionEditLineFromEvent(event.target);
+    if (sectionLine !== undefined) {
+      event.preventDefault();
+      onEditSectionRef.current?.(sectionLine);
       return;
     }
 

@@ -88,12 +88,17 @@ export class FakeWikiRepositoryClient implements WikiRepositoryClient {
     return comment;
   }
 
+  /** Every attachment uploaded so far, newest last: what the e2e suite checks an upload against. */
+  public readonly uploadedAttachments: { readonly name: string; readonly bytes: number }[] = [];
+
   async createAttachment(
     _wikiId: string,
     name: string,
-    _base64Content: string
+    base64Content: string
   ): Promise<WikiAttachment> {
     await this.tick();
+    const padding = base64Content.endsWith("==") ? 2 : base64Content.endsWith("=") ? 1 : 0;
+    this.uploadedAttachments.push({ name, bytes: (base64Content.length * 3) / 4 - padding });
     // The upload is accepted and referenced so the editor's insert-markdown path
     // is exercised, but the bytes are dropped: resolving an attachment back to an
     // image goes through the host, so an uploaded image renders broken here. That

@@ -70,7 +70,8 @@ const searchTransport = createFakeWikiSearchTransport(SANDBOX_PAGES, {
   saveAsSomeoneElse: (path: string, content: string) => wikiClient.saveAsSomeoneElse(path, content),
   commentAsSomeoneElse: (path: string, text: string, parentId?: number) =>
     wikiClient.commentAsSomeoneElse(path, text, parentId),
-  pageContent: async (path: string) => (await wikiClient.getPage("sandbox-wiki", path)).content
+  pageContent: async (path: string) => (await wikiClient.getPage("sandbox-wiki", path)).content,
+  uploadedAttachments: () => [...wikiClient.uploadedAttachments]
 };
 
 // Mirrors what SDK.getWebContext()/getUser() would return in a real hub. The
