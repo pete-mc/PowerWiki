@@ -17,6 +17,7 @@ import type { WikiSummary } from "../wiki/WikiPage";
 import type { WikiRepositoryClient } from "../wiki/WikiRepositoryClient";
 import { searchWiki, type SearchTransport, type WikiSearchOutcome } from "../wiki/wikiSearch";
 import { FakePullRequests, FakeWorkItems } from "./fakeBoards";
+import { sandboxUserData } from "./sandboxUserData";
 
 export interface SandboxHostOptions {
   /** `?fakeBoards=1`: answer query tables, tiles and pull requests from fixed fake data (fakeBoards.ts). */
@@ -26,6 +27,7 @@ export interface SandboxHostOptions {
 
 export class SandboxWikiHost implements WikiHost {
   public readonly dialogs = browserDialogs;
+  public readonly userData = sandboxUserData;
 
   public readonly capabilities: WikiHostCapabilities;
   public readonly workItems?: WorkItemProvider;

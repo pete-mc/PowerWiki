@@ -12,6 +12,7 @@ import {
 } from "azure-devops-extension-api/WorkItemTracking";
 
 import { resolveWithinTimeout } from "../app/wiki/hostServiceTimeout";
+import { azureDevOpsUserData } from "./azureDevOpsUserData";
 import { browserDialogs, downloadInBrowser } from "./browserDialogs";
 import { buildHubPageUrl, HUB_ROUTE_PARAM } from "../app/wiki/wikiHeadingLink";
 import { AzureDevOpsIdentityClient } from "../identity/AzureDevOpsIdentityClient";
@@ -158,6 +159,7 @@ export class AzureDevOpsWikiHost implements WikiHost {
   public readonly capabilities: WikiHostCapabilities;
   public readonly context: WikiHostContext;
   public readonly dialogs = browserDialogs;
+  public readonly userData = azureDevOpsUserData;
   public readonly follow: FollowProvider;
   public readonly identity: IdentityProvider;
   public readonly wikiClient: WikiRepositoryClient;

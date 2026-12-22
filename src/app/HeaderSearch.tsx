@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { CloseIcon, SearchIcon } from "./wiki/WikiPageIcons";
 
@@ -10,15 +10,28 @@ interface HeaderSearchProps {
    * takes width from the page title. For narrow windows.
    */
   readonly compact: boolean;
+  /**
+   * On a phone the bottom bar's Search button opens the field (AB#1979), so the
+   * header has no search icon of its own: the overlay's open state is then
+   * owned by whoever renders the button, and focus goes back to it on close.
+   */
+  readonly opener?: {
+    readonly expanded: boolean;
+    readonly onExpandedChange: (expanded: boolean) => void;
+    readonly buttonRef: RefObject<HTMLButtonElement | null>;
+  };
 }
 
 /**
  * "Search all pages" in the header. Results render in the content area, so the
  * query is owned above and handed in; this only decides how the field looks.
  */
-export function HeaderSearch({ compact, onQueryChange, query }: HeaderSearchProps) {
-  const [expanded, setExpanded] = useState(false);
-  const toggleRef = useRef<HTMLButtonElement>(null);
+export function HeaderSearch({ compact, onQueryChange, opener, query }: HeaderSearchProps) {
+  const [ownExpanded, setOwnExpanded] = useState(false);
+  const ownToggleRef = useRef<HTMLButtonElement>(null);
+  const expanded = opener ? opener.expanded : ownExpanded;
+  const setExpanded = opener ? opener.onExpandedChange : setOwnExpanded;
+  const toggleRef = opener ? opener.buttonRef : ownToggleRef;
   const overlayRef = useRef<HTMLDivElement>(null);
   const previousQuery = useRef(query);
 
@@ -30,7 +43,7 @@ export function HeaderSearch({ compact, onQueryChange, query }: HeaderSearchProp
     if (compact && expanded && had && !query && !overlayRef.current?.contains(document.activeElement)) {
       setExpanded(false);
     }
-  }, [compact, expanded, query]);
+  }, [compact, expanded, query, setExpanded]);
 
   const collapse = () => {
     onQueryChange("");
@@ -76,6 +89,7 @@ export function HeaderSearch({ compact, onQueryChange, query }: HeaderSearchProp
 
   return (
     <>
+      {opener ? null : (
       <button
         aria-expanded={expanded}
         aria-label="Search all pages"
@@ -86,6 +100,7 @@ export function HeaderSearch({ compact, onQueryChange, query }: HeaderSearchProp
       >
         <SearchIcon />
       </button>
+      )}
       {expanded ? (
         <div className="powerwiki-header-search-overlay" ref={overlayRef} role="search">
           <div className="powerwiki-header-search">{input}</div>

@@ -538,12 +538,24 @@ in a narrow VS Code panel:
   the page.
 - **Medium (760–1099 px):** the comments drawer opens over the page instead of
   squeezing it. The tree stays beside the page and can be collapsed; PowerWiki
-  remembers that choice in the browser, like the tree's width.
-- **Narrow (under 760 px):** one column. The menu button at the start of the
-  title row opens the page tree as a drawer (choosing a page, Escape or a tap
-  outside closes it); search is an icon that opens a field over the header;
-  comments open as a full-width sheet. Wide tables, code blocks, query tables
-  and diagrams scroll inside themselves rather than scrolling the page sideways.
+  remembers that choice in the browser, like the tree's width. A breadcrumb
+  above the title shows where the page sits; tap a step to open it.
+- **Narrow (under 760 px):** one column, with a bar along the bottom within
+  reach of a thumb: **Pages**, **Search**, **Comments** (where the host has
+  comments) and **Edit**. The bar slides away while you scroll down and comes
+  back when you scroll up. **Pages** opens a sheet with a box to find a page by
+  name (and to pass the name to a full-text search), your **Favourites** and
+  **Recent** pages, and the whole tree. Add or remove a favourite from the page
+  menu (**⋮**). A long breadcrumb shortens to "… / parent / page"; tap **…** for
+  the rest. Comments open as a full-width sheet. Wide tables, code blocks, query
+  tables and diagrams scroll inside themselves rather than scrolling the page
+  sideways.
+
+Favourites and Recent (the last 12 pages) are yours alone, kept per wiki: in
+Azure DevOps in its extension data service, as user-scoped documents (no extra
+permission is needed, and nothing is written to the wiki); in VS Code in the
+workspace's state. A page deleted or renamed outside PowerWiki drops out of
+both lists the next time the wiki's page list loads.
 
 The PowerWiki version is shown at the foot of the page menu (**⋮**).
 

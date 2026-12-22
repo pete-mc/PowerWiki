@@ -2976,7 +2976,8 @@ try {
 
   // Responsive layout (AB#1977): in a phone-sized and a tablet-sized window the
   // extension frame must not scroll sideways, the search must not sit on the
-  // title, and at phone size the page tree is a drawer that opens and navigates.
+  // title, and at phone size the pages are a sheet from the bottom bar (AB#1979)
+  // that opens and navigates.
   // Measured inside the real frame, whose width Azure DevOps' own navigation
   // decides - the sandbox cannot show that. A temporary page with a wide table,
   // a long code line and a diagram goes in and out through the REST API.
@@ -3053,18 +3054,18 @@ try {
           if (size.phone) {
             check(measured.layout === "narrow", `${label}: the phone layout is in use`);
             check(measured.content >= 300, `${label}: the page is ${Math.round(measured.content)}px wide`);
-            await frame.click(".powerwiki-nav-toggle");
-            await frame.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 15000 });
-            await sleep(400); // let the drawer finish sliding in before the screenshot
+            await frame.click(".powerwiki-bottom-bar .powerwiki-bar-pages");
+            await frame.waitForSelector(".powerwiki-pages-sheet.open", { timeout: 15000 });
+            await sleep(400); // let the sheet finish rising before the screenshot
             await page.screenshot({ path: path.join(ARTIFACTS_DIR, "25-responsive-390-tree.png") });
-            await frame.locator(".powerwiki-nav.drawer .wiki-page-tree-link", { hasText: "Home" }).first().click();
+            await frame.locator(".powerwiki-pages-sheet .wiki-page-tree-link", { hasText: "Home" }).first().click();
             await waitForPageTitle(frame, "Home", 60000);
             const closed = await frame
-              // A closed drawer is hidden (slid away, inert), never "visible".
-              .waitForSelector(".powerwiki-nav.drawer:not(.open)", { state: "attached", timeout: 15000 })
+              // A closed sheet is hidden (slid away, inert), never "visible".
+              .waitForSelector(".powerwiki-pages-sheet:not(.open)", { state: "attached", timeout: 15000 })
               .then(() => true)
               .catch(() => false);
-            check(closed, `${label}: the tree drawer navigated to Home and closed`);
+            check(closed, `${label}: the Pages sheet navigated to Home and closed`);
           }
         }
       }
@@ -3090,7 +3091,7 @@ try {
   // with a mobile user agent and touch, at a Pixel 7's 412x839. A mobile user
   // agent changes what Azure DevOps serves (its compact header, no left nav),
   // which the window-size checks above cannot show. Then: the narrow layout, no
-  // sideways scroll, the page drawer and the search icon, and landscape. Time to
+  // sideways scroll, the Pages sheet and Search on the bottom bar (AB#1979), and landscape. Time to
   // the first readable text is logged, not checked.
   //
   // Limits, measured in docs/azure-devops-constraints.md: the size is set as a
@@ -3163,26 +3164,26 @@ try {
       );
       await page.screenshot({ path: path.join(ARTIFACTS_DIR, "26-phone-home.png") });
 
-      // The drawer opens and a tree link navigates (and closes it).
-      await frame.click(".powerwiki-nav-toggle");
-      await frame.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 15000 });
+      // The bottom bar's Pages opens the sheet, and a tree link navigates (and closes it).
+      await frame.click(".powerwiki-bottom-bar .powerwiki-bar-pages");
+      await frame.waitForSelector(".powerwiki-pages-sheet.open", { timeout: 15000 });
       const treeLink = frame
-        .locator(".powerwiki-nav.drawer .wiki-page-tree-link")
+        .locator(".powerwiki-pages-sheet .wiki-page-tree-link")
         .filter({ hasNotText: /^\s*Home\s*$/ })
         .first();
       const linkName = ((await treeLink.textContent()) ?? "").trim();
       await treeLink.click();
       await waitForPageTitle(frame, linkName, 60000);
       const drawerClosed = await frame
-        .waitForSelector(".powerwiki-nav.drawer:not(.open)", { state: "attached", timeout: 15000 })
+        .waitForSelector(".powerwiki-pages-sheet:not(.open)", { state: "attached", timeout: 15000 })
         .then(() => true)
         .catch(() => false);
-      check(drawerClosed, `${label}: the drawer opened, "${linkName}" navigated, and the drawer closed`);
+      check(drawerClosed, `${label}: the Pages sheet opened, "${linkName}" navigated, and the sheet closed`);
 
-      // The search icon opens a field over the header, and a title match there
-      // navigates (page titles are matched in the app, so no search index is
-      // needed).
-      await frame.click(".powerwiki-header-search-toggle");
+      // Search on the bottom bar opens a field over the header, and a title
+      // match there navigates (page titles are matched in the app, so no
+      // search index is needed).
+      await frame.click(".powerwiki-bottom-bar .powerwiki-bar-search");
       const searchField = frame.locator(".powerwiki-header .powerwiki-header-search-input");
       await searchField.waitFor({ state: "visible", timeout: 10000 });
       await searchField.fill("Home");
@@ -3191,7 +3192,7 @@ try {
         .first()
         .click({ timeout: 30000 });
       await waitForPageTitle(frame, "Home", 60000);
-      check(true, `${label}: the search icon opened the search, and a result opened Home`);
+      check(true, `${label}: Search on the bottom bar opened the search, and a result opened Home`);
 
       // Landscape: the same phone turned sideways.
       await page.setViewportSize({ width: phone.height, height: phone.width });
@@ -3226,6 +3227,188 @@ try {
       await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
       await page.goto("about:blank").catch(() => {});
       frame = await returnHome(page, frame);
+    }
+  }
+
+  // Phone navigation (AB#1979), at a phone-sized window: the bottom bar, the
+  // breadcrumb (and Back after it), the Pages sheet navigating, and a favourite
+  // that survives a reload, stored per person by Azure DevOps' extension data
+  // service. Two temporary pages (a parent and a child) go in and out through
+  // the REST API; the favourite is removed through the menu, and the Recent
+  // entries go when the pages do (they are pruned once the page list loads),
+  // which the last step checks.
+  {
+    const api = authenticatedRequestContext.request;
+    const parentName = `PW-Smoke-PhoneNav-${Date.now()}`;
+    const parentPath = `/${parentName}`;
+    const childName = "Phone nav child";
+    const childPath = `${parentPath}/${childName}`;
+    const label = "phone navigation 390px";
+    const created = [];
+    let pagesUrl;
+    let favourited = false;
+    const openPagesSheet = async () => {
+      await frame.click(".powerwiki-bottom-bar .powerwiki-bar-pages");
+      await frame.waitForSelector(".powerwiki-pages-sheet.open", { timeout: 15000 });
+      await sleep(400); // let the sheet finish rising
+    };
+    const sheetClosed = () =>
+      frame
+        // A closed sheet is hidden (slid away, inert), never "visible".
+        .waitForSelector(".powerwiki-pages-sheet:not(.open)", { state: "attached", timeout: 15000 })
+        .then(() => true)
+        .catch(() => false);
+    const reloadAt = async (hash, title) => {
+      await page.goto("about:blank");
+      frame = await openWikiPage(page, hash);
+      await waitForPageTitle(frame, title, 90000);
+    };
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      for (const [pagePath, content] of [
+        [parentPath, `# ${parentName}\n\nA temporary parent page for the phone navigation check.\n`],
+        [childPath, "# Phone nav child\n\nA temporary child page for the phone navigation check.\n"],
+      ]) {
+        const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(pagePath)}&api-version=7.1`, {
+          headers: { "Content-Type": "application/json" },
+          data: { content },
+        });
+        check(put.ok(), `${label}: created ${pagePath} (${put.status()})`);
+        if (!put.ok()) {
+          throw new Error(`could not create ${pagePath}`);
+        }
+        created.push(pagePath);
+      }
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await reloadAt(`#${childPath}`, childName);
+
+      // The bar, in place of the header's ☰ and search icon.
+      const bar = await frame.evaluate(() => ({
+        labels: [...document.querySelectorAll(".powerwiki-bottom-bar button")].map((button) =>
+          (button.textContent ?? "").replace(/\d+/g, "").trim()
+        ),
+        smallest: Math.min(
+          ...[...document.querySelectorAll(".powerwiki-bottom-bar button")].map((button) => {
+            const box = button.getBoundingClientRect();
+            return Math.min(box.width, box.height);
+          })
+        ),
+        headerButtons: document.querySelectorAll(".powerwiki-nav-toggle, .powerwiki-header-search-toggle").length,
+        header: document.querySelector(".powerwiki-header")?.getBoundingClientRect().height ?? 0,
+      }));
+      check(
+        bar.labels.join(" · ") === "Pages · Search · Comments · Edit",
+        `${label}: the bottom bar offers ${bar.labels.join(" · ") || "nothing"}`
+      );
+      check(bar.smallest >= 44, `${label}: every bar button is at least 44px (smallest ${Math.round(bar.smallest)}px)`);
+      check(bar.headerButtons === 0, `${label}: the header has no ☰ or search icon of its own`);
+      check(bar.header <= 100, `${label}: the header is ${Math.round(bar.header)}px tall`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "27-phone-nav-bar.png") });
+
+      // The breadcrumb opens the parent, and Back returns to the child.
+      const crumbs = (await frame.locator(".powerwiki-header .powerwiki-breadcrumb li").allInnerTexts()).map((text) =>
+        text.trim()
+      );
+      check(
+        crumbs.join(" / ") === `${parentName} / ${childName}`,
+        `${label}: the breadcrumb reads "${crumbs.join(" / ")}"`
+      );
+      await frame.locator(".powerwiki-header .powerwiki-breadcrumb-link", { hasText: parentName }).click();
+      await waitForPageTitle(frame, parentName, 60000);
+      check(true, `${label}: the breadcrumb opened the parent page`);
+      await page.goBack();
+      const backToChild = await waitForPageTitle(frame, childName, 30000).then(
+        () => true,
+        () => false
+      );
+      check(backToChild, `${label}: Back after the breadcrumb returns to the child page`);
+
+      // The Pages sheet: find the parent by name and open it.
+      await openPagesSheet();
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "27-phone-nav-sheet.png") });
+      await frame.locator('.powerwiki-pages-sheet input[aria-label="Filter pages by name"]').fill(parentName);
+      await frame.locator(".powerwiki-pages-sheet .wiki-page-tree-link", { hasText: parentName }).first().click();
+      await waitForPageTitle(frame, parentName, 60000);
+      check(await sheetClosed(), `${label}: the Pages sheet found "${parentName}" by name, opened it, and closed`);
+
+      // A favourite, added from the ⋮ menu, is still there after a reload.
+      await frame.click(".powerwiki-header-menu-button");
+      await frame.getByRole("menuitem", { name: "Add to favourites" }).click();
+      favourited = true;
+      await sleep(4000); // the write waits 1.5s, then goes to the extension data service
+      await reloadAt("#/Home", "Home");
+      await openPagesSheet();
+      const favourite = frame.locator(".powerwiki-bookmarks-favourites .powerwiki-sheet-link", { hasText: parentName });
+      const kept = await favourite
+        .waitFor({ timeout: 30000 })
+        .then(() => true)
+        .catch(() => false);
+      check(kept, `${label}: the favourite "${parentName}" survived a reload`);
+      const recent = await frame.locator(".powerwiki-bookmarks-recent .powerwiki-sheet-link-title").allInnerTexts();
+      check(recent.includes(childName), `${label}: Recent lists the child page (${recent.join(", ")})`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "27-phone-nav-favourite.png") });
+      if (kept) {
+        await favourite.click();
+        await waitForPageTitle(frame, parentName, 60000);
+        check(await sheetClosed(), `${label}: the favourite opened its page`);
+      }
+    } catch (error) {
+      check(false, `phone navigation failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "27-phone-nav-error.png") }).catch(() => {});
+    } finally {
+      // Take the favourite away the way a person would.
+      if (favourited) {
+        try {
+          frame = await openWikiPage(page, `#${parentPath}`);
+          await waitForPageTitle(frame, parentName, 60000);
+          await frame.click(".powerwiki-header-menu-button");
+          await frame.getByRole("menuitem", { name: "Remove from favourites" }).click();
+          await sleep(4000); // the write waits 1.5s, then goes to the extension data service
+          check(true, `${label}: removed the favourite`);
+        } catch (error) {
+          check(false, `${label}: could not remove the favourite "${parentName}" (${error.message})`);
+        }
+      }
+      await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
+      frame = await returnHome(page, frame);
+      for (const pagePath of [...created].reverse()) {
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(pagePath)}&api-version=7.1`);
+          check(removed.ok(), `${label}: deleted ${pagePath} (${removed.status()})`);
+        } catch (error) {
+          check(false, `${label}: could not delete ${pagePath} (${error.message})`);
+        }
+      }
+      // The deleted pages leave Recent once the page list has loaded again.
+      if (created.length > 0) {
+        try {
+          await page.setViewportSize({ width: 390, height: 844 });
+          await reloadAt("#/Home", "Home");
+          await openPagesSheet();
+          const pruned = await frame
+            .waitForFunction(
+              (name) =>
+                ![...document.querySelectorAll(".powerwiki-pages-sheet .powerwiki-sheet-link")].some((link) =>
+                  (link.textContent ?? "").includes(name)
+                ),
+              parentName,
+              { timeout: 30000 }
+            )
+            .then(() => true)
+            .catch(() => false);
+          check(pruned, `${label}: the deleted pages left Recent and Favourites`);
+          await page.keyboard.press("Escape");
+        } catch (error) {
+          check(false, `${label}: could not confirm Recent was cleaned up (${error.message})`);
+        } finally {
+          await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {});
+          await page.goto("about:blank").catch(() => {});
+          frame = await returnHome(page, frame);
+        }
+      }
     }
   }
 

@@ -21,7 +21,10 @@ export type HostMethod =
   | "alert"
   | "openPage"
   | "openExternal"
-  | "saveFile";
+  | "saveFile"
+  // Per-person documents (Recent, Favourites), kept in the workspace's state.
+  | "userDataRead"
+  | "userDataWrite";
 
 export interface RpcRequest {
   readonly type: "request";

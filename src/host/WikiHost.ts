@@ -279,6 +279,23 @@ export interface IdentityProvider {
   searchIdentities(query: string): Promise<readonly MentionIdentity[]>;
 }
 
+/**
+ * Small JSON documents kept for the signed-in person alone - their Recent pages
+ * and Favourites (AB#1979). Not wiki content, so never in the repository.
+ *
+ * Each host keeps them where it keeps a person's settings: the hub in the
+ * Azure DevOps extension data service, user-scoped (no extra scope); VS Code in
+ * the workspace's own state; the sandbox in localStorage.
+ *
+ * `key` is short and made of letters, digits and hyphens. `read` resolves
+ * undefined for a document never written; a failure rejects, and callers carry
+ * on without the data rather than blocking the page.
+ */
+export interface UserDataStore {
+  read(key: string): Promise<unknown>;
+  write(key: string, value: unknown): Promise<void>;
+}
+
 export interface WikiHost {
   readonly context: WikiHostContext;
   readonly capabilities: WikiHostCapabilities;
@@ -308,6 +325,8 @@ export interface WikiHost {
   readonly linkedPages?: LinkedPagesProvider;
   /** Absent where the host has no chrome of its own to hide. */
   readonly fullScreen?: FullScreenProvider;
+  /** Per-person documents (Recent, Favourites). Absent: the lists are simply not offered. */
+  readonly userData?: UserDataStore;
 
   /** Resolves once the host's route service is ready, or undefined if it has none. */
   getNavigation(): Promise<WikiHostNavigation | undefined>;

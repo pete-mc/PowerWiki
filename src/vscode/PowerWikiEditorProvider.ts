@@ -289,6 +289,17 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
         return undefined;
       }
 
+      // Recent and Favourites. Workspace state, not global: a wiki id is only
+      // meaningful within the workspace that holds the clone.
+      case "userDataRead": {
+        return this.context.workspaceState.get<unknown>(userDataKey(String(request.args[0])));
+      }
+
+      case "userDataWrite": {
+        await this.context.workspaceState.update(userDataKey(String(request.args[0])), request.args[1]);
+        return undefined;
+      }
+
       default:
         throw new Error(`Unknown method: ${String(request.method)}`);
     }
@@ -347,6 +358,10 @@ export class PowerWikiEditorProvider implements vscode.CustomTextEditorProvider 
 }
 
 /** Where the save dialog starts: beside the wiki, which is where exports belong. */
+function userDataKey(key: string): string {
+  return `powerwiki.userData.${key}`;
+}
+
 function defaultSaveFolder(wikiId: string): vscode.Uri {
   const [firstFolder] = vscode.workspace.workspaceFolders ?? [];
   return vscode.Uri.file(path.dirname(wikiId)) ?? firstFolder?.uri;

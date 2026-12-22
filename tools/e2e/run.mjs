@@ -93,15 +93,16 @@ async function main() {
     await runSuite(page);
     await runResponsiveSuite(page);
     await runDashboardSuite(context);
+    await runPhoneNavigationSuite(page);
 
     // Reloads the sandbox, slowly. On the Azure DevOps hub the header (and the
     // drawer's button) is ready seconds before the first page; a drawer opened
     // in that gap closed itself when the page landed.
-    await test("at 390px a drawer opened while the first page loads stays open when it lands", async () => {
+    await test("at 390px a Pages sheet opened while the first page loads stays open when it lands", async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       try {
         await page.goto(`${BASE}/dist/sandbox.html?latency=600#/Guides`, { waitUntil: "domcontentloaded" });
-        const toggle = page.locator(".powerwiki-nav-toggle");
+        const toggle = page.locator(".powerwiki-bottom-bar .powerwiki-bar-pages");
         await toggle.waitFor({ timeout: 30_000 });
         await toggle.click();
         await page.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 10_000 });
@@ -952,7 +953,11 @@ async function runResponsiveSuite(page) {
         await assertLayoutSound(page, viewport);
         await page.screenshot({ path: path.join(ARTIFACTS, `responsive-${viewport.width}.png`) });
 
-        await page.locator('[aria-label="Show comments"]').first().click();
+        // On a phone the Comments button is on the bottom bar, not the byline.
+        await (viewport.layout === "narrow"
+          ? page.locator(".powerwiki-bottom-bar .powerwiki-bar-comments")
+          : page.locator('[aria-label="Show comments"]').first()
+        ).click();
         const sidecar = page.locator(".powerwiki-comments");
         await sidecar.waitFor({ timeout: 10_000 });
         const sidecarBox = await sidecar.boundingBox();
@@ -987,14 +992,14 @@ async function runResponsiveSuite(page) {
       await page.waitForSelector('.powerwiki-shell[data-layout="narrow"]', { timeout: 10_000 });
       assert((await page.locator(".powerwiki-comments").count()) === 1, "narrowing the window closed the comments sheet");
       await page.locator(".powerwiki-comments .powerwiki-sidecar-close").click();
-      await page.locator('[aria-label="Show comments"]').first().click();
+      await page.locator(".powerwiki-bottom-bar .powerwiki-bar-comments").click();
       await page.locator(".powerwiki-comments").waitFor({ timeout: 10_000 });
       try {
-        // The sheet covers the header, so the page changes the way the hub
-        // changes it under the sheet (a route from outside): the drawer's
-        // button is pressed programmatically, then a page picked in the drawer,
-        // which lies above the sheet.
-        await page.locator(".powerwiki-nav-toggle").dispatchEvent("click");
+        // The comments sheet covers the bottom bar, so the page changes the way
+        // the hub changes it under the sheet (a route from outside): the bar's
+        // Pages button is pressed programmatically, then a page picked in the
+        // Pages sheet, which lies above the comments sheet.
+        await page.locator(".powerwiki-bottom-bar .powerwiki-bar-pages").dispatchEvent("click");
         await page.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 10_000 });
         await openPage(page, "Markdown-reference", "/Guides/Markdown-reference");
         await page.locator(".powerwiki-comments").waitFor({ state: "detached", timeout: 10_000 });
@@ -1008,18 +1013,19 @@ async function runResponsiveSuite(page) {
       }
     });
 
-    await test("at 390px the page tree is a drawer: it opens, navigates, and closes on Escape", async () => {
+    await test("at 390px the pages are a sheet from the bottom bar: it opens, navigates, and closes on Escape", async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForSelector('.powerwiki-shell[data-layout="narrow"]', { timeout: 10_000 });
-      const toggle = page.locator(".powerwiki-nav-toggle");
-      assert((await toggle.getAttribute("aria-expanded")) === "false", "the drawer starts open");
+      const toggle = page.locator(".powerwiki-bottom-bar .powerwiki-bar-pages");
+      assert((await toggle.getAttribute("aria-expanded")) === "false", "the sheet starts open");
 
       await toggle.click();
       await page.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 10_000 });
       assert((await toggle.getAttribute("aria-expanded")) === "true", "aria-expanded did not follow");
       await page.waitForTimeout(300);
       const drawerBox = await page.locator(".powerwiki-nav.drawer").boundingBox();
-      assert(drawerBox.x >= 0 && drawerBox.x + drawerBox.width <= 390, `the drawer is off screen: ${JSON.stringify(drawerBox)}`);
+      assert(drawerBox.x >= 0 && drawerBox.x + drawerBox.width <= 390, `the sheet is off screen: ${JSON.stringify(drawerBox)}`);
+      assert(Math.round(drawerBox.y + drawerBox.height) === 844, `the sheet does not rise from the bottom: ${JSON.stringify(drawerBox)}`);
       await page.screenshot({ path: path.join(ARTIFACTS, "responsive-390-tree.png") });
 
       await page.keyboard.press("Escape");
@@ -1042,8 +1048,9 @@ async function runResponsiveSuite(page) {
       await openPageAnyLayout(page, "Home", "/Home");
     });
 
-    await test("at 390px search is an icon that opens a field over the header", async () => {
-      await page.locator(".powerwiki-header-search-toggle").click();
+    await test("at 390px Search on the bottom bar opens a field over the header", async () => {
+      assert((await page.locator(".powerwiki-header-search-toggle").count()) === 0, "the header still has its own search icon");
+      await page.locator(".powerwiki-bottom-bar .powerwiki-bar-search").click();
       const input = page.locator(".powerwiki-header-search-overlay input");
       await input.waitFor({ timeout: 10_000 });
       await input.fill("mermaid");
@@ -1155,8 +1162,246 @@ async function runDashboardSuite(context) {
   }
 }
 
+/**
+ * AB#1979: finding and moving between pages one-handed in the narrow layout.
+ * The bottom bar (Pages, Search, Comments, Edit), the Pages sheet (find by
+ * name, Favourites, Recent, the tree), the breadcrumb above the title, and the
+ * bar getting out of the way on scroll, in light and dark. Reloads the
+ * sandbox (a favourite must survive one), so it runs after the suites that
+ * depend on the in-memory wiki, and puts the viewport back however it ends.
+ */
+async function runPhoneNavigationSuite(page) {
+  const bar = page.locator(".powerwiki-bottom-bar");
+  const sheet = page.locator(".powerwiki-pages-sheet");
+  const openSheet = async () => {
+    await bar.locator(".powerwiki-bar-pages").click();
+    await page.waitForSelector(".powerwiki-pages-sheet.open", { timeout: 10_000 });
+    await page.waitForTimeout(250);
+  };
+  const clearBookmarks = () =>
+    page.evaluate(() => {
+      for (const key of Object.keys(window.localStorage)) {
+        if (key.startsWith("powerwiki-sandbox:user-data:")) {
+          window.localStorage.removeItem(key);
+        }
+      }
+    });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await page.waitForSelector('.powerwiki-shell[data-layout="narrow"]', { timeout: 10_000 });
+    await clearBookmarks();
+
+    await test("at 390px the bottom bar has Pages, Search, Comments and Edit, each a 44px target", async () => {
+      await openPageAnyLayout(page, "Markdown-reference", "/Guides/Markdown-reference");
+      const labels = (await bar.locator("button").allInnerTexts()).map((text) => text.trim().split("\n")[0]);
+      assert(
+        JSON.stringify(labels) === JSON.stringify(["Pages", "Search", "Comments", "Edit"]),
+        `the bar offers ${labels.join(" · ")}`
+      );
+      for (const box of await bar.locator("button").evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect().toJSON())
+      )) {
+        assert(box.width >= 44 && box.height >= 44, `a bar button is ${box.width}x${box.height}`);
+      }
+      const barBox = await bar.boundingBox();
+      assert(Math.round(barBox.y + barBox.height) === 844 && Math.round(barBox.width) === 390, `the bar is not along the bottom: ${JSON.stringify(barBox)}`);
+      const header = await page.locator(".powerwiki-header").boundingBox();
+      assert(header.height <= 100, `the header is ${header.height}px tall`);
+      // The page is padded so its end scrolls clear of the bar.
+      const content = page.locator(".powerwiki-content");
+      await content.evaluate((element) => (element.scrollTop = element.scrollHeight));
+      await page.waitForTimeout(300);
+      const lastBottom = await content.evaluate((element) => {
+        const blocks = element.querySelectorAll(".markdown-preview > *");
+        return blocks[blocks.length - 1].getBoundingClientRect().bottom;
+      });
+      const barTop = (await bar.boundingBox()).y;
+      assert(lastBottom <= barTop, `the end of the page (${lastBottom}px) is under the bar (${barTop}px)`);
+      await assertNoSidewaysScroll(page);
+      await content.evaluate((element) => (element.scrollTop = 0));
+      await page.screenshot({ path: path.join(ARTIFACTS, "phone-nav-bar.png") });
+    });
+
+    await test("at 390px the bar hides on scroll down and comes back on scroll up", async () => {
+      const content = page.locator(".powerwiki-content");
+      await content.evaluate((element) => (element.scrollTop = 0));
+      await page.waitForTimeout(200);
+      assert((await bar.getAttribute("data-hidden")) === null, "the bar starts hidden");
+      for (const top of [120, 300, 500]) {
+        await content.evaluate((element, value) => (element.scrollTop = value), top);
+        await page.waitForTimeout(80);
+      }
+      await page.waitForTimeout(300);
+      assert((await bar.getAttribute("data-hidden")) === "true", "scrolling down left the bar showing");
+      const hiddenBox = await bar.boundingBox();
+      assert(hiddenBox.y >= 844, `the hidden bar is still on screen at y=${hiddenBox.y}`);
+      await page.screenshot({ path: path.join(ARTIFACTS, "phone-nav-bar-hidden.png") });
+      await content.evaluate((element) => (element.scrollTop = 420));
+      await page.waitForTimeout(300);
+      assert((await bar.getAttribute("data-hidden")) === null, "scrolling up did not bring the bar back");
+      await content.evaluate((element) => (element.scrollTop = 0));
+    });
+
+    await test("at 390px the Pages sheet finds a page by name and opens it", async () => {
+      await openSheet();
+      const box = await sheet.boundingBox();
+      assert(box.x === 0 && Math.round(box.width) === 390, `the sheet is ${JSON.stringify(box)}`);
+      await assertNoSidewaysScroll(page);
+      await page.screenshot({ path: path.join(ARTIFACTS, "phone-nav-sheet.png") });
+      await sheet.locator('input[aria-label="Filter pages by name"]').fill("diagr");
+      await sheet.locator(".powerwiki-sheet-search-all", { hasText: "diagr" }).waitFor({ timeout: 10_000 });
+      await sheet.locator(".wiki-page-tree-link", { hasText: "Diagrams" }).first().click();
+      await page.waitForSelector(".powerwiki-pages-sheet:not(.open)", { state: "attached", timeout: 10_000 });
+      await page.waitForFunction(
+        () => document.querySelector(".powerwiki-content")?.getAttribute("data-powerwiki-page-path") === "/Guides/Diagrams",
+        undefined,
+        { timeout: 20_000 }
+      );
+    });
+
+    await test("at 390px the Pages sheet lists Recent pages and opens one", async () => {
+      await openSheet();
+      // The filter typed last time is still there; clear it to see the lists.
+      const filter = sheet.locator('input[aria-label="Filter pages by name"]');
+      if (await filter.inputValue()) {
+        await sheet.locator('[aria-label="Clear filter"]').click();
+      }
+      const recent = sheet.locator(".powerwiki-bookmarks-recent .powerwiki-sheet-link");
+      await recent.first().waitFor({ timeout: 10_000 });
+      const titles = await recent.locator(".powerwiki-sheet-link-title").allInnerTexts();
+      assert(titles[0] === "Markdown-reference", `Recent is ${titles.join(", ")}`);
+      assert(!titles.includes("Diagrams"), "Recent offers the page already on screen");
+      await recent.first().click();
+      await page.waitForSelector(".powerwiki-pages-sheet:not(.open)", { state: "attached", timeout: 10_000 });
+      await page.waitForFunction(
+        () => document.querySelector(".powerwiki-content")?.getAttribute("data-powerwiki-page-path") === "/Guides/Markdown-reference",
+        undefined,
+        { timeout: 20_000 }
+      );
+    });
+
+    await test("at 390px a favourite added from the ⋮ menu is in the sheet and survives a reload", async () => {
+      await clickMenuItem(page, "Add to favourites");
+      await openSheet();
+      const favourite = sheet.locator(".powerwiki-bookmarks-favourites .powerwiki-sheet-link", { hasText: "Markdown-reference" });
+      await favourite.waitFor({ timeout: 10_000 });
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".powerwiki-pages-sheet:not(.open)", { state: "attached", timeout: 10_000 });
+      // A change is written after a short pause (usePageBookmarks).
+      await page.waitForTimeout(2_000);
+
+      await page.goto(`${BASE}/dist/sandbox.html?latency=42#/Home`, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector(".markdown-preview", { timeout: 30_000 });
+      await openSheet();
+      await favourite.waitFor({ timeout: 10_000 });
+      await favourite.click();
+      await page.waitForFunction(
+        () => document.querySelector(".powerwiki-content")?.getAttribute("data-powerwiki-page-path") === "/Guides/Markdown-reference",
+        undefined,
+        { timeout: 20_000 }
+      );
+      await openHeaderMenu(page);
+      const labels = await page.locator('[role="menu"] [role="menuitem"]').allInnerTexts();
+      assert(labels.some((label) => label.includes("Remove from favourites")), `the menu offers ${labels.join(" | ")}`);
+      await closeHeaderMenu(page);
+    });
+
+    // The sandbox has no host route service and does not follow its own hash
+    // back, so Back itself is checked on the canary (tools/pw/verify.mjs); here
+    // the crumb must write the route the way the tree does, as a new entry.
+    await test("at 390px the breadcrumb opens the page above as a new history entry", async () => {
+      const crumb = page.locator(".powerwiki-header .powerwiki-breadcrumb");
+      await crumb.waitFor({ timeout: 10_000 });
+      // The separators are drawn by CSS, so read the steps.
+      const trail = (await crumb.locator("li").allInnerTexts()).map((text) => text.trim()).join(" / ");
+      assert(trail === "Guides / Markdown-reference", `the breadcrumb reads "${trail}"`);
+      const entries = await page.evaluate(() => window.history.length);
+      await crumb.locator(".powerwiki-breadcrumb-link", { hasText: "Guides" }).click();
+      await page.waitForFunction(
+        () => document.querySelector(".powerwiki-content")?.getAttribute("data-powerwiki-page-path") === "/Guides",
+        undefined,
+        { timeout: 20_000 }
+      );
+      const route = await page.evaluate(() => [decodeURIComponent(window.location.hash), window.history.length]);
+      assert(route[0] === "#/Guides", `the route is ${route[0]}`);
+      assert(route[1] > entries, "opening a page from the breadcrumb replaced the history entry");
+      // A top-level page has no trail.
+      assert((await crumb.count()) === 0, "a top-level page shows a breadcrumb");
+    });
+
+    await test("at 390px the sheet hands a name to full-text search", async () => {
+      await openSheet();
+      await sheet.locator('input[aria-label="Filter pages by name"]').fill("mermaid");
+      await sheet.locator(".powerwiki-sheet-search-all").click();
+      const input = page.locator(".powerwiki-header-search-overlay input");
+      await input.waitFor({ timeout: 10_000 });
+      assert((await input.inputValue()) === "mermaid", "the query did not carry over");
+      await page.waitForSelector(".powerwiki-search-results, .powerwiki-search-note", { timeout: 15_000 });
+      await assertNoSidewaysScroll(page);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".powerwiki-header-search-overlay", { state: "detached", timeout: 10_000 });
+      await openSheet();
+      await sheet.locator('[aria-label="Clear filter"]').click();
+      await page.keyboard.press("Escape");
+    });
+
+    // The sandbox has no theme switcher; set the variables Azure DevOps injects
+    // and announce the change the way it does.
+    await test("at 390px the bar and the sheet follow a dark theme", async () => {
+      const setTheme = (dark) =>
+        page.evaluate((isDark) => {
+          const style = document.documentElement.style;
+          for (const [name, value] of Object.entries({
+            "--background-color": "rgb(30, 30, 30)",
+            "--callout-background-color": "rgb(37, 37, 38)",
+            "--text-primary-color": "rgb(240, 240, 240)",
+            "--text-secondary-color": "rgb(200, 200, 200)",
+          })) {
+            if (isDark) {
+              style.setProperty(name, value);
+            } else {
+              style.removeProperty(name);
+            }
+          }
+          document.body.style.background = isDark ? "rgb(30, 30, 30)" : "";
+          window.dispatchEvent(new Event("themeChanged"));
+        }, dark);
+      try {
+        await setTheme(true);
+        await page.waitForTimeout(300);
+        const barColours = await bar.evaluate((element) => [
+          getComputedStyle(element).backgroundColor,
+          getComputedStyle(element.querySelector("button")).color,
+        ]);
+        assert(barColours[0] === "rgb(37, 37, 38)", `the dark bar is ${barColours[0]}`);
+        assert(barColours[1] === "rgb(200, 200, 200)", `the dark bar's labels are ${barColours[1]}`);
+        await page.screenshot({ path: path.join(ARTIFACTS, "phone-nav-bar-dark.png") });
+        await openSheet();
+        const sheetBackground = await sheet.evaluate((element) => getComputedStyle(element).backgroundColor);
+        assert(sheetBackground === "rgb(37, 37, 38)", `the dark sheet is ${sheetBackground}`);
+        await page.screenshot({ path: path.join(ARTIFACTS, "phone-nav-sheet-dark.png") });
+        await page.keyboard.press("Escape");
+      } finally {
+        await setTheme(false);
+      }
+    });
+
+    await test("the wide layout has no bottom bar and no breadcrumb", async () => {
+      await page.setViewportSize({ width: 1400, height: 900 });
+      await page.waitForSelector('.powerwiki-shell[data-layout="wide"]', { timeout: 10_000 });
+      assert((await bar.count()) === 0, "the bottom bar shows when wide");
+      assert((await page.locator(".powerwiki-breadcrumb").count()) === 0, "the breadcrumb shows when wide");
+      assert((await page.locator(".powerwiki-pages-sheet").count()) === 0, "the tree is a sheet when wide");
+    });
+  } finally {
+    await clearBookmarks().catch(() => {});
+    await page.setViewportSize({ width: 1400, height: 900 });
+  }
+}
+
 async function openPageAnyLayout(page, label, expectedPath) {
-  const toggle = page.locator(".powerwiki-nav-toggle");
+  const toggle = page.locator(".powerwiki-bottom-bar .powerwiki-bar-pages");
   if (await toggle.count()) {
     await toggle.click();
     await page.waitForSelector(".powerwiki-nav.drawer.open", { timeout: 10_000 });
@@ -1180,12 +1425,18 @@ async function assertLayoutSound(page, viewport) {
   const header = await page.locator(".powerwiki-header").boundingBox();
   assert(header.height <= viewport.maxHeader, `the header is ${header.height}px tall (limit ${viewport.maxHeader})`);
 
+  if (viewport.layout === "narrow") {
+    // The header has no search of its own on a phone: it is on the bottom bar.
+    assert((await page.locator(".powerwiki-bottom-bar .powerwiki-bar-search").count()) === 1, "the bottom bar has no Search");
+    assert((await page.locator(".powerwiki-nav-toggle, .powerwiki-header-search-toggle").count()) === 0, "the header kept its ☰ or search icon");
+  }
   const title = await page.locator(".powerwiki-header-title h1").boundingBox();
-  const search = await page
+  const search = viewport.layout === "narrow" ? undefined : await page
     .locator(".powerwiki-header-search, .powerwiki-header-search-toggle")
     .first()
     .boundingBox();
   const overlaps =
+    search &&
     title.x < search.x + search.width &&
     search.x < title.x + title.width &&
     title.y < search.y + search.height &&
@@ -1275,7 +1526,8 @@ async function openHeaderMenu(page) {
 
 /** The menu closes on a pointerdown outside it, which is how a user dismisses it. */
 async function closeHeaderMenu(page) {
-  await page.locator(".powerwiki-header-title").click({ position: { x: 5, y: 5 } });
+  // The title, not the corner of its box, where a breadcrumb may be.
+  await page.locator(".powerwiki-header-title h1").click({ position: { x: 5, y: 5 } });
   await page.waitForSelector('[role="menu"]', { state: "detached", timeout: 10_000 });
 }
 

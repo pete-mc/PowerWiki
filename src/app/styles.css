@@ -5013,3 +5013,354 @@ button.wiki-move-option:hover {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 35%) minmax(0, 1fr);
 }
+
+/*
+ * Phone navigation (AB#1979): the breadcrumb above the title (narrow and
+ * medium), the bottom bar, and the Pages sheet. Colours come from the --pw-*
+ * tokens only, so light, dark and custom themes all follow.
+ */
+body {
+  --pw-bottom-bar-height: 56px;
+  /* A favourite's star: the warning hue reads on light and dark alike. */
+  --pw-favourite: var(--pw-warning);
+}
+
+.powerwiki-breadcrumb {
+  min-width: 0;
+}
+
+.powerwiki-breadcrumb ol {
+  color: var(--pw-text-secondary);
+  display: flex;
+  font-size: var(--pw-font-size-s);
+  line-height: 16px;
+  list-style: none;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.powerwiki-breadcrumb li {
+  align-items: center;
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* The page and its parent keep their room; the top of the trail gives way. */
+.powerwiki-breadcrumb li:nth-last-child(-n + 2) {
+  flex-shrink: 0.2;
+}
+
+.powerwiki-breadcrumb li + li::before {
+  content: "/";
+  flex: 0 0 auto;
+  padding: 0 4px;
+}
+
+.powerwiki-breadcrumb-link,
+.powerwiki-breadcrumb-more {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  /* A taller target than the text, without a taller header. */
+  margin: -4px 0;
+  overflow: hidden;
+  padding: 4px 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.powerwiki-breadcrumb-more {
+  flex: 0 0 auto;
+  padding: 4px 6px;
+}
+
+.powerwiki-breadcrumb-link:hover,
+.powerwiki-breadcrumb-more:hover {
+  color: var(--pw-accent);
+  text-decoration: underline;
+}
+
+.powerwiki-breadcrumb-link:focus-visible,
+.powerwiki-breadcrumb-more:focus-visible {
+  outline: 2px solid var(--pw-accent);
+  outline-offset: -2px;
+}
+
+.powerwiki-breadcrumb-current {
+  color: var(--pw-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* With a trail above it the title row tightens, so the header stays compact. */
+.powerwiki-shell[data-layout="medium"] .powerwiki-header:has(.powerwiki-breadcrumb) {
+  padding-bottom: 4px;
+  padding-top: 4px;
+}
+
+.powerwiki-shell[data-layout="medium"] .powerwiki-header:has(.powerwiki-breadcrumb) h1,
+.powerwiki-shell[data-layout="narrow"] .powerwiki-header:has(.powerwiki-breadcrumb) h1 {
+  line-height: 28px;
+}
+
+/* The bottom bar takes the header's buttons, so the header is smaller. */
+.powerwiki-shell[data-bottom-bar="true"] .powerwiki-header {
+  padding: 4px 8px;
+}
+
+.powerwiki-shell[data-bottom-bar="true"] .powerwiki-header-title:first-child {
+  padding-left: 8px;
+}
+
+.powerwiki-shell[data-bottom-bar="true"] .wiki-byline-comments {
+  min-height: 32px;
+}
+
+/* Nothing on the page ends up under the bar. */
+.powerwiki-shell[data-bottom-bar="true"] .powerwiki-content {
+  padding-bottom: calc(16px + var(--pw-bottom-bar-height) + env(safe-area-inset-bottom, 0px));
+}
+
+.powerwiki-bottom-bar {
+  background: var(--pw-surface);
+  border-top: 1px solid var(--pw-border);
+  bottom: 0;
+  box-sizing: border-box;
+  display: flex;
+  /* An absolute grid item's containing block is its grid area: span them all. */
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  left: 0;
+  padding: 0 4px env(safe-area-inset-bottom, 0px);
+  position: absolute;
+  right: 0;
+  transition: transform 0.18s ease;
+  z-index: 25;
+}
+
+/* A keyboard user tabbing to it brings it back; focus left there by a tap does not. */
+.powerwiki-bottom-bar[data-hidden="true"]:not(:has(:focus-visible)) {
+  transform: translateY(calc(100% + 1px));
+}
+
+.powerwiki-bottom-bar-button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--pw-text-secondary);
+  cursor: pointer;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  font: inherit;
+  font-size: 11px;
+  gap: 2px;
+  justify-content: center;
+  min-height: var(--pw-bottom-bar-height);
+  min-width: 44px;
+  padding: 4px 2px;
+  position: relative;
+}
+
+.powerwiki-bottom-bar-button svg {
+  height: 22px;
+  width: 22px;
+}
+
+.powerwiki-bottom-bar-button:hover {
+  background: var(--pw-hover);
+  color: var(--pw-text);
+}
+
+.powerwiki-bottom-bar-button[aria-expanded="true"],
+.powerwiki-bottom-bar-button[aria-pressed="true"] {
+  color: var(--pw-accent);
+}
+
+.powerwiki-bottom-bar-button:focus-visible {
+  outline: 2px solid var(--pw-accent);
+  outline-offset: -2px;
+}
+
+.powerwiki-bottom-bar-badge {
+  background: var(--pw-accent);
+  border-radius: 8px;
+  color: var(--pw-surface);
+  font-size: 10px;
+  font-weight: 600;
+  left: calc(50% + 6px);
+  line-height: 16px;
+  min-width: 16px;
+  padding: 0 4px;
+  position: absolute;
+  top: 4px;
+  box-sizing: border-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .powerwiki-bottom-bar {
+    transition: none;
+  }
+}
+
+/* The Pages sheet: the drawer, risen from the bottom instead of the side. */
+.powerwiki-nav.drawer.powerwiki-pages-sheet {
+  border-radius: 12px 12px 0 0;
+  border-right: 0;
+  height: calc(100% - 40px);
+  left: 0;
+  max-width: none;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  right: 0;
+  top: auto;
+  transform: translateY(105%);
+  width: auto;
+}
+
+.powerwiki-nav.drawer.powerwiki-pages-sheet.open {
+  transform: none;
+}
+
+.powerwiki-sheet-header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 6px 2px 16px;
+}
+
+.powerwiki-sheet-header h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.powerwiki-sheet-close {
+  height: 44px;
+  width: 44px;
+}
+
+.powerwiki-pages-sheet .powerwiki-nav-search {
+  padding: 4px 12px 8px;
+}
+
+.powerwiki-pages-sheet .powerwiki-nav-search-input {
+  font-size: 16px;
+  min-height: 44px;
+  padding: 4px 10px;
+}
+
+.powerwiki-pages-sheet .powerwiki-nav-search-clear {
+  height: 44px;
+  width: 44px;
+}
+
+.powerwiki-pages-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 8px;
+}
+
+/* In the sheet the tree is part of one scrolling list, not a pane of its own. */
+.powerwiki-pages-sheet-body .powerwiki-nav-tree {
+  flex: none;
+  margin: 0;
+  overflow: visible;
+  padding: 0;
+}
+
+.powerwiki-pages-sheet .wiki-selector {
+  margin: 0 4px 4px;
+}
+
+.powerwiki-bookmarks h2,
+.powerwiki-sheet-tree h2 {
+  color: var(--pw-text-secondary);
+  font-size: var(--pw-font-size-s);
+  font-weight: 600;
+  margin: 12px 8px 4px;
+}
+
+.powerwiki-bookmarks-empty {
+  color: var(--pw-text-secondary);
+  font-size: var(--pw-font-size-s);
+  margin: 0 8px 4px;
+}
+
+.powerwiki-page-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.powerwiki-sheet-link,
+.powerwiki-sheet-search-all {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  box-sizing: border-box;
+  color: var(--pw-text);
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 8px;
+  text-align: left;
+  width: 100%;
+}
+
+.powerwiki-sheet-search-all {
+  color: var(--pw-accent);
+  margin-top: 4px;
+}
+
+.powerwiki-sheet-link:hover,
+.powerwiki-sheet-search-all:hover {
+  background: var(--pw-hover);
+}
+
+.powerwiki-sheet-link[aria-current="page"] {
+  background: var(--pw-selected);
+}
+
+.powerwiki-sheet-link-icon {
+  flex: 0 0 auto;
+}
+
+.powerwiki-sheet-link-icon.filled {
+  color: var(--pw-favourite);
+  fill: currentColor;
+}
+
+.powerwiki-sheet-link-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.powerwiki-sheet-link-title,
+.powerwiki-sheet-link-where,
+.powerwiki-sheet-search-all span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.powerwiki-sheet-link-where {
+  color: var(--pw-text-secondary);
+  font-size: var(--pw-font-size-s);
+}
+
+.powerwiki-pages-sheet .wiki-page-tree-link {
+  min-height: 44px;
+}

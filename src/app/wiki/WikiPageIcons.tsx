@@ -149,3 +149,32 @@ export function SearchIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** A star: a favourite page. Filled by CSS (`fill: currentColor`) when it is one. */
+export function StarIcon({ className }: IconProps) {
+  return (
+    <svg {...ICON_PROPS} className={className}>
+      <path d="m8 1.9 1.85 3.85 4.2.55-3.07 2.9.78 4.17L8 11.35 4.24 13.37l.78-4.17L1.95 6.3l4.2-.55Z" />
+    </svg>
+  );
+}
+
+/** A pencil: edit the page. */
+export function EditIcon({ className }: IconProps) {
+  return (
+    <svg {...ICON_PROPS} className={className}>
+      <path d="M10.75 2.75 13.25 5.25 5.5 13H3v-2.5Z" />
+      <path d="m9.25 4.25 2.5 2.5" />
+    </svg>
+  );
+}
+
+/** A stack of pages: the Pages sheet on a phone. */
+export function PagesIcon({ className }: IconProps) {
+  return (
+    <svg {...ICON_PROPS} className={className}>
+      <path d="M5.5 1.75h4l3 3v7.5a.5.5 0 0 1-.5.5h-6.5a.5.5 0 0 1-.5-.5v-10a.5.5 0 0 1 .5-.5Z" />
+      <path d="M3 4.25v9.5a.5.5 0 0 0 .5.5H10" />
+    </svg>
+  );
+}
