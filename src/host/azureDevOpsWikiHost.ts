@@ -288,6 +288,11 @@ export class AzureDevOpsWikiHost implements WikiHost {
   public startLoading(): void {
     void this.getNavigation().catch(() => undefined);
     this.repositoryClient.prefetchWikis();
+    // Every REST call asks the host for an access token once the client knows
+    // where to send it, and on a throttled load the first answer took about
+    // 450 ms after the location lookup it follows (AB#1983). Asking now lets
+    // the host have one ready by then; the token itself is not kept here.
+    void SDK.getAccessToken().catch(() => undefined);
   }
 
   /**

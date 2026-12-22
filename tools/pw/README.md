@@ -55,6 +55,9 @@ defaults to the maintainer's org; override with environment variables:
 | `PW_EXTENSION` | `powerwiki` | Which published build to drive: `powerwiki-canary` for the pre-release canary |
 | `PW_PUBLISHER` | `dataversepowertools` | Publisher segment of the contribution id |
 | `PW_CHANNEL` | `chrome` | Browser to drive. Left unset it uses your system Chrome, falling back to Playwright's own build if there is none. Set `chromium` to require that build; any other value (`msedge`, ...) must be installed or the run fails. |
+| `PW_SPEED` | *(on)* | `0` skips the speed budget at the end of `pw:verify` (see "The speed budget" in `docs/testing-layers.md`) |
+| `PW_SPEED_RUNS` | `3` | Runs per page and kind for the speed budget; the median is judged |
+| `PW_SPEED_DEEP_PAGE` | *(deepest page, at most five levels)* | The deep page the speed budget times |
 
 ```powershell
 $env:PW_ORG="myorg"; $env:PW_PROJECT="myproject"; npm run pw:verify
