@@ -12,6 +12,7 @@
 //   * navigation is the editor: "set the hash" means "open that page's file"
 
 import type {
+  UserDataStore,
   WikiHost,
   WikiHostContext,
   WikiHostDialogs,
@@ -33,6 +34,12 @@ export class VsCodeWikiHost implements WikiHost {
   public readonly context: WikiHostContext;
   public readonly wikiClient: WikiRepositoryClient;
   public readonly dialogs: WikiHostDialogs;
+  /**
+   * Recent and Favourites, in the workspace's own state through the extension
+   * host. Not the webview's localStorage: a webview's origin is not stable
+   * across tabs and restarts, so what it stored there could quietly vanish.
+   */
+  public readonly userData: UserDataStore;
 
   private readonly navigation: VsCodeNavigation;
 
@@ -48,6 +55,11 @@ export class VsCodeWikiHost implements WikiHost {
       alert: (message) => bridge.call<void>("alert", message),
       confirm: (message) => bridge.call<boolean>("confirm", message),
       prompt: (message, defaultValue) => bridge.call<string | undefined>("prompt", message, defaultValue)
+    };
+
+    this.userData = {
+      read: (key) => bridge.call<unknown>("userDataRead", key),
+      write: (key, value) => bridge.call<void>("userDataWrite", key, value)
     };
   }
 

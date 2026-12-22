@@ -6,6 +6,8 @@ import { useThemeMode } from "../themeMode";
 import { useCloseOnPageChange } from "../layout/useCloseOnPageChange";
 import { useDrawerFocus } from "../layout/useDrawerFocus";
 import { useLayoutMode } from "../layout/layoutMode";
+import { PageBookmarkLists, PageLinkList } from "../navigation/PageBookmarkLists";
+import { usePageBookmarks } from "../navigation/usePageBookmarks";
 import { MarkdownPreview, type WikiSubPage } from "../../rendering/MarkdownPreview";
 import { setTaskListItemChecked } from "../../rendering/taskListPlugin";
 import type { PullRequestsSpec } from "../../rendering/pullRequests";
@@ -43,7 +45,7 @@ import { normalizeQueryTables } from "../../wiki/queryTableSyntax";
 import { PROJECT_TEMPLATE_WIKI_PATH } from "../../export/wordTemplate";
 import { joinRepositoryPath } from "../../wiki/repositoryItemPath";
 import { wikiAttachmentPath } from "../../wiki/attachmentPath";
-import { relativePathToPagePath } from "../../wiki/wikiPathEncoding";
+import { normalizePagePath as normalizeStoredPagePath, relativePathToPagePath } from "../../wiki/wikiPathEncoding";
 import { WikiAttachmentsDialog } from "./WikiAttachmentsDialog";
 import { WikiExportDialog } from "./WikiExportDialog";
 import { WikiLinkedPagesRail } from "./WikiLinkedPagesRail";
@@ -71,7 +73,7 @@ import { WikiSearchResults } from "./WikiSearchResults";
 import { WikiAiSetupPage } from "./aiSetup/WikiAiSetupPage";
 import { organizationUrl } from "./aiSetup/aiSetupContent";
 import { filterWikiPageTree } from "./wikiTreeFilter";
-import { CollapsePanelIcon, ExpandPanelIcon, PlusIcon } from "./WikiPageIcons";
+import { CloseIcon, CollapsePanelIcon, ExpandPanelIcon, PlusIcon, SearchIcon } from "./WikiPageIcons";
 import { WikiSelector } from "./WikiSelector";
 
 /** Stable empty result, so clearing between pages is not a new object each time. */
@@ -111,7 +113,22 @@ interface WikiBrowserProps {
    */
   readonly searchQuery?: string;
   readonly onSearchQueryChange?: (query: string) => void;
+  /**
+   * Opens the full-text search with a query, from the Pages sheet's "Search all
+   * pages for …". Absent where the host offers no search box.
+   */
+  readonly onOpenSearch?: (query: string) => void;
+  /** The page on screen and how to open another, for the breadcrumb above the title. */
+  readonly onPageLocationChange?: (location: PageLocation | undefined) => void;
 }
+
+export interface PageLocation {
+  readonly path: string;
+  readonly open: (pagePath: string) => void;
+}
+
+/** How many title matches the Pages sheet lists where there is no tree to filter. */
+const SHEET_MATCH_LIMIT = 30;
 
 export interface NavDrawerState {
   readonly open: boolean;
@@ -420,7 +437,9 @@ export function WikiBrowser({
   host,
   navDrawer,
   onHeaderMenuActionsChange,
+  onOpenSearch,
   onPageBylineChange,
+  onPageLocationChange,
   onPageTitleChange,
   onSearchQueryChange,
   searchQuery = ""
@@ -558,6 +577,9 @@ export function WikiBrowser({
 
   const wikiClient = host.wikiClient;
   const dialogs = host.dialogs;
+  // Recent pages and Favourites (AB#1979), kept per person by the host.
+  const bookmarks = usePageBookmarks(host.userData, activeWikiId);
+  const { prune: pruneBookmarks, recordVisit, remove: removeBookmark, rename: renameBookmark } = bookmarks;
   const followClient = host.follow;
   // Gated on the capability rather than on the provider alone, so a host that
   // declares it cannot enrich work items gets no badges, query tables or linked
@@ -705,6 +727,28 @@ export function WikiBrowser({
     () => filterWikiPageTree(navigationTree, treeFilter),
     [navigationTree, treeFilter]
   );
+
+  // Every page opened, by any route, goes to the top of Recent.
+  useEffect(() => {
+    if (activePage?.path) {
+      recordVisit(activePage.path);
+    }
+  }, [activePage?.path, recordVisit]);
+
+  // Pages deleted or renamed elsewhere drop out of Recent and Favourites once
+  // the whole page list is in memory anyway: no request per entry.
+  useEffect(() => {
+    if (allPages && allPages.wikiId === activeWikiId && allPages.pages.length > 0) {
+      pruneBookmarks(new Set(allPages.pages.map((page) => normalizeStoredPagePath(page.path))));
+    }
+  }, [activeWikiId, allPages, pruneBookmarks]);
+
+  // A favourite whose page has gone shows "Page not found"; it goes from the lists.
+  useEffect(() => {
+    if (missingPagePath) {
+      removeBookmark(missingPagePath);
+    }
+  }, [missingPagePath, removeBookmark]);
   const pageLinks = useMemo<readonly WikiPageLink[]>(
     () =>
       // Prefer the whole-wiki list once the background prefetch has landed.
@@ -1181,6 +1225,10 @@ export function WikiBrowser({
     }
   }, [navWidth]);
 
+  const bookmarksAvailable = bookmarks.available;
+  const activeIsFavourite = activePage ? bookmarks.isFavourite(activePage.path) : false;
+  const toggleFavourite = bookmarks.toggleFavourite;
+
   useEffect(() => {
     if (!activePage) {
       onHeaderMenuActionsChange?.([]);
@@ -1235,6 +1283,16 @@ export function WikiBrowser({
       },
     ];
 
+    // A favourite shows at the top of the phone's Pages sheet (AB#1979), for
+    // this person, wherever they open the wiki next.
+    if (bookmarksAvailable) {
+      actions.splice(actions.findIndex((action) => action.id === "rename"), 0, {
+        id: "favourite",
+        label: activeIsFavourite ? "Remove from favourites" : "Add to favourites",
+        onClick: () => toggleFavourite(activePage.path),
+      });
+    }
+
     // Handing the wiki over to VS Code. Only offered from the hub — inside VS
     // Code the user is already there — and the clone entry needs the wiki's
     // repository URL, which an on-prem or unusual host may not report.
@@ -1273,7 +1331,7 @@ export function WikiBrowser({
     return () => {
       onHeaderMenuActionsChange?.([]);
     };
-  }, [activePage, cancelEditing, capabilities.comments, capabilities.follow, capabilities.vsCodeHandoff, cloneUrl, followBusy, followSubscriptionId, host, isEditing, onHeaderMenuActionsChange, pageMeta?.id, startEditing, startSuggesting, toggleFollow]);
+  }, [activeIsFavourite, activePage, bookmarksAvailable, cancelEditing, capabilities.comments, capabilities.follow, capabilities.vsCodeHandoff, cloneUrl, followBusy, followSubscriptionId, host, isEditing, onHeaderMenuActionsChange, pageMeta?.id, startEditing, startSuggesting, toggleFavourite, toggleFollow]);
 
   // Resolve the clone URL once per wiki, not per menu open.
   useEffect(() => {
@@ -2029,6 +2087,16 @@ export function WikiBrowser({
     [confirmDiscardEdits, loadPageByPath]
   );
 
+  // The breadcrumb above the title opens pages the way the tree does, so Back
+  // moves between wiki pages as it always has.
+  const activePagePath = activePage?.path;
+  useEffect(() => {
+    onPageLocationChange?.(
+      activePagePath ? { open: (path) => void handlePageSelected(path), path: activePagePath } : undefined
+    );
+  }, [activePagePath, handlePageSelected, onPageLocationChange]);
+  useEffect(() => () => onPageLocationChange?.(undefined), [onPageLocationChange]);
+
   // Search covers every wiki in the project, so a hit can live in a wiki other
   // than the one being browsed. Switching wikis and letting the page-load effect
   // open the page is the route a deep link already takes, so results behave the
@@ -2169,6 +2237,7 @@ export function WikiBrowser({
 
       try {
         await wikiClient.deletePage(activeWikiId, path);
+        removeBookmark(path);
         const parent = parentOfPath(path);
         await reloadChildrenInto([parent]);
 
@@ -2185,7 +2254,7 @@ export function WikiBrowser({
         void dialogs.alert(`Could not delete page: ${formatError(deleteError)}`);
       }
     },
-    [activePage, activeWikiId, loadPageByPath, reloadChildrenInto, wikiClient]
+    [activePage, activeWikiId, loadPageByPath, reloadChildrenInto, removeBookmark, wikiClient]
   );
 
   const performMove = useCallback(
@@ -2196,6 +2265,7 @@ export function WikiBrowser({
 
       try {
         await wikiClient.movePage(activeWikiId, sourcePath, newPath, newOrder);
+        renameBookmark(sourcePath, newPath);
 
         // Drop the moved subtree's stale entries; the reloads below re-add the
         // page under its new parent and lazily re-fetch its children.
@@ -2220,7 +2290,7 @@ export function WikiBrowser({
         void dialogs.alert(`Could not move page: ${formatError(moveError)}`);
       }
     },
-    [activePage, activeWikiId, loadPageByPath, reloadChildrenInto, scanInboundLinks, wikiClient]
+    [activePage, activeWikiId, loadPageByPath, reloadChildrenInto, renameBookmark, scanInboundLinks, wikiClient]
   );
 
   const handleOpenMoveDialog = useCallback(
@@ -3041,6 +3111,99 @@ export function WikiBrowser({
     [workItemClient]
   );
 
+  // The pieces of the page rail, shared by the docked rail and the phone's
+  // Pages sheet, which arranges them differently.
+  const pagesSheet = Boolean(navDrawer) && (capabilities.pageTree || (bookmarks.available && !capabilities.linkedPages));
+  const showNav = capabilities.pageTree || pagesSheet;
+  const sheetQuery = treeFilter.trim();
+  const wikiSelectorView = capabilities.wikiSelector ? (
+    <WikiSelector
+      activeWikiId={activeWikiId}
+      disabled={loadState === "loading"}
+      onWikiSelected={(wikiId) => {
+        void (async () => {
+          if (!(await confirmDiscardEdits())) {
+            return;
+          }
+
+          savedNavigation.current = null;
+          navigationCountRef.current += 1;
+          setActiveWikiId(wikiId);
+        })();
+      }}
+      wikis={wikis}
+    />
+  ) : null;
+  const treeFilterBox = (
+    <div className="powerwiki-nav-search">
+      <input
+        aria-label="Filter pages by name"
+        className="powerwiki-nav-search-input"
+        disabled={!activeWikiId}
+        onChange={(event) => setTreeFilter(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && treeFilter) {
+            // Clears the box first; the sheet closes on the next Escape.
+            event.stopPropagation();
+            event.nativeEvent.stopImmediatePropagation();
+            setTreeFilter("");
+          }
+        }}
+        placeholder={navDrawer ? "Find a page by name…" : "Filter pages…"}
+        type="search"
+        value={treeFilter}
+      />
+      {treeFilter ? (
+        <button
+          aria-label="Clear filter"
+          className="powerwiki-nav-search-clear"
+          onClick={() => setTreeFilter("")}
+          type="button"
+        >
+          ×
+        </button>
+      ) : null}
+    </div>
+  );
+  const treeView = (
+    <div className="powerwiki-nav-tree">
+      {/* When a filter matches nothing, show only that. Rendering the
+          tree as well produces its "no pages in this wiki" empty state
+          beside it, which is both a duplicate and untrue. */}
+      {sheetQuery && filteredPageTree.length === 0 ? (
+        <p className="powerwiki-nav-filter-empty">No page name matches “{sheetQuery}”.</p>
+      ) : (
+        <WikiPageTree
+          actions={treeActions}
+          activePath={activePage?.path}
+          expandAll={Boolean(sheetQuery)}
+          highlightQuery={treeFilter}
+          isLoading={loadState === "loading" && navigationTree.length === 0}
+          nodes={filteredPageTree}
+        />
+      )}
+    </div>
+  );
+  const newPageButton = (
+    <button
+      className="powerwiki-new-page"
+      disabled={loadState === "loading" || !activeWikiId}
+      onClick={() => void handleCreatePage("/")}
+      type="button"
+    >
+      <PlusIcon />
+      <span>New page</span>
+    </button>
+  );
+  // Where there is no tree to filter (VS Code), the sheet lists title matches.
+  const sheetMatches =
+    pagesSheet && !capabilities.pageTree && sheetQuery
+      ? pageLinks
+          .filter((link) => link.title.toLocaleLowerCase().includes(sheetQuery.toLocaleLowerCase()))
+          .slice(0, SHEET_MATCH_LIMIT)
+          .map((link) => normalizeStoredPagePath(link.path))
+      : [];
+
   if (loadState === "failed") {
     return (
       <StatusMessage
@@ -3072,26 +3235,26 @@ export function WikiBrowser({
         />
       ) : null}
 
-      {capabilities.pageTree && navDrawerOpen ? (
+      {showNav && navDrawerOpen ? (
         <div aria-hidden="true" className="powerwiki-nav-scrim" />
       ) : null}
-      {capabilities.pageTree ? (
+      {showNav ? (
       <aside
-        aria-label="Wiki pages"
+        aria-label={pagesSheet ? "Pages" : "Wiki pages"}
         className={
           navDrawer
-            ? navDrawerOpen ? "powerwiki-nav drawer open" : "powerwiki-nav drawer"
+            ? `powerwiki-nav drawer powerwiki-pages-sheet${navDrawerOpen ? " open" : ""}`
             : navCollapsed ? "powerwiki-nav collapsed" : "powerwiki-nav"
         }
         id="powerwiki-nav"
         // Out of the tab order and the accessibility tree while it is slid away.
         inert={navDrawer && !navDrawerOpen ? true : undefined}
-        // Choosing a page puts the drawer away, the current page included (that
+        // Choosing a page puts the sheet away, the current page included (that
         // is no navigation, so the page-change effect above would not see it).
         onClick={
           navDrawer
             ? (event) => {
-                if ((event.target as Element).closest(".wiki-page-tree-link")) {
+                if ((event.target as Element).closest(".wiki-page-tree-link, .powerwiki-sheet-link")) {
                   closeNavDrawer();
                 }
               }
@@ -3101,7 +3264,66 @@ export function WikiBrowser({
         style={navDrawer || navCollapsed ? undefined : { width: `${navWidth}px` }}
         tabIndex={navDrawer ? -1 : undefined}
       >
-        {navCollapsed && !navDrawer ? (
+        {navDrawer ? (
+          // The phone's Pages sheet (AB#1979): find a page by name first, then
+          // Favourites and Recent, then the whole tree.
+          <>
+            <div className="powerwiki-sheet-header">
+              <h2>Pages</h2>
+              <button
+                aria-label="Close pages"
+                className="powerwiki-header-icon-button powerwiki-sheet-close"
+                onClick={closeNavDrawer}
+                type="button"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            {treeFilterBox}
+            <div className="powerwiki-pages-sheet-body">
+              {sheetQuery && onOpenSearch ? (
+                <button
+                  className="powerwiki-sheet-search-all"
+                  onClick={() => {
+                    closeNavDrawer();
+                    onOpenSearch(sheetQuery);
+                  }}
+                  type="button"
+                >
+                  <SearchIcon />
+                  <span>Search all pages for “{sheetQuery}”</span>
+                </button>
+              ) : null}
+              {!sheetQuery && bookmarks.available ? (
+                <PageBookmarkLists
+                  activePath={activePage?.path}
+                  favourites={bookmarks.bookmarks.favourites}
+                  onOpen={(path) => void handlePageSelected(path)}
+                  recent={bookmarks.bookmarks.recent}
+                />
+              ) : null}
+              {capabilities.pageTree ? (
+                <section aria-labelledby="powerwiki-all-pages-heading" className="powerwiki-sheet-tree">
+                  <h2 id="powerwiki-all-pages-heading">All pages</h2>
+                  {wikiSelectorView}
+                  {treeView}
+                </section>
+              ) : sheetQuery ? (
+                sheetMatches.length > 0 ? (
+                  <PageLinkList
+                    activePath={activePage ? normalizeStoredPagePath(activePage.path) : undefined}
+                    icon="page"
+                    onOpen={(path) => void handlePageSelected(path)}
+                    paths={sheetMatches}
+                  />
+                ) : (
+                  <p className="powerwiki-nav-filter-empty">No page name matches “{sheetQuery}”.</p>
+                )
+              ) : null}
+            </div>
+            {capabilities.pageTree ? <div className="powerwiki-nav-footer">{newPageButton}</div> : null}
+          </>
+        ) : navCollapsed ? (
           <button
             aria-label="Expand navigation panel"
             className="powerwiki-nav-expand"
@@ -3112,99 +3334,29 @@ export function WikiBrowser({
           </button>
         ) : (
           <>
-            {capabilities.wikiSelector ? (
-              <WikiSelector
-              activeWikiId={activeWikiId}
-              disabled={loadState === "loading"}
-              onWikiSelected={(wikiId) => {
-                void (async () => {
-                  if (!(await confirmDiscardEdits())) {
-                    return;
-                  }
-
-                  savedNavigation.current = null;
-                  navigationCountRef.current += 1;
-                  setActiveWikiId(wikiId);
-                })();
-              }}
-              wikis={wikis}
-              />
-            ) : null}
-            <div className="powerwiki-nav-search">
-              <input
-                aria-label="Filter pages by name"
-                className="powerwiki-nav-search-input"
-                disabled={!activeWikiId}
-                onChange={(event) => setTreeFilter(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setTreeFilter("");
-                  }
-                }}
-                placeholder="Filter pages…"
-                type="search"
-                value={treeFilter}
-              />
-              {treeFilter ? (
-                <button
-                  aria-label="Clear filter"
-                  className="powerwiki-nav-search-clear"
-                  onClick={() => setTreeFilter("")}
-                  type="button"
-                >
-                  ×
-                </button>
-              ) : null}
-            </div>
-            <div className="powerwiki-nav-tree">
-              {/* When a filter matches nothing, show only that. Rendering the
-                  tree as well produces its "no pages in this wiki" empty state
-                  beside it, which is both a duplicate and untrue. */}
-              {treeFilter.trim() && filteredPageTree.length === 0 ? (
-                <p className="powerwiki-nav-filter-empty">No page name matches “{treeFilter.trim()}”.</p>
-              ) : (
-                <WikiPageTree
-                  actions={treeActions}
-                  activePath={activePage?.path}
-                  expandAll={Boolean(treeFilter.trim())}
-                  highlightQuery={treeFilter}
-                  isLoading={loadState === "loading" && navigationTree.length === 0}
-                  nodes={filteredPageTree}
-                />
-              )}
-            </div>
+            {wikiSelectorView}
+            {treeFilterBox}
+            {treeView}
             <div className="powerwiki-nav-footer">
+              {newPageButton}
               <button
-                className="powerwiki-new-page"
-                disabled={loadState === "loading" || !activeWikiId}
-                onClick={() => void handleCreatePage("/")}
+                aria-label="Collapse navigation panel"
+                className="powerwiki-nav-collapse"
+                onClick={() => setNavCollapsed(true)}
                 type="button"
               >
-                <PlusIcon />
-                <span>New page</span>
+                <CollapsePanelIcon />
               </button>
-              {navDrawer ? null : (
-                <button
-                  aria-label="Collapse navigation panel"
-                  className="powerwiki-nav-collapse"
-                  onClick={() => setNavCollapsed(true)}
-                  type="button"
-                >
-                  <CollapsePanelIcon />
-                </button>
-              )}
             </div>
-            {navDrawer ? null : (
-              <div
-                aria-label="Resize the page tree"
-                aria-orientation="vertical"
-                className="powerwiki-nav-resizer"
-                onDoubleClick={() => setNavWidth(NAV_WIDTH_DEFAULT)}
-                onPointerDown={startNavResize}
-                role="separator"
-                title="Drag to resize (double-click to reset)"
-              />
-            )}
+            <div
+              aria-label="Resize the page tree"
+              aria-orientation="vertical"
+              className="powerwiki-nav-resizer"
+              onDoubleClick={() => setNavWidth(NAV_WIDTH_DEFAULT)}
+              onPointerDown={startNavResize}
+              role="separator"
+              title="Drag to resize (double-click to reset)"
+            />
           </>
         )}
       </aside>
