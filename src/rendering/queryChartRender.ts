@@ -23,6 +23,7 @@ import {
   type QueryChartData,
   type QueryChartSpec,
 } from "./queryChart";
+import { setWidgetBusy } from "./widgetLoading";
 
 /** What the chart currently shows, so a repeat enrichment pass leaves a drawn chart alone. */
 const RENDERED_ATTR = "data-powerwiki-chart-rendered";
@@ -154,6 +155,7 @@ export function enrichQueryCharts(container: HTMLElement, ctx: QueryChartEnrichm
       continue;
     }
 
+    setWidgetBusy(element, false);
     const key = queryChartKey(spec);
     const cached = ctx.cache.get(key);
     if (cached) {
@@ -174,6 +176,7 @@ export function enrichQueryCharts(container: HTMLElement, ctx: QueryChartEnrichm
     }
 
     renderQueryChartMessage(element, `Loading query ${spec.queryId}.`, false);
+    setWidgetBusy(element, true);
     if (ctx.inFlight.has(key)) {
       continue;
     }

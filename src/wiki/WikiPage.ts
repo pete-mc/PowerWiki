@@ -12,6 +12,12 @@ export interface WikiSummary {
   readonly repositoryId?: string;
   /** Backing Git repository URL (`.../_git/<repository>`), used for Git API URLs. */
   readonly repositoryRemoteUrl?: string;
+  /**
+   * The wiki list left `repositoryRemoteUrl` out to save a request per
+   * repository; ask `WikiRepositoryClient.getRepositoryCloneUrl` for it when
+   * it is needed (attachment image URLs).
+   */
+  readonly repositoryRemoteUrlDeferred?: boolean;
   /** Wiki API URL (`.../_wiki/wikis/<id>`), not a Git repository URL. */
   readonly remoteUrl?: string;
   /** Branch the wiki is served from (e.g. "wikiMaster"), used for history lookups. */

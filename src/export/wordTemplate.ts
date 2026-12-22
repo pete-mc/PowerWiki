@@ -27,13 +27,8 @@ export const TEMPLATE_PLACEHOLDER = "PowerWikiContent";
 /** What an author types into the template document. */
 export const TEMPLATE_PLACEHOLDER_TOKEN = `{{${TEMPLATE_PLACEHOLDER}}}`;
 
-/**
- * Where a wiki keeps its house template, so exports from a project match each
- * other instead of depending on who ran them. Stored as a normal attachment:
- * it stays in the wiki's own Git repository like every other asset, and a wiki
- * without one simply has no file here.
- */
-export const PROJECT_TEMPLATE_WIKI_PATH = "/.attachments/powerwiki-template.docx";
+// Kept in its own module so the hub can name the path without loading JSZip.
+export { PROJECT_TEMPLATE_WIKI_PATH } from "./wordTemplatePath";
 
 /** A template that could not be read, with a message worth showing a user. */
 export class WordTemplateError extends Error {}
