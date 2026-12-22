@@ -17,6 +17,13 @@ import { addMermaidToolbars, downloadMermaidSvg } from "./mermaidTools";
 import { renderMermaidDiagrams } from "./renderMermaidDiagrams";
 import type { QueryChartData } from "./queryChart";
 import { enrichQueryCharts, type QueryChartLoader } from "./queryChartRender";
+import type { WorkItemTreeData } from "./workItemTree";
+import {
+  enrichWorkItemTrees,
+  treeItemIdFromEvent,
+  wireWorkItemTreeNodes,
+  type WorkItemTreeLoader,
+} from "./workItemTreeRender";
 import { toSafeImageUrl } from "./safeImageUrl";
 import { sanitizeRenderedHtml } from "./sanitizeRenderedHtml";
 import { TASK_CHECKBOX_CLASS, TASK_LINE_ATTR } from "./taskListPlugin";
@@ -89,6 +96,8 @@ interface MarkdownPreviewProps {
   readonly onLoadQueryTable?: (queryId: string) => Promise<QueryTableResult>;
   /** Loads the grouped field's values for an embedded Azure Boards query chart. */
   readonly onLoadQueryChart?: QueryChartLoader;
+  /** Loads a work item and its descendants for an embedded work item tree. */
+  readonly onLoadWorkItemTree?: WorkItemTreeLoader;
   /** Called when an internal wiki link is clicked, with the resolved wiki path. */
   readonly onNavigate?: (path: string) => void;
   /** Opens the native Azure DevOps work item UI. */
@@ -277,6 +286,7 @@ export function MarkdownPreview({
   onLoadMention,
   onLoadQueryTable,
   onLoadQueryChart,
+  onLoadWorkItemTree,
   onLoadWorkItemBadge,
   onNavigate,
   onOpenWorkItem,
@@ -302,6 +312,9 @@ export function MarkdownPreview({
   const chartCacheRef = useRef(new Map<string, QueryChartData>());
   const chartErrorCacheRef = useRef(new Map<string, string>());
   const chartInFlightRef = useRef(new Set<string>());
+  const treeCacheRef = useRef(new Map<string, WorkItemTreeData>());
+  const treeErrorCacheRef = useRef(new Map<string, string>());
+  const treeInFlightRef = useRef(new Set<string>());
   const workItemCacheRef = useRef(new Map<number, WorkItemBadgeDetails>());
   const workItemInFlightRef = useRef(new Set<number>());
   const workItemFailedRef = useRef(new Set<number>());
@@ -388,6 +401,13 @@ export function MarkdownPreview({
       onLoadQueryChart,
       onSettled: bumpEnrichment,
     });
+    enrichWorkItemTrees(container, {
+      cache: treeCacheRef.current,
+      errorCache: treeErrorCacheRef.current,
+      inFlight: treeInFlightRef.current,
+      onLoadWorkItemTree,
+      onSettled: bumpEnrichment,
+    });
     enrichWorkItemBadges(container, {
       cache: workItemCacheRef.current,
       failed: workItemFailedRef.current,
@@ -420,7 +440,7 @@ export function MarkdownPreview({
     }
     void highlightCodeBlocks(container);
     void renderMath(container);
-  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryChart, onLoadQueryTable, onLoadWorkItemBadge, onToggleTask, subPages]);
+  }, [buildHeadingUrl, buildPageLinkUrl, bumpEnrichment, currentPath, enrichmentVersion, html, onEditDiagram, onLoadImage, onLoadMention, onLoadQueryChart, onLoadQueryTable, onLoadWorkItemBadge, onLoadWorkItemTree, onToggleTask, subPages]);
 
   // Release the attachment object URLs this preview created when it unmounts.
   useEffect(() => {
@@ -461,6 +481,7 @@ export function MarkdownPreview({
 
     void renderMermaidDiagrams(container, themeMode).then(() => {
       addMermaidToolbars(container);
+      wireWorkItemTreeNodes(container);
     });
   }, [enrichmentVersion, html, themeMode]);
 
@@ -582,6 +603,14 @@ export function MarkdownPreview({
       return;
     }
 
+    // A work item drawn in a work item tree (an SVG node, not a link).
+    const treeItemId = treeItemIdFromEvent(event.target);
+    if (treeItemId !== undefined && onOpenWorkItem) {
+      event.preventDefault();
+      onOpenWorkItem(treeItemId);
+      return;
+    }
+
     const workItemLink = (event.target as HTMLElement).closest<HTMLElement>(WORK_ITEM_SELECTOR);
     const workItemId = workItemLink ? Number(workItemLink.getAttribute(WORK_ITEM_ATTR)) : 0;
     if (workItemId > 0 && onOpenWorkItem) {
@@ -634,11 +663,25 @@ export function MarkdownPreview({
     }
   }
 
+  // Work item tree nodes are SVG groups with a tab stop; Enter or Space opens
+  // the work item, as a click does.
+  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if ((event.key !== "Enter" && event.key !== " ") || event.defaultPrevented || !onOpenWorkItem) {
+      return;
+    }
+    const treeItemId = treeItemIdFromEvent(event.target);
+    if (treeItemId !== undefined) {
+      event.preventDefault();
+      onOpenWorkItem(treeItemId);
+    }
+  }
+
   return (
     <>
       <div
         className={themeMode === "dark" ? "markdown-preview pw-dark" : "markdown-preview"}
         onClick={handleClick}
+        onKeyDown={handleKeyDown}
         ref={previewRef}
       />
       {lightboxSrc ? (

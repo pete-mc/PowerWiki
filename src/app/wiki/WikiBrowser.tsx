@@ -2592,6 +2592,16 @@ export function WikiBrowser({
     },
     [workItemClient]
   );
+  const loadWorkItemTreeImpl = useCallback(
+    async (rootId: number, depth: number) => {
+      if (!workItemClient) {
+        throw new Error("Azure Boards work item trees are unavailable in this host.");
+      }
+
+      return workItemClient.getWorkItemTree(rootId, depth);
+    },
+    [workItemClient]
+  );
   const loadWorkItemBadgeImpl = useCallback(
     async (id: number) => {
       if (!workItemClient) {
@@ -2607,6 +2617,7 @@ export function WikiBrowser({
   // chip that never resolves. Same for work items below.
   const loadQueryTable = workItemClient ? loadQueryTableImpl : undefined;
   const loadQueryChart = workItemClient ? loadQueryChartImpl : undefined;
+  const loadWorkItemTree = workItemClient ? loadWorkItemTreeImpl : undefined;
   const loadWorkItemBadge = workItemClient ? loadWorkItemBadgeImpl : undefined;
   const loadMention = useMemo(
     () => (identityClient ? (id: string) => identityClient.getMentionIdentity(id) : undefined),
@@ -2904,6 +2915,7 @@ export function WikiBrowser({
                     onHeadingLinkActivated={handleHeadingLinkActivated}
                     onLoadQueryTable={loadQueryTable}
                     onLoadQueryChart={loadQueryChart}
+                    onLoadWorkItemTree={loadWorkItemTree}
                     onLoadWorkItemBadge={loadWorkItemBadge}
                     onLoadMention={loadMention}
                     onNavigate={(path) => {
@@ -2958,6 +2970,7 @@ export function WikiBrowser({
               onHeadingLinkActivated={handleHeadingLinkActivated}
               onLoadQueryTable={loadQueryTable}
               onLoadQueryChart={loadQueryChart}
+              onLoadWorkItemTree={loadWorkItemTree}
               onLoadWorkItemBadge={loadWorkItemBadge}
               onLoadMention={loadMention}
               onNavigate={(path) => {
@@ -3105,6 +3118,7 @@ export function WikiBrowser({
             resolveImageSrc,
             loadQueryTable,
             loadQueryChart,
+            loadWorkItemTree,
             loadWorkItemBadge,
             loadMention,
           }}

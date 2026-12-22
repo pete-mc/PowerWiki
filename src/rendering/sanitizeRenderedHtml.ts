@@ -68,7 +68,11 @@ export function sanitizeRenderedHtml(html: string): string {
       "data-powerwiki-placeholder",
       "data-powerwiki-query-chart",
       "data-powerwiki-query-id",
+      "data-powerwiki-tree-depth",
+      "data-powerwiki-tree-hide-done",
+      "data-powerwiki-tree-types",
       "data-powerwiki-work-item-id",
+      "data-powerwiki-workitem-tree",
       "id",
       "target",
       "title"

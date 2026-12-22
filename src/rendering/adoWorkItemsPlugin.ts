@@ -1,6 +1,7 @@
 import type { MarkdownIt, StateBlock, StateCore, Token } from "markdown-it";
 
 import { parseQueryChartArgs } from "./queryChart";
+import { parseWorkItemTreeArgs } from "./workItemTree";
 
 /**
  * markdown-it 15 dropped its deep export paths, so `markdown-it/lib/token.mjs`
@@ -19,6 +20,11 @@ export const QUERY_CHART_TYPE_ATTR = "data-powerwiki-chart-type";
 export const QUERY_CHART_GROUP_BY_ATTR = "data-powerwiki-chart-group-by";
 export const QUERY_CHART_TITLE_ATTR = "data-powerwiki-chart-title";
 export const QUERY_CHART_TOP_ATTR = "data-powerwiki-chart-top";
+/** Carries the root work item id of a `::: workitem-tree :::` placeholder. */
+export const WORK_ITEM_TREE_ATTR = "data-powerwiki-workitem-tree";
+export const WORK_ITEM_TREE_DEPTH_ATTR = "data-powerwiki-tree-depth";
+export const WORK_ITEM_TREE_TYPES_ATTR = "data-powerwiki-tree-types";
+export const WORK_ITEM_TREE_HIDE_DONE_ATTR = "data-powerwiki-tree-hide-done";
 export const WORK_ITEM_ATTR = "data-powerwiki-work-item-id";
 export const WORK_ITEM_SELECTOR = `[${WORK_ITEM_ATTR}]`;
 
@@ -28,6 +34,7 @@ export const WORK_ITEM_SELECTOR = `[${WORK_ITEM_ATTR}]`;
  *
  *   ::: query-table 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 :::
  *   ::: query-chart 9a0fb95d-55b7-4fd3-af6b-30b8921ada61 type=pie groupBy=System.State :::
+ *   ::: workitem-tree 1234 depth=2 :::
  *   #1234
  */
 export function adoWorkItemsPlugin(md: MarkdownIt): void {
@@ -112,6 +119,49 @@ export function adoWorkItemsPlugin(md: MarkdownIt): void {
       token.content =
         '<div class="powerwiki-query-chart powerwiki-query-table-error">' +
         `<p class="powerwiki-query-table-status">Query chart: ${escape(parsed.error)}</p>` +
+        "</div>\n";
+    }
+    token.map = [startLine, nextLine];
+
+    state.line = nextLine;
+    return true;
+  });
+
+  md.block.ruler.before("fence", "workitem_tree", (state, startLine, endLine, silent) => {
+    if (state.tShift[startLine] < 0) {
+      return false;
+    }
+
+    const lineStart = state.bMarks[startLine] + state.tShift[startLine];
+    const lineEnd = state.eMarks[startLine];
+    const openingLine = state.src.slice(lineStart, lineEnd).trim();
+    const inlineMatch = /^:::\s*workitem-tree(?:\s+(.*?))?\s*:::\s*$/i.exec(openingLine);
+    const blockMatch = inlineMatch ? null : /^:::\s*workitem-tree(?:\s+(.*))?$/i.exec(openingLine);
+
+    if (!inlineMatch && !blockMatch) {
+      return false;
+    }
+
+    if (silent) {
+      return true;
+    }
+
+    const nextLine = blockMatch ? skipToClosingFence(state, startLine + 1, endLine) : startLine + 1;
+    const parsed = parseWorkItemTreeArgs(inlineMatch?.[1] ?? blockMatch?.[1] ?? "");
+    const escape = md.utils.escapeHtml;
+    const token = state.push("html_block", "", 0);
+    if (parsed.ok) {
+      const { spec } = parsed;
+      token.content =
+        `<div class="powerwiki-workitem-tree" ${WORK_ITEM_TREE_ATTR}="${spec.rootId}"` +
+        ` ${WORK_ITEM_TREE_DEPTH_ATTR}="${spec.depth}"` +
+        (spec.types.length > 0 ? ` ${WORK_ITEM_TREE_TYPES_ATTR}="${escape(spec.types.join(","))}"` : "") +
+        (spec.hideDone ? ` ${WORK_ITEM_TREE_HIDE_DONE_ATTR}="true"` : "") +
+        ">Loading work item tree.</div>\n";
+    } else {
+      token.content =
+        '<div class="powerwiki-workitem-tree powerwiki-query-table-error">' +
+        `<p class="powerwiki-query-table-status">Work item tree: ${escape(parsed.error)}</p>` +
         "</div>\n";
     }
     token.map = [startLine, nextLine];
