@@ -135,6 +135,34 @@ async function main() {
       await page.waitForSelector(".powerwiki-page-not-found", { state: "detached", timeout: 15_000 });
     });
 
+    // AB#1983: a return visit starts from the wiki list and tree kept from the
+    // last one (?cache=1 turns that on in the sandbox), and a cold deep link
+    // still opens its page, with the tree expanded down to it, at a latency
+    // high enough that requests made one after another would show.
+    await test("a deep link opens its page cold and again from the kept tree", async () => {
+      for (const latency of [400, 401]) {
+        await page.goto(`${BASE}/dist/sandbox.html?latency=${latency}&cache=1#/Guides/Diagrams`, {
+          waitUntil: "domcontentloaded",
+        });
+        await page.waitForFunction(
+          () => document.querySelector(".powerwiki-header-title h1")?.textContent?.trim() === "Diagrams",
+          undefined,
+          { timeout: 30_000 }
+        );
+        await page.waitForSelector(".markdown-preview pre.mermaid-rendered svg", { timeout: 30_000 });
+        assert(
+          (await page.locator(".wiki-page-tree-link", { hasText: "Editing" }).count()) > 0,
+          `the tree is not expanded down to the page (latency ${latency})`
+        );
+      }
+      // The tree is written half a second after it settles.
+      const keptTree = await page
+        .waitForFunction(() => Object.keys(localStorage).some((key) => key.startsWith("powerwiki:navigation:") && key.includes(":tree:")), undefined, { timeout: 10_000 })
+        .then(() => true, () => false);
+      const kept = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("powerwiki:navigation:")));
+      assert(keptTree && kept.length >= 2, `the wiki list and tree were not kept: ${kept.join(", ")}`);
+    });
+
     // Mermaid 13 sizes each node from its own font metrics rather than by
     // measuring the label in the page, so a browser font wider than Mermaid
     // assumed would overflow its box. Mermaid 12 cut labels off at a fractional

@@ -159,3 +159,44 @@ describe("renderMermaidDiagrams", () => {
     expect(render).toHaveBeenCalledTimes(1);
   });
 });
+
+// AB#1983: a diagram's placeholder keeps the room the diagram took last time,
+// so the text below it does not move when it is drawn.
+describe("the room a diagram keeps until it is drawn", () => {
+  function drawnAt(height: number) {
+    return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height } as DOMRect);
+  }
+
+  it("is the height the same diagram was last drawn at", async () => {
+    const measured = drawnAt(321);
+    await renderMermaidDiagrams(containerWith("flowchart LR\n A --> B"), "light");
+    measured.mockRestore();
+
+    const again = containerWith("flowchart LR\n A --> B");
+    const drawing = renderMermaidDiagrams(again, "light");
+    expect(again.querySelector("pre")!.style.getPropertyValue("--pw-diagram-height")).toBe("321px");
+    await drawing;
+  });
+
+  it("is the height of the diagram in the same place when its source has just changed", async () => {
+    const container = containerWith("flowchart LR\n A --> B");
+    const measured = drawnAt(200);
+    await renderMermaidDiagrams(container, "light");
+    measured.mockRestore();
+
+    // The editor's preview writes the page again on a keystroke.
+    container.innerHTML = '<pre class="mermaid">flowchart LR\n A --> C</pre>';
+    const drawing = renderMermaidDiagrams(container, "light");
+    expect(container.querySelector("pre")!.style.getPropertyValue("--pw-diagram-height")).toBe("200px");
+    await drawing;
+  });
+
+  it("is left to the stylesheet for a diagram never drawn, or drawn while hidden", async () => {
+    await renderMermaidDiagrams(containerWith("flowchart LR\n X --> Y"), "light");
+
+    const again = containerWith("flowchart LR\n X --> Y");
+    const drawing = renderMermaidDiagrams(again, "light");
+    expect(again.querySelector("pre")!.style.getPropertyValue("--pw-diagram-height")).toBe("");
+    await drawing;
+  });
+});

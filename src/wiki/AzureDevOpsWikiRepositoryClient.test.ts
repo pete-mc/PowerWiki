@@ -128,8 +128,58 @@ describe("wiki repository URLs", () => {
 
     const [wiki] = await client.getWikis();
 
-    expect(wiki.repositoryRemoteUrl).toBe("http://server/DefaultCollection/Example/_git/example-project.wiki");
+    expect(await client.getRepositoryCloneUrl(wiki.repositoryId!)).toBe(
+      "http://server/DefaultCollection/Example/_git/example-project.wiki"
+    );
     expect(getRepository).toHaveBeenCalledWith(projectWiki.id, "Example");
+  });
+
+  // AB#1983: the clone URL is a request of its own per repository, and the
+  // wiki list used to wait for it before the first page could even be asked for.
+  it("lists the wikis without waiting for the repository", async () => {
+    getRepository.mockReturnValue(new Promise(() => {}));
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+
+    const [wiki] = await client.getWikis();
+
+    expect(wiki.repositoryRemoteUrl).toBeUndefined();
+    expect(wiki.repositoryRemoteUrlDeferred).toBe(true);
+    expect(getRepository).not.toHaveBeenCalled();
+  });
+
+  it("asks for a repository's clone URL once", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+
+    await client.getRepositoryCloneUrl("repo");
+    await client.getRepositoryCloneUrl("repo");
+
+    expect(getRepository).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers undefined when the repository cannot be read", async () => {
+    getRepository.mockRejectedValue(new Error("403"));
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+
+    expect(await client.getRepositoryCloneUrl("repo")).toBeUndefined();
+  });
+});
+
+describe("prefetched wiki list", () => {
+  beforeEach(() => {
+    wikis.splice(0, wikis.length, projectWiki);
+  });
+
+  it("hands a prefetched list to the first caller and asks again afterwards", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    const inner = (client as unknown as { wikiClient: { getAllWikis: () => Promise<WikiV2[]> } }).wikiClient;
+    const getAllWikis = vi.spyOn(inner, "getAllWikis");
+
+    client.prefetchWikis();
+    expect(getAllWikis).toHaveBeenCalledTimes(1);
+    await client.getWikis();
+    expect(getAllWikis).toHaveBeenCalledTimes(1);
+    await client.getWikis();
+    expect(getAllWikis).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -14,6 +14,7 @@ import { isQueryId } from "./queryChart";
 import { notATreeQueryMessage, toQueryWorkItemTree, type QueryTreeData, type QueryTreeSpec } from "./queryTree";
 import { parseTreeDirection, parseTreeLayout, parseTypeList } from "./workItemTree";
 import { renderWorkItemTree, renderWorkItemTreeMessage, type WorkItemTreeRenderOptions } from "./workItemTreeRender";
+import { setWidgetBusy } from "./widgetLoading";
 
 export type QueryTreeLoader = (queryId: string) => Promise<QueryTreeData>;
 
@@ -96,6 +97,7 @@ export function enrichQueryTrees(container: HTMLElement, ctx: QueryTreeEnrichmen
       continue;
     }
 
+    setWidgetBusy(element, false);
     const key = spec.queryId;
     const cached = ctx.cache.get(key);
     if (cached) {
@@ -116,6 +118,7 @@ export function enrichQueryTrees(container: HTMLElement, ctx: QueryTreeEnrichmen
     }
 
     renderWorkItemTreeMessage(element, `Loading query ${spec.queryId}.`, false);
+    setWidgetBusy(element, true);
     if (ctx.inFlight.has(key)) {
       continue;
     }
