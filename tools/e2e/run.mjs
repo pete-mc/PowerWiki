@@ -468,6 +468,58 @@ async function runSuite(page) {
     );
   });
 
+  // AB#1953: someone else saves the page while it is being edited (in the hub,
+  // the built-in wiki). The save is refused, the two edits are merged, and the
+  // result is shown for review before anything is written.
+  await test("a save that collides with someone else's merges both changes after review", async () => {
+    const pagePath = "/Guides/Editing";
+    await expandTree(page, "Guides");
+    await openPage(page, "Editing", pagePath);
+    await clickMenuItem(page, "Edit page");
+    await page.waitForSelector(".wiki-editor-shell .monaco-editor", { timeout: 60_000 });
+
+    try {
+      // Our change, at the top, through Monaco the way a person types it.
+      await page.locator(".wiki-editor-shell .monaco-editor").first().click();
+      await page.keyboard.press("Control+Home");
+      await page.keyboard.type("Mine: edited in PowerWiki by the e2e run.\n\n");
+
+      // Their change, at the bottom, saved while the editor is open.
+      await page.evaluate(async (path) => {
+        const sandbox = window.powerWikiSandbox;
+        const current = await sandbox.pageContent(path);
+        await sandbox.saveAsSomeoneElse(path, `${current}\nTheirs: saved elsewhere by the e2e run.\n`);
+      }, pagePath);
+
+      await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Save" }).click();
+      const review = page.locator(".wiki-merge-review-dialog");
+      await review.waitFor({ timeout: 20_000 });
+      // The diff is a real Monaco diff editor, not an empty frame.
+      await review.locator(".monaco-diff-editor").first().waitFor({ timeout: 30_000 });
+      await review.locator("button", { hasText: "Save merged" }).click();
+      await page.waitForSelector(".wiki-editor-shell", { state: "detached", timeout: 30_000 });
+    } finally {
+      if (await page.locator(".wiki-editor-shell").count()) {
+        page.once("dialog", (dialog) => void dialog.accept());
+        await page.locator(".wiki-editor-toolbar-actions button", { hasText: "Cancel" }).click();
+      }
+    }
+
+    await page.waitForFunction(
+      () => {
+        const text = document.querySelector(".markdown-preview")?.textContent ?? "";
+        return text.includes("Mine: edited in PowerWiki") && text.includes("Theirs: saved elsewhere");
+      },
+      undefined,
+      { timeout: 20_000 }
+    );
+    const stored = await page.evaluate((path) => window.powerWikiSandbox.pageContent(path), pagePath);
+    assert(
+      stored.startsWith("Mine: edited in PowerWiki by the e2e run.") && stored.includes("Theirs: saved elsewhere by the e2e run."),
+      `the stored page does not hold both changes: ${JSON.stringify(stored.slice(0, 120))}`
+    );
+  });
+
   await test("creating a page opens it ready to edit", async () => {
     page.once("dialog", (dialog) => void dialog.accept("E2E Scratch"));
     await page.locator(".powerwiki-new-page").click();

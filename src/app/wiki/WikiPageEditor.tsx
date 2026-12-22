@@ -14,6 +14,7 @@ import {
 } from "../../wiki/attachmentUpload";
 import { diagramMarkdown } from "../../drawio/drawioDiagram";
 import type { WikiAttachment } from "../../wiki/WikiPage";
+import { findConflictRegions, OURS_MARKER } from "../../wiki/conflictMarkers";
 import { MERMAID_SNIPPETS } from "./mermaidSnippets";
 import { footnoteDefinitionSeparator, footnoteLabels, nextFootnoteLabel } from "./footnoteAuthoring";
 import { formatEditorLoadError, loadMonaco, type MonacoApi } from "./monacoLoader";
@@ -68,6 +69,34 @@ interface WikiPageEditorProps {
    */
   readonly scrollControlRef?: MutableRefObject<WikiEditorScrollControl | undefined>;
   readonly value: string;
+}
+
+/** Whole-line highlights for each conflict block: markers, then each side. */
+function conflictDecorationsFor(monaco: MonacoApi, text: string): Monaco.editor.IModelDeltaDecoration[] {
+  const decorations: Monaco.editor.IModelDeltaDecoration[] = [];
+  const lines = (from: number, to: number, className: string, hover?: string) => {
+    if (to < from) {
+      return;
+    }
+    decorations.push({
+      range: new monaco.Range(from, 1, to, 1),
+      options: {
+        isWholeLine: true,
+        className,
+        linesDecorationsClassName: "wiki-conflict-glyph",
+        ...(hover ? { hoverMessage: { value: hover } } : {}),
+      },
+    });
+  };
+  for (const region of findConflictRegions(text)) {
+    const hover = "Conflict: keep the text you want, then delete the marker lines.";
+    lines(region.startLine, region.startLine, "wiki-conflict-marker-line", hover);
+    lines(region.startLine + 1, region.separatorLine - 1, "wiki-conflict-ours-line");
+    lines(region.separatorLine, region.separatorLine, "wiki-conflict-marker-line", hover);
+    lines(region.separatorLine + 1, region.endLine - 1, "wiki-conflict-theirs-line");
+    lines(region.endLine, region.endLine, "wiki-conflict-marker-line", hover);
+  }
+  return decorations;
 }
 
 /** Scrolls the editor without re-rendering it. */
@@ -204,8 +233,18 @@ export function WikiPageEditor({ disabled, onChange, onCreateDiagram, onListAtta
         });
         editorRef.current = editor;
 
+        // Conflict blocks from a save that collided with someone else's are
+        // highlighted so they cannot be missed; recomputed as the user resolves
+        // them. Cheap when there are none: one substring check per change.
+        const conflictDecorations = editor.createDecorationsCollection();
+        const highlightConflicts = (text: string) => {
+          conflictDecorations.set(text.includes(OURS_MARKER) ? conflictDecorationsFor(monaco, text) : []);
+        };
+        highlightConflicts(editor.getValue());
+
         const modelDisposable = editor.onDidChangeModelContent(() => {
           const next = editor.getValue();
+          highlightConflicts(next);
           // Remember what we emit (bounded) so the value effect can recognise a
           // lagging echo of our own edits and skip it.
           const emitted = emittedValuesRef.current;
@@ -240,6 +279,7 @@ export function WikiPageEditor({ disabled, onChange, onCreateDiagram, onListAtta
 
         return () => {
           resizeObserver.disconnect();
+          conflictDecorations.clear();
           scrollDisposable.dispose();
           if (scrollControlRef) {
             scrollControlRef.current = undefined;

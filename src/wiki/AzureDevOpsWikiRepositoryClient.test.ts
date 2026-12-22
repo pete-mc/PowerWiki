@@ -8,6 +8,8 @@ interface RecordedRequest {
 }
 
 const requests: RecordedRequest[] = [];
+/** Errors the next requests reject with, in order (the SDK's VssServerError shape). */
+const nextFailure: Array<Error & { status?: number }> = [];
 const wikis: WikiV2[] = [];
 const getRepository = vi.fn();
 const getWiki = vi.fn((_project: string, wikiId: string) =>
@@ -21,6 +23,10 @@ vi.mock("azure-devops-extension-api/Common", () => ({
     const client = Object.create(clientClass.prototype) as Record<string, unknown>;
     client.beginRequest = (request: RecordedRequest) => {
       requests.push(request);
+      const failure = nextFailure.shift();
+      if (failure) {
+        return Promise.reject(failure);
+      }
       return Promise.resolve(new Response("{}", { headers: { etag: "\"v2\"" } }));
     };
     client.getAllWikis = () => Promise.resolve(wikis);
@@ -151,5 +157,45 @@ describe("wikiAttachmentPath", () => {
   it("drops a code wiki's mapped folder", () => {
     expect(wikiAttachmentPath("/docs/.attachments/image-1.png")).toBe("/.attachments/image-1.png");
     expect(wikiAttachmentPath("/team/docs/.attachments/image-1.png")).toBe("/.attachments/image-1.png");
+  });
+});
+
+describe("saving over someone else's change", () => {
+  function serverError(status: number, message: string): Error & { status: number } {
+    return Object.assign(new Error(message), { status });
+  }
+
+  beforeEach(() => {
+    requests.length = 0;
+    nextFailure.length = 0;
+    wikis.splice(0, wikis.length, projectWiki);
+  });
+
+  it("reports a stale If-Match (412) as a version conflict", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    nextFailure.push(serverError(412, "The page has been changed since it was last read."));
+
+    await expect(
+      client.savePage(projectWiki.id, { content: "# Mine", path: "/Home", version: "\"v1\"" })
+    ).rejects.toMatchObject({ name: "PageVersionConflictError", path: "/Home" });
+  });
+
+  it("reports an unrecognised ETag (400 naming IfMatch) as a version conflict", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    nextFailure.push(serverError(400, "The IfMatch header value is invalid."));
+
+    await expect(
+      client.savePage(projectWiki.id, { content: "# Mine", path: "/Home", version: "\"old\"" })
+    ).rejects.toMatchObject({ name: "PageVersionConflictError" });
+  });
+
+  it("passes any other failure through unchanged", async () => {
+    const client = new AzureDevOpsWikiRepositoryClient("Example");
+    const denied = serverError(403, "You do not have permission.");
+    nextFailure.push(denied);
+
+    await expect(
+      client.savePage(projectWiki.id, { content: "# Mine", path: "/Home", version: "\"v1\"" })
+    ).rejects.toBe(denied);
   });
 });

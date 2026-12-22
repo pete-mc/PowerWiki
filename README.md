@@ -166,6 +166,7 @@ The current implementation provides a working Power Wiki experience:
 - Resizable page tree rail (drag its edge, double-click to reset), and an editor that fills the available height.
 - Renders GFM task lists (`- [ ]` / `- [x]`) as checkboxes, and lets readers tick and untick them in the page view, in Azure DevOps and in VS Code. See [Task lists](#task-lists).
 - Embeds YouTube, Loom, Figma and Power BI: a bare link to one of them on a line of its own shows as an embedded frame in the page view, with an "Open original" link beneath. The stored Markdown is just the link, so the built-in wiki shows it as a link. See [Embeds](#embeds).
+- Merges instead of failing when someone else saved the page while you were editing it, in PowerWiki or in the built-in wiki. Edits to different parts of the page are combined and shown as a diff for review before anything is saved; overlapping edits are marked in the Markdown editor for you to resolve. See [Saving when someone else saved first](#saving-when-someone-else-saved-first).
 
 ## Task lists
 
@@ -222,6 +223,46 @@ built-in wiki (and any other Markdown viewer) shows it as an ordinary link.
 - The page view in Azure DevOps cannot make a frame full screen (the extension's
   iframe does not allow it), so a player's full-screen button may do nothing;
   "Open original" opens the service in a new tab.
+
+## Saving when someone else saved first
+
+Every save carries the version of the page the edit started from (the page's
+ETag in Azure DevOps, a hash of the file in VS Code). If someone saved the page
+in between — in PowerWiki, in the built-in wiki, or through the REST API — the
+save is refused rather than overwriting their change, and PowerWiki merges the
+two edits line by line against the version you started from:
+
+- **Different parts of the page:** the edits are combined and a side-by-side
+  diff shows the page as it is saved now against the merged result. **Save
+  merged** saves it; **Back to editing** leaves the merged text in the editor.
+  Nothing is saved without that review.
+- **The same lines:** each overlapping block is written into the Markdown
+  editor and highlighted, with your text above theirs:
+
+  ```text
+  <<<<<<< Your changes
+  your version
+  =======
+  their version
+  >>>>>>> Saved by someone else
+  ```
+
+  Keep the text you want, delete the marker lines, then save. Saving is blocked
+  while any marker remains, and the editor switches out of Rich Text (which
+  would rewrite the markers) until they are resolved. The next save is checked
+  against the version you merged with, so a third save in between is merged
+  the same way.
+- **The same change on both sides:** there is nothing left to save, so the
+  editor closes and says so.
+
+Edits to adjacent lines count as overlapping, as they do in Git. The autosaved
+draft keeps the version it started from, so restoring a draft after a reload
+and saving it still merges rather than overwriting a newer page.
+
+**Difference from the built-in wiki:** the built-in wiki does not merge — a
+save over a newer version is refused and the edit has to be reapplied by hand —
+so this flow is PowerWiki's own. What is stored is still ordinary Markdown, saved as one normal
+page edit with the usual history.
 
 ## Built-in Wiki refresh behavior
 

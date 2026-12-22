@@ -39,6 +39,12 @@ export interface RpcResponse {
   readonly id: number;
   readonly value?: unknown;
   readonly error?: string;
+  /**
+   * The error's `name`, so a typed error the UI branches on (a save that lost
+   * a race is a `PageVersionConflictError`) is still recognisable after
+   * crossing as JSON, which keeps only the message otherwise.
+   */
+  readonly errorName?: string;
 }
 
 /** Everything the webview needs before it can render. */

@@ -23,6 +23,7 @@ import {
 
 import type { WikiComment, WikiPageChange, WikiPageMeta, WikiPageRevision } from "./WikiComment";
 import { wikiAttachmentPath } from "./attachmentPath";
+import { isAzureDevOpsVersionConflict, PageVersionConflictError } from "./pageVersionConflict";
 import {
   alreadyVisited,
   findRenameHop,
@@ -169,21 +170,31 @@ class WikiJsonClient extends WikiRestClient {
       customHeaders["If-Match"] = page.version;
     }
 
-    const response = await this.beginRequest<Response>({
-      apiVersion: "5.2-preview.1",
-      customHeaders,
-      method: "PUT",
-      returnRawResponse: true,
-      routeTemplate: "{project}/_apis/wiki/wikis/{wikiIdentifier}/pages/{*path}",
-      routeValues: { project, wikiIdentifier },
-      queryParams: {
-        path: page.path,
-        ...versionQuery(branch),
-      },
-      body: {
-        content: page.content,
-      },
-    });
+    let response: Response;
+    try {
+      response = await this.beginRequest<Response>({
+        apiVersion: "5.2-preview.1",
+        customHeaders,
+        method: "PUT",
+        returnRawResponse: true,
+        routeTemplate: "{project}/_apis/wiki/wikis/{wikiIdentifier}/pages/{*path}",
+        routeValues: { project, wikiIdentifier },
+        queryParams: {
+          path: page.path,
+          ...versionQuery(branch),
+        },
+        body: {
+          content: page.content,
+        },
+      });
+    } catch (error: unknown) {
+      // A stale If-Match: someone saved first (in PowerWiki or the built-in
+      // wiki). Typed so the editor can merge rather than just fail.
+      if (page.version && isAzureDevOpsVersionConflict(error)) {
+        throw new PageVersionConflictError(page.path);
+      }
+      throw error;
+    }
     // The pages PUT endpoint returns the WikiPage object directly as the body;
     // the new version comes back in the ETag response header (the {page, eTag}
     // WikiPageResponse wrapper is only synthesised by the SDK's own clients).

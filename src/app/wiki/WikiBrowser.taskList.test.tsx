@@ -104,7 +104,7 @@ describe("ticking a task list item in the page view", () => {
     await tick(boxes(element)[0]);
 
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save.mock.calls[0][1]).toMatchObject({ path: "/Plan", version: "sandbox" });
+    expect(save.mock.calls[0][1]).toMatchObject({ path: "/Plan", version: "sandbox-1" });
     expect((await client.getPage(WIKI, "/Plan")).content).toBe("# Plan\n\n- [x] Write it\n- [x] Test it\n");
     expect(boxes(element).map((box) => box.checked)).toEqual([true, true]);
     expect(boxes(element).every((box) => !box.disabled)).toBe(true);
