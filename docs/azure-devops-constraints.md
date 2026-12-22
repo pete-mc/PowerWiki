@@ -79,6 +79,20 @@ whichever source sees it first, and discards a poll that crossed one of its own
 delivering a change also rewrites `?route=` (#139). `pw:verify` checks one Back
 press, the query after Back, and a copied URL with its hash dropped.
 
+**The host reads a raw `+` in the hash as a space, and the navigation service
+can be slow to arrive.** Measured on 1.11.1 (AB#1967): a route written with
+`encodeURI` kept `+` raw, the host stored it as a space, and the hash poll then
+took the host's spelling for a navigation and opened "Page not found" (and
+rewrote `?route=` to match). Routes are now written with each segment escaped
+as a URI component (`encodeRoutePath` in `src/app/wiki/routePath.ts`, used by
+both hosts), and the poll compares hashes decoded, with `+` read as a space. On
+a throttled cold load the navigation service took more than the three seconds
+the hub used to wait; the iframe's own hash never holds the route, so the link
+opened Home and host navigation stayed off for the session (5 of 9 runs). The
+hub now waits up to 20 s, showing "Loading wiki", and if the service still
+arrives later it is adopted and its route applied unless the user has already
+moved. `pw:verify` opens a `+` page by `?route=` alone.
+
 **Wiki search is a different service on a different host, and it reports
 trouble as success.** Search lives on `almsearch.dev.azure.com`, not
 `dev.azure.com`, and `azure-devops-extension-api` ships no Search client — hence

@@ -1550,6 +1550,99 @@ try {
     await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07d-address-route-error.png") });
   }
 
+  // AB#1967: a page whose name has `+` in it opens from its deep link. The hub
+  // used to write `+` into the hash raw, which Azure DevOps reads as a space, so
+  // the link (and the hash poll that followed) went to a page that does not
+  // exist. Opened here the way a signed-out reader gets it back from sign-in:
+  // by `?route=` alone. A link in the page to one of its headings must also
+  // keep that heading as `&anchor=`. The page goes in and out through the wiki
+  // pages REST API and is deleted whether or not this passes.
+  {
+    const api = authenticatedRequestContext.request;
+    const plusName = `PW-Smoke-C++ tips-${Date.now()}`;
+    const plusPage = `/${plusName}`;
+    // The route hash as the hub writes it: each segment escaped, `/` kept.
+    const plusRoute = plusPage.split("/").map(encodeURIComponent).join("/");
+    const goHome = async (current) => {
+      try {
+        const home = await openWikiPage(page, "#/Home");
+        await waitForPageTitle(home, "Home", 30000);
+        return home;
+      } catch {
+        return current;
+      }
+    };
+    let pagesUrl;
+    let created = false;
+    try {
+      const wikis = (await (await api.get(`${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis?api-version=7.1`)).json()).value;
+      const wiki = wikis.find((w) => w.type === "projectWiki") ?? wikis[0];
+      pagesUrl = `${COLLECTION_URL}/${PROJECT}/_apis/wiki/wikis/${wiki.id}/pages`;
+      const put = await api.put(`${pagesUrl}?path=${encodeURIComponent(plusPage)}&api-version=7.1`, {
+        headers: { "Content-Type": "application/json" },
+        data: {
+          content: `# Plus smoke\n\n[Jump to the second part](${plusRoute}#second-part)\n\n## Second part\n\nThe end.\n`,
+        },
+      });
+      created = put.ok();
+      check(created, `plus in a page name: created the temporary page (${put.status()})`);
+      if (created) {
+        const query = encodeURIComponent(plusRoute).replace(/%2F/g, "/");
+        await page.goto(`${HUB.split(/[?#]/)[0]}?route=${query}`, { waitUntil: "domcontentloaded" });
+        frame = await powerWikiFrame(page);
+        const opened = await waitForPageTitle(frame, plusName).then(
+          () => true,
+          () => false
+        );
+        check(opened, `plus in a page name: its ?route= deep link opens "${plusName}"`);
+        // Give the hash poll (every 500 ms) time to misread the address, which is
+        // how the page used to be replaced by Page not found after loading.
+        await sleep(2500);
+        const still = await frame.evaluate(() => ({
+          title: document.querySelector(".powerwiki-header-title h1")?.textContent?.trim() ?? "",
+          notFound: Boolean(document.querySelector(".powerwiki-page-not-found")),
+        }));
+        check(
+          still.title === plusName && !still.notFound,
+          `plus in a page name: still on the page after the hash poll (title=${JSON.stringify(still.title)}, notFound=${still.notFound})`
+        );
+        const routed = new URL(page.url()).searchParams.get("route") ?? "";
+        check(
+          decodeURIComponent(routed) === plusPage || routed === plusRoute,
+          `plus in a page name: ?route= still names the page (route=${JSON.stringify(routed)})`
+        );
+
+        await frame.waitForSelector(".markdown-preview a[data-powerwiki-href]", { timeout: 30000 });
+        const headingHref = await frame.$eval(".markdown-preview a[data-powerwiki-href]", (a) => a.getAttribute("href") || "");
+        let headingHash = "";
+        try {
+          headingHash = new URL(headingHref).hash;
+        } catch {
+          // Reported below.
+        }
+        check(
+          headingHash === `#${plusRoute}&anchor=second-part`,
+          `a page link to a heading keeps &anchor= (${JSON.stringify(headingHref)})`
+        );
+        await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07e-plus-page-name.png") });
+      }
+    } catch (error) {
+      check(false, `plus in a page name failed: ${error.message}`);
+      await page.screenshot({ path: path.join(ARTIFACTS_DIR, "07e-plus-page-name-error.png") });
+    } finally {
+      if (created) {
+        frame = await goHome(frame);
+        try {
+          const removed = await api.delete(`${pagesUrl}?path=${encodeURIComponent(plusPage)}&api-version=7.1`);
+          check(removed.ok(), `plus in a page name: deleted the temporary page (${removed.status()})`);
+        } catch (error) {
+          check(false, `plus in a page name: could not delete ${plusPage} (${error.message})`);
+        }
+        frame = await goHome(frame);
+      }
+    }
+  }
+
   // A deep link to a page that does not exist says so, keeping the tree and the
   // address, instead of opening the home page as if the link had worked.
   try {

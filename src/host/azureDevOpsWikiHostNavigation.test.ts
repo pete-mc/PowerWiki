@@ -83,6 +83,53 @@ describe("the host navigation service", () => {
   });
 });
 
+describe("a navigation service that is slow to arrive", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is waited for well past three seconds, because it holds the deep link", async () => {
+    vi.useFakeTimers();
+    let deliver: (service: unknown) => void = () => {};
+    getService.mockImplementation((id: string) =>
+      id === NAVIGATION_SERVICE
+        ? new Promise((resolve) => {
+            deliver = resolve;
+          })
+        : Promise.resolve({ getResourceAreaLocation: () => Promise.resolve(""), getServiceLocation: () => Promise.resolve("") })
+    );
+    const host = new AzureDevOpsWikiHost(CONTEXT, "hub");
+    const pending = host.getNavigation();
+
+    await vi.advanceTimersByTimeAsync(8000);
+    deliver(navigationService);
+
+    expect(await (await pending)?.getHash()).toBe("/From the hash");
+  });
+
+  it("is picked up by a second request after the first gave up, without asking the host again", async () => {
+    vi.useFakeTimers();
+    let deliver: (service: unknown) => void = () => {};
+    getService.mockImplementation((id: string) =>
+      id === NAVIGATION_SERVICE
+        ? new Promise((resolve) => {
+            deliver = resolve;
+          })
+        : Promise.resolve({ getResourceAreaLocation: () => Promise.resolve(""), getServiceLocation: () => Promise.resolve("") })
+    );
+    const host = new AzureDevOpsWikiHost(CONTEXT, "hub");
+    const first = host.getNavigation();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(await first).toBeUndefined();
+
+    const second = host.getNavigation();
+    deliver(navigationService);
+
+    expect(await (await second)?.getHash()).toBe("/From the hash");
+    expect(getService.mock.calls.filter(([id]) => id === NAVIGATION_SERVICE)).toHaveLength(1);
+  });
+});
+
 describe("content search host selection", () => {
   it("keeps Services full-text search available", () => {
     const host = new AzureDevOpsWikiHost({ ...CONTEXT, organizationIsHosted: true }, "hub");
@@ -362,6 +409,37 @@ describe("Back and Forward with the route in the query", () => {
     await tick(0);
 
     expect(h.service.setQueryParams).toHaveBeenLastCalledWith({ route: "/Guides" });
+  });
+
+  it("does not take the host's own spelling of the page on screen for a navigation", async () => {
+    const h = hub("/Home");
+    const navigation = withQueryRoute(h.service);
+    const changed = vi.fn();
+    navigation.onHashChanged(changed);
+    await navigation.setHash("/C%2B%2B%20tips-1");
+    h.service.setQueryParams.mockClear();
+
+    // The host hands the hash back decoded, or with the escaped plus read as a space.
+    h.back("/C++ tips-1");
+    await tick();
+    h.back("/C   tips-1");
+    await tick();
+
+    expect(changed).not.toHaveBeenCalled();
+    expect(h.service.setQueryParams).not.toHaveBeenCalled();
+  });
+
+  it("still follows Back to a page whose name differs by more than escaping", async () => {
+    const h = hub("/Home");
+    const navigation = withQueryRoute(h.service);
+    const changed = vi.fn();
+    navigation.onHashChanged(changed);
+    await navigation.setHash("/C%2B%2B%20tips");
+
+    h.back("/C%23%20tips");
+    await tick();
+
+    expect(changed).toHaveBeenCalledWith("/C%23%20tips");
   });
 
   it("does not poll while the page is hidden", async () => {
