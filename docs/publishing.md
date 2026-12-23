@@ -71,6 +71,15 @@ provenance, and attaches it to a GitHub Release.
   release. A pre-release may run ahead of the other manifests (the first
   publish was `2.0.0-beta.0` while they said 1.20.0); a stable release may not. Unlike the VS Code extension, the channel has to be in the version,
   because npm versions must be unique.
+- **`next` is whatever was published last.** A pre-release is published to it,
+  and a stable release, after publishing to `latest`, moves `next` to itself
+  (`tools/release/npm-point-next.sh`), so `npx powerwiki-mcp@next` never gives
+  an older build than `npx powerwiki-mcp`. Moving a tag through trusted
+  publishing needs **Allow npm dist-tag** ticked on the package's trusted
+  publisher on npmjs.com, and npm 11.21 or later, which the workflow installs.
+  To move `next` by hand, run the workflow from `main` with **Point next at this
+  version**: it points `next` at the version in `mcp/package.json`, which must
+  already be on npm, and builds and publishes nothing.
 - **Dry run:** run the workflow by hand from any branch (Actions → Release (MCP
   server) → Run workflow). It does everything except the upload.
 - **Credentials:** the job runs in the `npm` environment with `id-token: write`.
