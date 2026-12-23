@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.1
+
+Shared with the Azure DevOps extension and the MCP server 2.0.1.
+
+- Dependency updates: `hono` 4.13.28 (used by the MCP server's HTTP
+  transport) and `postcss-selector-parser` 7.2.1 (build only). No change in
+  behaviour.
+
 ## 2.0.0
 
 Shared with the Azure DevOps extension 2.0.0. The full notes are in
