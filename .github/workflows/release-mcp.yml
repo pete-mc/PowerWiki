@@ -10,16 +10,25 @@ name: Release (MCP server)
 #
 # A version containing a hyphen (`2.0.0-beta.1`) is published under the `next`
 # dist-tag, so `npx powerwiki-mcp` keeps installing the latest stable release.
-# npm never lets a version be republished, even after it is unpublished.
+# A stable release goes to `latest` and then moves `next` to it as well, so
+# `next` is always whatever was published last. npm never lets a version be
+# republished, even after it is unpublished.
 #
 # Run it by hand (Actions -> Release (MCP server) -> Run workflow) for a dry run
 # from any branch: it builds, tests and packs exactly as a release would and
-# stops before uploading.
+# stops before uploading. Tick "Point next at this version" instead to move
+# `next` to the version in mcp/package.json (from main or a release branch:
+# the npm environment allows no other branch).
 on:
   push:
     tags:
       - "mcp-v*"
   workflow_dispatch:
+    inputs:
+      point_next:
+        description: "Point next at this version (no build or publish)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +36,7 @@ permissions:
 jobs:
   release:
     name: Build, test, publish
+    if: ${{ !inputs.point_next }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the GitHub Release and upload the package
@@ -42,6 +52,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
+
+      # Moving a dist-tag through trusted publishing needs npm 11.21 or later,
+      # newer than some Node 24 releases ship. Stay on 11: a new major is a
+      # deliberate change.
+      - name: Use npm 11.21 or later
+        run: npm install -g npm@^11.21.0
 
       - name: Install dependencies
         run: npm ci
@@ -130,3 +146,33 @@ jobs:
             --title "MCP server v${{ steps.version.outputs.version }}" \
             --prerelease="${{ steps.version.outputs.dist_tag == 'next' }}" \
             --generate-notes
+
+      # Last, so a refused tag change cannot hold up the GitHub Release. If it
+      # fails with a trusted-publisher error, tick "Allow npm dist-tag" on the
+      # package's trusted publisher on npmjs.com, then run this workflow by
+      # hand from main with "Point next at this version".
+      - name: Point next at this release
+        if: github.ref_type == 'tag' && steps.version.outputs.dist_tag == 'latest'
+        run: tools/release/npm-point-next.sh "${{ steps.version.outputs.version }}" --wait
+
+  point-next:
+    name: Point next at this version
+    if: ${{ inputs.point_next }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing
+    environment: npm
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Use npm 11.21 or later
+        run: npm install -g npm@^11.21.0
+
+      - name: Point next at mcp/package.json's version
+        run: tools/release/npm-point-next.sh "$(node -p "require('./mcp/package.json').version")"
